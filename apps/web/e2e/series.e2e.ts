@@ -272,12 +272,13 @@ test('3. close 2028, remove personal data: links archived, results unchanged, no
 test('3b. archived edition: the next-year form shows validation errors instead of the read-only 409', async ({ page }) => {
 	await login(page);
 	await page.goto(`/admin/${NEW}/next-edition`);
+	await page.waitForLoadState('networkidle'); // hydrated: hydration would put the name back after fill('')
 	await page.locator('#name').fill('');
 	const [res] = await Promise.all([
 		page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/next-edition')),
 		page.getByRole('button', { name: /Skapa/ }).last().click()
 	]);
-	expect(res.status()).not.toBe(409);
+	expect(res.status()).toBe(400); // not 409 (read-only), and not a 303 to a newly created edition
 	await expect(page.locator('#name')).toHaveAttribute('aria-invalid', 'true');
 	await expect(page.getByText('Tävlingen är arkiverad och kan inte ändras')).toHaveCount(0);
 });

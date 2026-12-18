@@ -127,6 +127,7 @@ test('5. the fee is set in Inställningar → Anmälan', async ({ page }) => {
 	try {
 		await login(page);
 		await page.goto('/admin/gokopen-2027/settings');
+		await page.waitForLoadState('networkidle'); // hydrated: hydration would put 150 back after fill('12x')
 		const fee = page.getByLabel('Avgift per patrull (kr)');
 		await expect(fee).toHaveValue('150');
 		await fee.fill('12x');
