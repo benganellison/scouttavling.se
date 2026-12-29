@@ -19,7 +19,7 @@ This section defines **contracts** that the backend/domain (02) and client (03) 
 | D4 | Non-account actors (station volunteers, start/finish tablets) get a **device-bound grant**. A QR invite secret is exchanged once, online, for an ES256-signed JWS bound to a non-extractable WebCrypto key on the device. Every offline score command is signed with that device key and verified on sync. |
 | D5 | Revocation is done through an **invite generation counter** and **per-device revocation**. Commands that arrive after a revocation are **quarantined for HQ review** rather than dropped, which matches the paper-protocol fallback. |
 | D6 | Scoutnet exports are **parsed in the browser** with a column allowlist. Personnummer, addresses and criminal-record status never leave the device. |
-| D7 | Hosting is **deferred**. The app is one OCI container plus Postgres 18 (uploaded images are stored in Postgres; an S3 bucket is added only if uploads grow a lot, e.g. protocol photos, 05 §6), and §7 fixes the requirements (EU residency, ≥60-min SSE requests, scale to zero with min-instances on event days). The preferred options are serverless containers (Cloud Run, Scaleway); a VPS with Docker Compose + Traefik is the fallback. Roughly €2–16/month between events plus €2–12 per event weekend serverless, or €13–38/month flat on a VPS. |
+| D7 | Hosting is **deferred**; the hope is Scouterna's own web services, and the app runs as one instance ([ADR-0002](../adr/0002-portable-app-one-instance.md)). The app is one OCI container plus Postgres 18 (uploaded images are stored in Postgres; an S3 bucket is added only if uploads grow a lot, e.g. protocol photos, 05 §6), and §7 fixes the requirements (EU residency, ≥60-min SSE requests, scale to zero with min-instances on event days). The preferred options are serverless containers (Cloud Run, Scaleway); a VPS with Docker Compose + Traefik is the fallback. Roughly €2–16/month between events plus €2–12 per event weekend serverless, or €13–38/month flat on a VPS. |
 | D8 | The kår that owns a competition is the **controller**. The operator of scouttavling.se is the **processor** under a DPA; organisers confirmed (2026-10-15) this will **normally be the district** (Scouterna or an association also acceptable). Personal data is deleted **90 days after a competition closes**, and protocol photos **30 days** after results are final. |
 
 ---
@@ -322,7 +322,7 @@ Every write records `actor` (member_no or device_id plus display name), `via` (s
 
 ### 6.4 Retention schedule
 
-> **Status v0.1 (2026-10-27):** this table is the original proposal. **No automatic retention job exists.** Removal of personal data is **manual and owner-only** per edition ("Ta bort personuppgifter", product decision, 05 §4). Implemented: expired sessions are deleted at every login, phones forget a competition when disconnected and a week after their permission expired (§12). Everything else in this table is an open decision (§12).
+> **Status v0.1:** this table is the original proposal. The 90-day rule for participants and contacts is decided and must be built before `1.0.0` ([ADR-0011](../adr/0011-personal-data-removed-after-90-days.md)). **No automatic retention job exists yet:** until then removal is manual and owner-only per edition ("Ta bort personuppgifter", 05 §4). Implemented: expired sessions are deleted at every login, phones forget a competition when disconnected and a week after their permission expired (§12). Everything else in this table is an open decision (§12).
 
 | Data | Retention | Mechanism |
 |---|---|---|
@@ -349,7 +349,7 @@ Every write records `actor` (member_no or device_id plus display name), `via` (s
 
 ## 7. Hosting, deployment and operations
 
-**Hosting is deferred** (product owner, 2026-10-15). This section fixes the *requirements* and compares *options*. The application is one OCI image (02 §1) plus Postgres (images included; a bucket only if uploads grow a lot, 05 §6), so the choice can be made late and changed later without code changes.
+**Hosting is deferred** (product owner, 2026-10-15; still open 2026-12-29, with Scouterna's own web services as the hope, [ADR-0002](../adr/0002-portable-app-one-instance.md)). This section fixes the *requirements* and compares *options*. The application is one OCI image (02 §1) plus Postgres (images included; a bucket only if uploads grow a lot, 05 §6), so the choice can be made late and changed later without code changes.
 
 ### 7.1 Load expectations
 
@@ -537,6 +537,7 @@ Built in v0.1 (2026-10-26), decided with the product owner. Code: `apps/web/src/
 
 ### 10.2 Site admin
 
+- **To change ([ADR-0013](../adr/0013-site-admins-activate-their-role.md)):** site admins will activate the role on the web when they need it. As built in v0.1:
 - **Granted and revoked only on the server command line**, never from the web. The person must have logged in once.
 
   ```sh
@@ -625,7 +626,7 @@ Fixed in the same PR:
 
 **Decided by the owner (2026-10-27) and built:**
 1. **Privacy notice** `/personuppgifter` (`?t=<slug>` names the competition and its kår): the kår that owns the competition is controller, the operator is processor (`OPERATOR_NAME`/`OPERATOR_EMAIL`, required by `scripts/deploy.sh` in production). Linked at registration, joining, login and import. The legal basis wording ("berättigat intresse") should be confirmed by the operator.
-2. **Retention stays manual**, with follow-up: owners keep the reminder on the overview; site admins get "Personuppgifter kvar", editions that ended more than 30 days ago and still hold personal data (`personalDataOverdue`).
+2. **Retention stays manual** (replaced 2026-12-29 by automatic removal after 90 days, not built yet, [ADR-0011](../adr/0011-personal-data-removed-after-90-days.md)), with follow-up: owners keep the reminder on the overview; site admins get "Personuppgifter kvar", editions that ended more than 30 days ago and still hold personal data (`personalDataOverdue`).
 3. **Export**: owners download `/admin/<slug>/personuppgifter.json` (patrols with contacts and members, station contacts, volunteers, messages, organisers); each export is audited. Erasing a person = editing or deleting the patrol.
 4. **Offsite backups**: `offsite-backup` (restic 0.19.1) in `compose.prod.yaml`, encrypted to an S3-compatible bucket, 14 daily + 8 weekly, pruned each run. Required variables: `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` (+ keys).
 

@@ -47,7 +47,9 @@ Series are part of the single `0000_initial.sql` (all migrations before the firs
 - **Never copied:** patrols, members, scores, devices, messages, contacts (station contacts, HQ phone). Branding is inherited from the series, not copied.
 - A one-off competition gets a series created on the fly (its branding copied to the series).
 
-## 4. "Ta bort personuppgifter" (manual only)
+## 4. "Ta bort personuppgifter"
+
+> **Manual only in v0.1.** Automatic removal 90 days after closing is decided and must be built before `1.0.0` ([ADR-0011](../adr/0011-personal-data-removed-after-90-days.md)). This section describes what exists today.
 
 Only on a **closed** edition, and only by its **owners** (organisers see who to ask, §1). Its overview shows a persistent reminder ("Personuppgifter finns kvar för N patruller – ta bort när resultaten är klara") until it is done. The confirm page lists what goes and what stays; the owner types the edition's name. **The app cannot take its own backup first** (the app container has no `pg_dump`, and dumps are an infrastructure concern), so the page states that it cannot be undone.
 
