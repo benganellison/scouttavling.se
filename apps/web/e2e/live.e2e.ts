@@ -210,14 +210,14 @@ test('conflicts resolve and messages send', async ({ page }) => {
 		await login(page);
 		await page.goto(`/admin/${SLUG}/conflicts`);
 		await expect(page.getByRole('heading', { name: 'Konflikter', exact: true })).toBeVisible();
-		const card = page.getByTestId('conflict').first();
+		const card = page.getByTestId('parked').first();
 		await expect(card).toContainText('137 Hackspettarna');
 		await expect(card).toContainText('15 + 3');
 		await expect(card).toContainText('12 + 2');
 		await shot(page, 'conflicts');
 		await card.getByRole('button', { name: 'Använd ny' }).click();
 		await expect(page.getByText('Den nya poängen används.')).toBeVisible();
-		await expect(page.getByTestId('conflict')).toHaveCount(0);
+		await expect(page.getByTestId('parked')).toHaveCount(0);
 		await page.goto(`/admin/${SLUG}/patrol/137`);
 		await expect(page.getByTestId('timeline')).toContainText('K2 ändrad av Bengt · var 15 + 3 → 12 + 2');
 

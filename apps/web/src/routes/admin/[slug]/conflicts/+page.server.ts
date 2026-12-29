@@ -1,112 +1,77 @@
 import { fail, type RequestEvent } from '@sveltejs/kit';
-import { resolveConflict } from '#lib/server/conflicts.ts';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import type { ConflictExisting, ConflictIncoming } from '#lib/server/db/schema.ts';
-import { formatTime } from '#lib/time.ts';
+import { decideConflict, decideParked, listConflicts, listParked, type Choice, type DecideResult } from '#lib/server/reports.ts';
 import { loadStations } from '#lib/server/queries.ts';
+import { formatTime } from '#lib/time.ts';
 import { liveKey } from '#lib/live.ts';
-
-/** One side as shown: the stored conflict side plus its author. */
-type Side = ConflictIncoming & Omit<ConflictExisting, 'state'> & { state?: string };
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
 	event.depends(liveKey(comp.slug));
-	const [rows, stations, devices] = await Promise.all([
-		db
-			.select({ c: schema.scoreConflict, patrolNumber: schema.patrol.number, patrolName: schema.patrol.name })
-			.from(schema.scoreConflict)
-			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.scoreConflict.patrolId))
-			.where(and(eq(schema.scoreConflict.competitionId, comp.id), eq(schema.scoreConflict.status, 'open')))
-			.orderBy(asc(schema.scoreConflict.createdAt)),
-		loadStations(comp.id),
-		db.select({ id: schema.device.id, name: schema.device.displayName }).from(schema.device).where(eq(schema.device.competitionId, comp.id))
-	]);
-	const devName = new Map(devices.map((d) => [d.id, d.name]));
-	// The stored `existing` side has no author; look it up from the score revision with that version.
-	// One query for all open conflicts (not one per conflict: a phone with a wrong clock can park hundreds).
-	const revs = rows.length
+	const [conflicts, parked, stations] = await Promise.all([listConflicts(comp.id), listParked(comp.id), loadStations(comp.id)]);
+	const patrolIds = [...new Set([...conflicts, ...parked].map((c) => c.patrolId))];
+	const patrols = patrolIds.length
 		? await db
-				.select({
-					patrolId: schema.score.patrolId,
-					itemId: schema.score.itemId,
-					version: schema.scoreRevision.version,
-					deviceId: schema.scoreRevision.deviceId,
-					userId: schema.scoreRevision.userId,
-					origin: schema.scoreRevision.origin
-				})
-				.from(schema.scoreRevision)
-				.innerJoin(schema.score, eq(schema.score.id, schema.scoreRevision.scoreId))
-				.where(
-					and(
-						eq(schema.score.competitionId, comp.id),
-						sql`exists (select 1 from ${schema.scoreConflict} c where c.competition_id = ${comp.id} and c.status = 'open' and c.patrol_id = ${schema.score.patrolId} and c.item_id = ${schema.score.itemId})`
-					)
-				)
+				.select({ id: schema.patrol.id, number: schema.patrol.number, name: schema.patrol.name })
+				.from(schema.patrol)
+				.where(and(eq(schema.patrol.competitionId, comp.id), inArray(schema.patrol.id, patrolIds)))
 		: [];
-	const revsOf = new Map<string, typeof revs>();
-	for (const r of revs) revsOf.set(`${r.patrolId}|${r.itemId}`, [...(revsOf.get(`${r.patrolId}|${r.itemId}`) ?? []), r]);
-	const authors = rows.map(({ c }) => {
-		const ex = c.existing;
-		const list = (revsOf.get(`${c.patrolId}|${c.itemId}`) ?? []).filter((r) => !ex.version || r.version === ex.version);
-		const r = list.sort((a, b) => b.version - a.version)[0];
-		return r ? { deviceId: r.deviceId, userId: r.userId, origin: r.origin } : null;
-	});
-	const userIds = [...new Set([...authors.map((a) => a?.userId), ...rows.map(({ c }) => c.incoming.userId)].filter((x): x is string => !!x))];
-	const users = userIds.length
-		? await db.select({ id: schema.appUser.id, name: schema.appUser.name }).from(schema.appUser).where(inArray(schema.appUser.id, userIds))
-		: [];
-	const userName = new Map(users.map((u) => [u.id, u.name]));
-	/** Who reported: device display name, the organiser's name, or "Papper". */
-	const who = (x: Side): string | null =>
-		x.deviceId
-			? (devName.get(x.deviceId) ?? 'Okänd enhet')
-			: x.userId && userName.get(x.userId)
-				? x.origin === 'paper'
-					? `Papper (${userName.get(x.userId)})`
-					: userName.get(x.userId)!
-				: x.origin === 'paper'
-					? 'Papper'
-					: null;
-	const where = new Map(
+	const patrolOf = new Map(patrols.map((p) => [p.id, { patrol: `${p.number} ${p.name}`, patrolNumber: p.number }]));
+	const stationName = new Map(stations.map((s) => [s.id, `${s.code} ${s.name}`]));
+	const itemName = new Map(
 		stations.flatMap((s) => s.items.map((i) => [i.id, s.items.length > 1 ? `${s.code} ${s.name} · ${i.name}` : `${s.code} ${s.name}`] as const))
 	);
-	const side = (x: Side) => ({
-		points: x.points ?? null,
-		stylePoints: x.stylePoints ?? 0,
-		state: x.state ?? 'active',
-		origin: x.origin ?? null,
-		device: who(x),
-		reason: x.reason ?? null
-	});
 	return {
 		comp: { slug: comp.slug, name: comp.name },
-		conflicts: rows.map(({ c, patrolNumber, patrolName }, i) => ({
-			id: c.id,
-			kind: c.kind,
-			time: formatTime(c.createdAt),
-			patrol: `${patrolNumber} ${patrolName}`,
-			patrolNumber,
-			where: where.get(c.itemId) ?? 'Okänd kontroll',
-			existing: side({
-				...c.existing,
-				...(authors[i] ? { deviceId: authors[i]!.deviceId, userId: authors[i]!.userId, origin: c.existing.origin ?? authors[i]!.origin } : {})
-			}),
-			incoming: side({ ...c.incoming, ...(c.incoming.type === 'VoidScore' ? { state: 'void' } : {}) })
+		conflicts: conflicts.map(({ createdAt, patrolId, stationId, reports, ...c }) => ({
+			...c,
+			...patrolOf.get(patrolId)!,
+			where: stationName.get(stationId) ?? 'Okänd kontroll',
+			time: formatTime(createdAt),
+			reports: reports.map(({ reportedAt, ...r }) => ({ ...r, time: formatTime(reportedAt) }))
+		})),
+		parked: parked.map(({ createdAt, patrolId, itemId, ...c }) => ({
+			...c,
+			...patrolOf.get(patrolId)!,
+			where: itemName.get(itemId) ?? 'Okänd kontroll',
+			time: formatTime(createdAt)
 		}))
 	};
 }
 
-export const actions = {
-	keep: (event) => resolve(event, 'keep'),
-	useNew: (event) => resolve(event, 'useNew')
-};
+type Event = RequestEvent<{ slug: string }>;
 
-async function resolve(event: RequestEvent<{ slug: string }>, choice: 'keep' | 'useNew') {
+async function read(event: Event) {
 	const { comp, user } = await requireCompetition(event, event.params.slug);
-	const id = String((await event.request.formData()).get('id') ?? '');
-	const r = await resolveConflict(comp.id, id, choice, user.id);
-	return r.ok ? { message: r.message } : fail(r.status, { message: r.message });
+	const form = await event.request.formData();
+	const get = (k: string) => String(form.get(k) ?? '');
+	return { compId: comp.id, userId: user.id, id: get('id'), seen: get('seen'), get };
 }
+const answer = (r: DecideResult) => (r.ok ? { message: r.message } : fail(r.status, { message: r.message }));
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function decide(event: Event, choiceOf: (get: (k: string) => string) => Choice) {
+	const f = await read(event);
+	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig konflikt' });
+	return answer(await decideConflict(f.compId, f.id, choiceOf(f.get), f.seen, f.userId));
+}
+
+async function park(event: Event, choice: 'use' | 'discard') {
+	const f = await read(event);
+	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig rapport' });
+	return answer(await decideParked(f.compId, f.id, choice, f.seen, f.userId));
+}
+
+export const actions = {
+	report: (event) =>
+		decide(event, (get) => {
+			const rest = get('rest');
+			return { use: 'report', deviceId: get('deviceId'), ...(rest === 'keep' || rest === 'drop' ? { rest } : {}) };
+		}),
+	current: (event) => decide(event, () => ({ use: 'current' })),
+	none: (event) => decide(event, () => ({ use: 'none' })),
+	useParked: (event) => park(event, 'use'),
+	discardParked: (event) => park(event, 'discard')
+};

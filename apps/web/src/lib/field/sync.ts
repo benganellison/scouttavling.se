@@ -157,7 +157,7 @@ export class SyncEngine {
 							version: r.version ?? cur.server?.version ?? 1,
 							at: new Date(l.at).toISOString(),
 							by: displayName,
-							mine: true
+							mine: l.state === 'active'
 						},
 						local: null,
 						conflict: null,
@@ -208,7 +208,17 @@ export class SyncEngine {
 			for (const s of pack.scores) {
 				const key = scoreKey(this.slug, s.patrolId, s.itemId);
 				const local = existing.get(key);
-				if (local?.server && local.server.version === s.version && local.server.state === s.state && local.server.by === s.by) continue;
+				// The conflict this phone's report was part of is over: show what counts.
+				const settled = !!local?.conflict && !s.contested;
+				if (
+					local?.server &&
+					local.server.version === s.version &&
+					local.server.state === s.state &&
+					local.server.by === s.by &&
+					local.server.mine === s.mine &&
+					!settled
+				)
+					continue;
 				const server = { points: s.points, stylePoints: s.stylePoints, raw: s.raw, state: s.state, version: s.version, at: s.at, by: s.by, mine: s.mine };
 				changed.push({
 					key,
@@ -216,8 +226,8 @@ export class SyncEngine {
 					patrolId: s.patrolId,
 					itemId: s.itemId,
 					server,
-					local: local?.local ?? null,
-					conflict: local?.conflict ?? null,
+					local: settled ? null : (local?.local ?? null),
+					conflict: settled ? null : (local?.conflict ?? null),
 					problem: local?.problem ?? null
 				});
 			}

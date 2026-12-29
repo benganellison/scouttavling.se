@@ -206,7 +206,10 @@ export interface Snapshot {
 		version: number;
 		at: string;
 		by: string;
+		/** This phone has reported the item (another phone may have reported it too). */
 		mine: boolean;
+		/** This phone's report is part of a conflict nobody has decided yet. */
+		contested: boolean;
 	}[];
 	/** Start & finish desk: per-patrol progress (stations done, points, last seen, times). */
 	progress: Record<

@@ -4,6 +4,7 @@
  */
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { SLUG, clearScores, createInvite, scoresFor, setStatus, sql, statusOf } from './field-db.ts';
+import { login } from './support.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -280,4 +281,61 @@ test('8: "Ta bort tävlingen från telefonen" leaves nothing about the competiti
 	await p.waitForURL((u) => u.pathname === '/');
 	expect(await counts()).toEqual({ grants: 0, packs: 0, outbox: 0, scores: 0, statuses: 0, reads: 0 });
 	await c.close();
+});
+
+test('two phones report differently: HQ sees both, a withdrawal settles it, and HQ decides the next one', async ({ browser }) => {
+	await clearScores([136, 141], 'Första hjälpen');
+	const phone = async (name: string) => {
+		const p = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+		await join(p, await createInvite('Första hjälpen'), name);
+		await expect(p.getByTestId('sync-pill')).toContainText('Synkad');
+		return p;
+	};
+	const anna = await phone('Anna Först');
+	const erik = await phone('Erik Sedan');
+	const home = (p: Page) => p.getByRole('link', { name: 'Kontroll', exact: true }).click();
+	const points = async (nr: number) => (await scoresFor(nr, 'Första hjälpen')).filter((s) => s.state === 'active').map((s) => s.points);
+	// Erik is offline, so his phone does not know that Anna has reported.
+	const conflictOn = async (nr: number) => {
+		await erik.context().setOffline(true);
+		await scoreK6(anna, nr, 12, 2);
+		await expect.poll(() => points(nr), { timeout: 20_000 }).toEqual([12]);
+		await scoreK6(erik, nr, 7, 2);
+		await erik.context().setOffline(false);
+		for (const p of [anna, erik]) await p.goto(`/f/${SLUG}`);
+		await expect(erik.getByTestId('sync-pill')).toContainText('Konflikt', { timeout: 20_000 });
+		expect(await points(nr)).toEqual([12]);
+	};
+
+	const hqContext = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+	const hq = await hqContext.newPage();
+	await login(hq);
+	const card = (nr: number) => hq.getByTestId('conflict').filter({ hasText: String(nr) });
+
+	// 1. Erik had the wrong patrol and takes his report back: nobody has to decide.
+	await conflictOn(136);
+	await hq.goto(`/admin/${SLUG}/conflicts`);
+	await expect(card(136).getByTestId('report')).toHaveCount(2);
+	await expect(card(136)).toContainText('Anna Först');
+	await expect(card(136)).toContainText('7 + 2');
+	await shot(hq, 'conflict-hq');
+	await erik.getByRole('link', { name: 'Logg' }).click();
+	await expect(erik.getByText('Ledningen avgör vilken som gäller.')).toBeVisible();
+	await expect(erik.getByRole('button', { name: 'Skicka min igen' })).toHaveCount(0);
+	await shot(erik, 'conflict-phone');
+	await erik.getByRole('button', { name: 'Ta tillbaka min rapport' }).click();
+	await erik.getByRole('button', { name: 'Ja, ta tillbaka' }).click();
+	await expect(card(136)).toHaveCount(0, { timeout: 20_000 });
+	expect(await points(136)).toEqual([12]);
+
+	// 2. HQ picks Erik's report; his phone hears that it is settled.
+	await home(erik);
+	await conflictOn(141);
+	await expect(card(141)).toBeVisible({ timeout: 20_000 });
+	await card(141).getByTestId('report').filter({ hasText: 'Erik Sedan' }).getByRole('button', { name: 'Använd den här rapporten' }).click();
+	await expect(hq.getByText('Rapporten används.')).toBeVisible();
+	await expect(card(141)).toHaveCount(0);
+	expect(await points(141)).toEqual([7]);
+	await expect(erik.getByTestId('sync-pill')).toContainText('Synkad', { timeout: 30_000 });
+	for (const p of [anna, erik, hq]) await p.context().close();
 });

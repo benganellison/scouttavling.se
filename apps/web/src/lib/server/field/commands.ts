@@ -2,15 +2,12 @@
 import { error } from '@sveltejs/kit';
 import { and, eq, sql } from 'drizzle-orm';
 import { db, schema, type Queryable } from '#lib/server/db/index.ts';
-import { conflictSnapshot, writeScore, voidScore } from '#lib/server/scores.ts';
+import { parkReport, submitReport, withdrawReport } from '#lib/server/reports.ts';
 import { recordChange } from '#lib/server/changes.ts';
 import { setPatrolStatus } from '../patrolStatus.ts';
 import { type CommandBody, type CommandResult } from '#lib/field/protocol.ts';
 import { processBatch, type BatchDeps } from '#lib/field/verify.ts';
 import type { DeviceContext } from './device.ts';
-
-/** Open quarantined reports per device before further ones are refused (HQ has to review them first). */
-const MAX_OPEN_QUARANTINE = 200;
 
 function resultFromRow(id: string, row: { result: string; resultDetail: unknown }): CommandResult {
 	// command.result_detail as written below (the parts of a CommandResult beyond id and result).
@@ -104,60 +101,29 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 		},
 		async apply(body) {
 			if (body.type === 'SetStatus') return setStatus(ctx, body, q);
-			const base = {
+			const from = {
 				competitionId: comp.id,
 				patrolId: body.payload.patrolId,
 				itemId: body.payload.itemId,
-				baseVersion: body.baseVersion,
-				origin: 'device' as const,
 				deviceId: device.id,
 				commandId: body.commandId,
 				at: clientDate(body)
 			};
 			const r =
 				body.type === 'SetScore'
-					? await writeScore({ ...base, raw: { value: body.payload.value, style: body.payload.style }, note: body.payload.note ?? null }, q)
-					: await voidScore({ ...base, reason: 'Ångrad på kontrollen' }, q);
-			// Status (På banan / I läger / I mål, incl. C10 AUTO_ON_SCAN) follows in writeScore.
-			switch (r.result) {
-				case 'accepted':
-					return { commandId: body.commandId, result: 'accepted', version: r.version };
-				case 'duplicate':
-					return { commandId: body.commandId, result: 'duplicate', version: r.version };
-				case 'conflict':
-					return { commandId: body.commandId, result: 'conflict', server: r.server };
-				case 'rejected':
-					return { commandId: body.commandId, result: 'rejected', reason: r.reason };
-			}
+					? await submitReport({ ...from, raw: { value: body.payload.value, style: body.payload.style }, note: body.payload.note ?? null }, q)
+					: await withdrawReport(from, q);
+			// Status (På banan / I läger / I mål, incl. C10 AUTO_ON_SCAN) follows with the score.
+			return { commandId: body.commandId, ...r };
 		},
 		async quarantine(body, reason) {
 			if (body.type === 'SetStatus' || !compItems.has(body.payload.itemId)) return true; // kept in the command ledger only
-			// One phone cannot flood HQ's review list (a stolen or broken device).
-			const [{ open }] = await q
-				.select({ open: sql<number>`count(*)::int` })
-				.from(schema.scoreConflict)
-				.where(
-					and(
-						eq(schema.scoreConflict.competitionId, comp.id),
-						eq(schema.scoreConflict.kind, 'quarantine'),
-						eq(schema.scoreConflict.status, 'open'),
-						sql`${schema.scoreConflict.incoming}->>'deviceId' = ${device.id}`
-					)
-				);
-			if (open >= MAX_OPEN_QUARANTINE) return false;
-			await q.transaction(async (tx) => {
-				const [ex] = await tx
-					.select()
-					.from(schema.score)
-					.where(and(eq(schema.score.patrolId, body.payload.patrolId), eq(schema.score.itemId, body.payload.itemId)))
-					.limit(1);
-				await tx.insert(schema.scoreConflict).values({
+			return parkReport(
+				{
 					competitionId: comp.id,
 					patrolId: body.payload.patrolId,
 					itemId: body.payload.itemId,
 					commandId: body.commandId,
-					kind: 'quarantine',
-					existing: ex ? conflictSnapshot(ex) : {},
 					incoming: {
 						type: body.type,
 						reason,
@@ -167,10 +133,9 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 						clientNow: body.clientNow,
 						...(body.type === 'SetScore' ? { raw: { value: body.payload.value, style: body.payload.style } } : {})
 					}
-				});
-				await recordChange(tx, comp.id, 'conflict', null);
-			});
-			return true;
+				},
+				q
+			);
 		}
 	};
 	return deps;

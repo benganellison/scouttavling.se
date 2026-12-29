@@ -8,3 +8,4 @@ export * from './patrolStatus.ts';
 export * from './stats.ts';
 export * from './gokapp.ts';
 export * from './stations.ts';
+export * from './reports.ts';

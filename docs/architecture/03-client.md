@@ -130,8 +130,10 @@ type Command = {
   It uses icon, text and colour, never colour alone. The same numbers go to HQ in a device heartbeat (§15).
 
 ### 3.5 Conflicts
-- The server flags a conflict when a `score.set` carries a `baseVersion` older than the current version **and** the newer write came from a different device. A typical case is HQ correcting a score while the volunteer was offline.
-- **To change ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)):** the station lead or HQ decides, both volunteers are told, and either can withdraw their own report. As built: the client shows the conflict in the **log**, not as a modal. The row shows "Din: 14 · HQ: 16 (Anna, 13:55)" and two big buttons, "Behåll HQ:s" and "Skicka min igen". Choosing the latter sends a `score.set` with the fresh `baseVersion`.
+- The server answers `conflict` when the phone's report differs from a score that another phone reported or HQ decided ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)). The report is kept, and HQ decides.
+- The client shows it in the **log**, not as a modal: "Din: 14 · Poäng nu: 16", and one button, "Ta tillbaka min rapport". A phone cannot replace somebody else's score.
+- The snapshot says for each score whether this phone has reported it (`mine`) and whether that report is in an open conflict (`contested`). When it no longer is, the phone drops the conflict and shows the score that counts.
+- **To build (#14):** both volunteers are told, with the times of both reports.
 - Unresolved conflicts keep the sync badge orange. HQ sees the same conflict on its side.
 - Rejected commands (e.g. "patrol resigned") get the same inline treatment with an explanation.
 

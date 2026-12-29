@@ -233,7 +233,9 @@ export class FieldApp {
 			: problem
 				? 'problem'
 				: parts.reduce<DisplayScore['sync']>((w, x) => (x.d ? worstSync(w, x.d.sync) : w), 'synced');
-		return { result, sync, voidPending, conflict, problem, at: Math.max(...parts.map((x) => x.d?.at ?? 0)) };
+		/** This phone has something to change or take back. */
+		const mine = parts.some((x) => (x.s?.local ? x.s.local.state === 'active' : x.s?.server?.mine));
+		return { result, sync, voidPending, conflict, problem, mine, at: Math.max(...parts.map((x) => x.d?.at ?? 0)) };
 	}
 
 	/**
@@ -297,7 +299,7 @@ export class FieldApp {
 		return groupId;
 	}
 
-	/** "Ta bort": compensating VoidScore for every item of the station. */
+	/** "Ta bort" and "Ta tillbaka min rapport": VoidScore for every item of the station this phone has reported. */
 	async voidPatrol(patrolId: string, itemIds = this.items.map((i) => i.id)): Promise<string> {
 		const db = this.db;
 		const groupId = uuidv7();
@@ -306,7 +308,7 @@ export class FieldApp {
 			for (const [i, itemId] of itemIds.entries()) {
 				const key = scoreKey(this.slug, patrolId, itemId);
 				const cur = await db.scores.get(key);
-				if (!cur || (!cur.local && cur.server?.state !== 'active') || cur.local?.state === 'void') continue;
+				if (!cur || (!cur.local && !cur.server?.mine) || cur.local?.state === 'void') continue;
 				const commandId = uuidv7(now + i);
 				await db.outbox.add({
 					commandId,
@@ -395,38 +397,16 @@ export class FieldApp {
 		}
 	}
 
-	/** Conflict resolution in the log: keep the server's value. */
-	async keepServer(patrolId: string) {
+	/** A report the server refused: remove it from the log, back to what the server has. */
+	async dismissProblem(patrolId: string) {
 		const db = this.db;
 		await db.transaction('rw', db.scores, async () => {
 			for (const it of this.items) {
-				const key = scoreKey(this.slug, patrolId, it.id);
-				const cur = await db.scores.get(key);
-				if (!cur || (!cur.conflict && !cur.problem)) continue;
-				const server =
-					cur.conflict && cur.server
-						? {
-								...cur.server,
-								points: cur.conflict.points,
-								stylePoints: cur.conflict.stylePoints,
-								version: cur.conflict.version,
-								state: cur.conflict.state as 'active' | 'void'
-							}
-						: cur.server;
-				await db.scores.put({ ...cur, server, local: null, conflict: null, problem: null });
+				const cur = await db.scores.get(scoreKey(this.slug, patrolId, it.id));
+				if (cur?.problem) await db.scores.put({ ...cur, local: null, problem: null });
 			}
 		});
 		void this.syncNow();
-	}
-
-	/** Conflict resolution: send mine again on top of the server's current version. */
-	async resendMine(patrolId: string) {
-		const entries: SaveEntry[] = [];
-		for (const it of this.items) {
-			const s = this.scoreByKey.get(scoreKey(this.slug, patrolId, it.id));
-			if (s?.local && s.conflict && s.local.state === 'active') entries.push({ itemId: it.id, value: s.local.value, style: s.local.style });
-		}
-		if (entries.length) await this.saveScores(patrolId, entries);
 	}
 
 	async markRead(messageId: string) {
@@ -494,9 +474,9 @@ export class FieldApp {
 	}
 }
 
-/** A synced score as an undo target ("restore what the server had before my edit"). */
+/** This phone's synced score as an undo target. Undoing a change to somebody else's score takes the report back instead. */
 function serverAsLocal(s: LocalScore | undefined): LocalValue | null {
-	if (!s?.server || s.server.state !== 'active') return null;
+	if (!s?.server?.mine || s.server.state !== 'active') return null;
 	return {
 		value: s.server.raw.value,
 		style: s.server.raw.style,

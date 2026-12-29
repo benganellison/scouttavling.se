@@ -14,7 +14,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('statistics (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
-	const { writeScore } = await import('./scores.ts');
+	const { correctScore, submitReport } = await import('./reports.ts');
 	const { loadStats } = await import('./stats.ts');
 	const { paidAtFor } = await import('./payments.ts');
 	const { anonymiseCompetition } = await import('./anonymise.ts');
@@ -22,9 +22,11 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 	const { randomBytes } = await import('node:crypto');
 	const slug = `stats-test-${randomBytes(4).toString('hex')}`;
 	let compId = '';
+	let userId = '';
 
 	afterAll(async () => {
 		if (compId) await db.delete(schema.competition).where(eq(schema.competition.id, compId));
+		if (userId) await db.delete(schema.appUser).where(eq(schema.appUser.id, userId));
 	});
 
 	it('times come from the phones only, corrections keep them, and they survive removal of personal data', async () => {
@@ -46,16 +48,22 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 			.values([1, 2, 3].map((n) => ({ competitionId: comp.id, number: 100 + n, name: `Patrull ${n}`, troop: 'Testkåren' })))
 			.returning();
 		const at = (hhmm: string) => new Date(`2027-05-15T${hhmm}:00+02:00`);
-		const w = (p: number, i: number, value: number, origin: 'device' | 'paper' | 'admin', when?: string, baseVersion: number | null = null) =>
-			writeScore({
-				competitionId: comp.id,
-				patrolId: patrols[p].id,
-				itemId: items[i].id,
-				raw: { value, style: null },
-				baseVersion,
-				origin,
-				at: when ? at(when) : null
-			});
+		const [invite] = await db.insert(schema.invite).values({ competitionId: comp.id, role: 'station_volunteer', secretHash: slug }).returning();
+		const [phone] = await db
+			.insert(schema.device)
+			.values({ competitionId: comp.id, inviteId: invite.id, role: 'station_volunteer', displayName: 'Telefon', publicJwk: { kty: 'EC' } })
+			.returning();
+		const [user] = await db
+			.insert(schema.appUser)
+			.values({ memberNo: `t-${slug}`, name: 'Ledning Påhittad' })
+			.returning();
+		userId = user.id;
+		const w = (p: number, i: number, value: number, origin: 'device' | 'hand', when?: string, baseVersion: number | null = null) => {
+			const what = { competitionId: comp.id, patrolId: patrols[p].id, itemId: items[i].id, raw: { value, style: null } };
+			return origin === 'device'
+				? submitReport({ ...what, deviceId: phone.id, at: when ? at(when) : null })
+				: correctScore({ ...what, userId: user.id, baseVersion });
+		};
 
 		// Patrol 1: three phone reports. Patrol 2: two phone reports, then HQ corrects one. Patrol 3: paper only.
 		await w(0, 0, 12, 'device', '10:00');
@@ -63,8 +71,8 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 		await w(0, 2, 20, 'device', '11:20');
 		await w(1, 0, 8, 'device', '10:10');
 		await w(1, 1, 10, 'device', '10:50');
-		expect((await w(1, 1, 14, 'admin', undefined, 1)).result).toBe('accepted');
-		await w(2, 0, 18, 'paper');
+		expect((await w(1, 1, 14, 'hand', undefined, 1)).result).toBe('accepted');
+		await w(2, 0, 18, 'hand');
 
 		const scored = await db
 			.select({ p: schema.score.patrolId, i: schema.score.itemId, at: schema.score.scoredAt, origin: schema.score.origin })

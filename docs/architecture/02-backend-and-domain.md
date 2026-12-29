@@ -114,7 +114,9 @@ dependency-cruiser **18.6.0** fails the build on imports past another module's `
 - `Score`: `id (client-generated UUIDv7), competition_id, patrol_id, item_id, points, style_points, raw jsonb (count / chosen distinct value / visited), state (ACTIVE | VOIDED), version (int, server-assigned), origin (DEVICE | PAPER | ADMIN | MIGRATED), created_by_device_id?, created_by_account_id?, recorded_at_client, received_at, updated_at`.
   - Partial unique index: `UNIQUE (patrol_id, item_id) WHERE state='ACTIVE'`.
 - `ScoreRevision`: append-only. `id, score_id, version, op (CREATE | AMEND | VOID | RESTORE | RESOLVE), points, style_points, raw, reason?, command_id, actor_device_id?, actor_account_id?, actor_label, recorded_at_client, received_at, base_version?`. It backs the history line "ändrad av X, var 7+3, orsak …".
-- `ScoreConflict`: `id, patrol_id, item_id, current_score_id, current_version, incoming_command_id, incoming_payload, origin, status (OPEN | RESOLVED_KEEP | RESOLVED_TAKE_INCOMING | RESOLVED_MANUAL), resolved_by, resolved_at`.
+- `Report`: one row per phone, patrol and item, with what the phone reported, when, and whether it is withdrawn ([ADR-0014](../adr/0014-scores-follow-from-stored-reports.md)). `Score` follows from these until somebody decides (`score.decision`).
+- `Conflict`: `id, patrol_id, station_id, status (open | resolved), created_at, resolved_at, resolved_by`. At most one open per patrol and station. The reports in it are not copied; they are read from `Report`.
+- `score_conflict`: reports parked for HQ (quarantine). Also holds conflicts from before `Conflict` existed.
 - `Sighting`: `id, patrol_id, station_id, device_id, command_id, seen_at_client, received_at`. Created by every scan. It drives queues ("scanned but items missing") and the "not seen for N minutes" alarm.
 - `StatusEvent`: `id, patrol_id, from_status, to_status, station_id?, device_id | account_id, command_id, at_client, received_at`. `Patrol.status` is a denormalized projection of these events. gokapp's free-text `startTime`/`endTime` become events.
 - `ProcessedCommand`: `command_id (PK), device_id, device_seq, type, result jsonb, processed_at`. This is the idempotency ledger.
@@ -279,30 +281,30 @@ The handler first verifies the grant and each command signature with `jose` (04 
 1. **Idempotency.** `tx.insert(processedCommand).values(…).onConflictDoNothing({ target: processedCommand.commandId }).returning()`. If nothing is returned, the stored `result` is returned as `duplicate`. Retries after a lost response are therefore harmless.
 2. **Authorization.** The device must be active and bound to the station that owns the item (or hold an HQ/admin role). A command from a **revoked device** is not discarded. It is stored as a `QUARANTINED` conflict for HQ, because a lost phone's last scores may be the only record (01 C4).
 3. **Validation** reuses gokapp's rules (`isValidScorePoint`, `isValidStylePoint`), ported to `packages/domain/items` and generalised per mode. The item must apply to the patrol's track. A failure returns `rejected {reason}`, and the client shows it in the outbox's "needs attention" list.
-4. **Apply with conflict rules.** The `(patrol, item)` row is locked with `.for('update')`, and then the pure `decide(current, command)` from `packages/domain/sync` is applied:
+4. **Apply with conflict rules** ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)). `#lib/server/reports.ts` is the only code that changes reports, scores and conflicts. It locks the patrol row, stores the report, and works out the score with the pure rules in `packages/domain/src/reports.ts`:
 
-| Incoming | Server state | Outcome |
+| Incoming | State | Outcome |
 |---|---|---|
-| `RecordScore`, base null | no active score | **accepted**: create Score v1 + revision CREATE |
-| `RecordScore`, base null | active score with *identical* points/style/raw | **accepted (equivalent)**: no new version; a revision note "confirmed by device B / paper" is added. Two volunteers scoring the same patrol identically is not a conflict. |
-| `RecordScore`, base null | active score with different values | **conflict**: existing kept, `ScoreConflict` opened, HQ and the station lead notified via SSE |
-| `AmendScore`/`VoidScore`, base = current version | — | **accepted**: version+1, revision with reason |
-| `AmendScore`/`VoidScore`, base ≠ current | — | **conflict** (someone else changed it meanwhile) |
-| `RecordScore` from the same device with the same `scoreId` | — | treated as amend of own score (idempotent offline edits) |
+| First report | no score | **accepted**: score v1 + revision |
+| Report with the same points | score from another phone | **duplicate**: the report is stored, the score is unchanged |
+| Report with other points | score from another phone, or decided | **conflict**: the first score stays, one conflict per patrol and station |
+| Changed or withdrawn report | the phone's own, not decided | **accepted**: the score follows the first report still active; the conflict closes when no difference is left |
+| Withdrawn report | the one HQ chose | **conflict** for HQ; the score stays |
+| Withdrawal | the phone has no report | **rejected** |
 
-   **Never last-write-wins.** The only automatic merge is "identical values". Resolving a conflict is an explicit `RESOLVE` revision with actor and reason.
+   **Never last-write-wins.** `baseVersion` in a phone's command is not used: whose report it is decides, not which version the phone last saw. HQ's corrections do carry a version, and an old one is refused.
 5. **Side effects** in the same transaction: a `RecordSighting` is implied by any score; an `AUTO_ON_SCAN` item is created on the first sighting at its station; a `ChangeLog` row is written and `pg_notify` is called (§3); the dashboard queue is updated.
 6. **Status commands** (`SetPatrolStatus`) use `status_version` the same way. The allowed transitions are ANMALD→PA_BANAN→I_MAL, any→ATERBUD and ATERBUD→ANMALD, plus admin-only reverse moves. A start-desk scan of a patrol that is already PA_BANAN is accepted as equivalent. A scan at the finish station sets I_MAL **only** when the competition is configured that way (finish desk vs. Mål station, 01 C10).
 
 A batch of 100 commands is about 100 short transactions, well under a second. Transactions stay short, as serverless databases expect.
 
 ### Clocks and ordering
-- **Ordering never depends on client clocks.** Per-score order is the server `version`. Per-device order is `deviceSeq`. Across devices there is no ordering requirement, because conflicts are detected by version, not by time.
+- **Ordering never depends on client clocks.** Per-score order is the server `version`. Per-device order is `deviceSeq`. Across devices there is no ordering requirement, because conflicts come from differing reports, not from time.
 - On each sync the server computes `skew = serverNow − clientNow` and stores it on the Device. Client timestamps are stored raw *and* skew-corrected. The corrected time is used for "last seen", start and finish times and the unseen alarm. If skew exceeds 2 minutes, the device is flagged on the dashboard and the client is told to show "check the phone's clock". Hybrid logical clocks would be overkill here.
 - Start and finish times (which matter for any time-based rules) come from `StatusEvent.at_client` (corrected), not from the receive time, because the start desk may itself be offline.
 
 ### Paper entry uses the same mechanism
-Bulk entry of reserve protocols or patrol scorecards in the admin UI creates the **same `RecordScore` commands** with `origin=PAPER`, `deviceId` = the admin browser's device id, `baseVersion=null` and an optional `paperUploadId`. The conflict table above then gives exactly what the organiser asked for:
+Bulk entry of reserve protocols or patrol scorecards in the admin UI creates the **same `RecordScore` commands** with `origin=PAPER`, `deviceId` = the admin browser's device id, `baseVersion=null` and an optional `paperUploadId`. (This is the plan; today HQ types paper scores as corrections, which are decisions.) The rules would give what the organiser asked for:
 - Paper equal to digital → confirmed (and audit shows both).
 - Paper where digital is missing → applied.
 - Paper different from digital → conflict for side-by-side review with the photo.

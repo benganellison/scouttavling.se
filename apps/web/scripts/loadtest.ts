@@ -345,7 +345,7 @@ async function run(seconds: number) {
 	clearInterval(sampler);
 	const rows = stats.report();
 	const [{ n: stored }] = await client`select count(*)::int n from score where competition_id = ${comp.id}`;
-	const [{ n: conflicts }] = await client`select count(*)::int n from score_conflict where competition_id = ${comp.id}`;
+	const [{ n: conflicts }] = await client`select count(*)::int n from conflict where competition_id = ${comp.id}`;
 	console.log(`reports accepted ${accepted.n}, scores stored ${stored}, conflicts ${conflicts}, live result frames received ${frames.n}`);
 	if (samples.length) {
 		const max = (k: 'cpu' | 'rssMb' | 'dbConns') => Math.max(...samples.map((x) => x[k]));
@@ -393,12 +393,13 @@ async function explain() {
 			'quarantine cap per phone',
 			`select count(*) from score_conflict where competition_id = '${comp.id}' and kind = 'quarantine' and status = 'open' and incoming->>'deviceId' = '${dev?.id ?? comp.id}'`
 		],
-		['open conflicts', `select id from score_conflict where competition_id = '${comp.id}' and status = 'open' order by created_at desc`]
+		['open conflicts', `select id from conflict where competition_id = '${comp.id}' and status = 'open'`],
+		['parked reports', `select id from score_conflict where competition_id = '${comp.id}' and status = 'open' order by created_at desc`]
 	];
 	for (const [name, q] of queries) {
 		const plan = (await client.unsafe(`explain (analyze, buffers) ${q}`)).map((r) => r['QUERY PLAN'] as string);
 		const time = plan.find((l) => l.startsWith('Execution Time'));
-		const seq = plan.filter((l) => /Seq Scan on (score|change_log|score_revision|status_event|score_conflict)\b/.test(l));
+		const seq = plan.filter((l) => /Seq Scan on (score|change_log|score_revision|status_event|score_conflict|report|conflict)\b/.test(l));
 		console.log(`\n${name}: ${time}${seq.length ? `\n  SEQUENTIAL SCAN: ${seq.map((l) => l.trim()).join(' | ')}` : ''}`);
 		if (process.env.VERBOSE) console.log(plan.join('\n'));
 	}

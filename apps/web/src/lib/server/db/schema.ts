@@ -10,6 +10,7 @@ import {
 	bigint,
 	primaryKey,
 	unique,
+	uniqueIndex,
 	index,
 	pgEnum,
 	customType,
@@ -455,6 +456,11 @@ export const score = pgTable(
 		 * between stations; kept by "Ta bort personuppgifter".
 		 */
 		scoredAt: timestamp('scored_at', { withTimezone: true }),
+		/**
+		 * Null: the score follows the volunteers' reports. Otherwise somebody decided it (`report`: chose
+		 * a report, `hand`: typed, kept or removed it), and a volunteer can no longer change it (ADR-0008).
+		 */
+		decision: text('decision', { enum: ['report', 'hand'] }),
 		updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(t) => [
@@ -487,7 +493,89 @@ export const scoreRevision = pgTable(
 	(t) => [index('score_revision_score_idx').on(t.scoreId, t.version)]
 );
 
-/** Never silently overwrite: competing writes land here for HQ review. */
+/**
+ * What each phone has reported: one row per phone, patrol and item (ADR-0014). The score and any
+ * conflict are worked out from these by #lib/server/reports.ts, the only code that writes them.
+ */
+export const report = pgTable(
+	'report',
+	{
+		id: id(),
+		competitionId: uuid('competition_id')
+			.notNull()
+			.references(() => competition.id, { onDelete: 'cascade' }),
+		patrolId: uuid('patrol_id')
+			.notNull()
+			.references(() => patrol.id, { onDelete: 'cascade' }),
+		itemId: uuid('item_id')
+			.notNull()
+			.references(() => scoreItem.id, { onDelete: 'cascade' }),
+		deviceId: uuid('device_id')
+			.notNull()
+			.references(() => device.id, { onDelete: 'cascade' }),
+		points: integer('points').notNull(),
+		stylePoints: integer('style_points').notNull().default(0),
+		raw: jsonb('raw').$type<{ value: number; style: number | null }>().notNull(),
+		note: text('note'),
+		state: text('state', { enum: ['active', 'withdrawn'] })
+			.notNull()
+			.default('active'),
+		/** A decision has taken this report, as it is now, into account. */
+		settled: boolean('settled').notNull().default(false),
+		/** Counts every change, so a decision can tell whether it was made on what was shown. */
+		rev: integer('rev').notNull().default(1),
+		/** The phone's clock when the patrol was first reported (capped at server time). */
+		reportedAt: timestamp('reported_at', { withTimezone: true }).notNull(),
+		/** When the server got it: the first active report stands until somebody decides. */
+		receivedAt: timestamp('received_at', { withTimezone: true })
+			.notNull()
+			.default(sql`clock_timestamp()`),
+		withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+		/** Withdrawn, but the patrol still had a score: no score revision shows the withdrawal. */
+		scoreKept: boolean('score_kept').notNull().default(false)
+	},
+	(t) => [
+		unique('report_patrol_item_device').on(t.patrolId, t.itemId, t.deviceId),
+		index('report_item_idx').on(t.itemId),
+		index('report_device_idx').on(t.deviceId),
+		index('report_comp_idx').on(t.competitionId)
+	]
+);
+
+/** Differing reports for one patrol at one station: at most one open at a time. */
+export const conflict = pgTable(
+	'conflict',
+	{
+		id: id(),
+		competitionId: uuid('competition_id')
+			.notNull()
+			.references(() => competition.id, { onDelete: 'cascade' }),
+		patrolId: uuid('patrol_id')
+			.notNull()
+			.references(() => patrol.id, { onDelete: 'cascade' }),
+		stationId: uuid('station_id')
+			.notNull()
+			.references(() => station.id, { onDelete: 'cascade' }),
+		status: text('status', { enum: ['open', 'resolved'] })
+			.notNull()
+			.default('open'),
+		createdAt: createdAt(),
+		resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+		/** Who decided; null when it closed by itself because the reports left agree. */
+		resolvedBy: uuid('resolved_by').references(() => appUser.id, { onDelete: 'set null' })
+	},
+	(t) => [
+		uniqueIndex('conflict_open_unique')
+			.on(t.patrolId, t.stationId)
+			.where(sql`${t.status} = 'open'`),
+		index('conflict_comp_idx').on(t.competitionId, t.status, t.createdAt)
+	]
+);
+
+/**
+ * Reports parked for HQ: quarantined ones, and conflicts from before the `conflict` table (those
+ * have kind `conflict`; none are added).
+ */
 export const scoreConflict = pgTable(
 	'score_conflict',
 	{

@@ -93,7 +93,7 @@ const PLAN: Plan[] = [
 	{ nr: 106, name: 'Örnarna', cls: 'Utmanare', troop: 'Låtsasby scoutkår' }, // Återbud on day 2, never scored
 	{ nr: 107, name: 'Sniglarna', cls: 'Upptäckare', troop: 'Snigelbo scoutkår', F1: [8, 1], F2: [9, 2], LS: [5, 1], L1: [7, 1], L2: [6, 1], mal: [0, 8, 3] } // added by hand
 ];
-/** HQ correction in step 8: 107 L2 6 + 1 → 7 + 1. The conflict in step 7 is resolved with "Behåll" (keeps 105 F2 15 + 3). */
+/** HQ correction in step 8: 107 L2 6 + 1 → 7 + 1. The conflict in step 7 is decided for the first report (105 F2 15 + 3). */
 const CORRECTED: Record<number, Partial<Plan>> = { 107: { L2: [7, 1] } };
 const plan = (nr: number) => ({ ...PLAN.find((p) => p.nr === nr)!, ...(CORRECTED[nr] ?? {}) });
 
@@ -525,7 +525,7 @@ test('6 (step 7) conflict: a stale offline device scores 105 at Knopar different
 	await expect(card).toContainText('15 + 3');
 	await expect(card).toContainText('13 + 1');
 	await shot(p, '22-conflict');
-	await card.getByRole('button', { name: 'Behåll' }).click();
+	await card.getByTestId('report').filter({ hasText: '15 + 3' }).getByRole('button', { name: 'Använd den här rapporten' }).click();
 	await expect(p.getByTestId('conflict')).toHaveCount(0);
 	await shot(p, '23-conflict-resolved');
 });

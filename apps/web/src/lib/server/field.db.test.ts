@@ -23,7 +23,7 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 	const { authenticateDevice } = await import('./field/device.ts');
 	const { syncCommands } = await import('./field/commands.ts');
 	const { generateDeviceKey, signCommand, uuidv7 } = await import('#lib/field/protocol.ts');
-	const { resolveConflict } = await import('./conflicts.ts');
+	const { decideParked, listParked } = await import('./reports.ts');
 
 	let compId = '';
 	let itemId = '';
@@ -146,12 +146,13 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 			.from(schema.scoreConflict)
 			.where(and(eq(schema.scoreConflict.competitionId, compId), eq(schema.scoreConflict.patrolId, patrolIds[2])));
 		const [hq] = await db.select({ id: schema.appUser.id }).from(schema.appUser).limit(1);
-		const first = await resolveConflict(compId, parked.id, 'useNew', hq.id);
+		const { seen } = (await listParked(compId)).find((x) => x.id === parked.id)!;
+		const first = await decideParked(compId, parked.id, 'use', seen, hq.id);
 		expect(first).toMatchObject({ ok: true, message: 'Den nya poängen används.' });
 		const [s] = await db.select().from(schema.score).where(eq(schema.score.patrolId, patrolIds[2]));
 		expect(s.points).toBe(9);
 		const [after] = await db.select().from(schema.scoreConflict).where(eq(schema.scoreConflict.id, parked.id));
 		expect(after.status).toBe('resolved');
-		expect(await resolveConflict(compId, parked.id, 'useNew', hq.id)).toMatchObject({ ok: false, status: 404 });
+		expect(await decideParked(compId, parked.id, 'use', seen, hq.id)).toMatchObject({ ok: false, status: 404 });
 	});
 });

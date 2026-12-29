@@ -2,6 +2,7 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { itemDef } from '#lib/server/scores.ts';
+import { reportsOfPhone } from '#lib/server/reports.ts';
 import { classColorTemplate, loadBranding } from '#lib/server/assets.ts';
 import { trackColors } from '#lib/brand/colors.ts';
 import { type PatrolStatus, type Snapshot, type SnapshotUnchanged } from '#lib/field/protocol.ts';
@@ -78,6 +79,8 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 					)
 				)
 		: [];
+
+	const { mine, contested } = await reportsOfPhone(device.id, isDesk ? [] : myStationIds);
 
 	// Desk: per-patrol progress (kontroller x/y, poäng, senast sedd, tid ute).
 	let progress: Record<
@@ -220,7 +223,8 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 			version: s.version,
 			at: s.updatedAt.toISOString(),
 			by: s.origin === 'device' ? (by ?? 'Funktionär') : s.origin === 'paper' ? 'Pappersprotokoll' : 'Tävlingsledningen',
-			mine: s.deviceId === device.id
+			mine: mine.has(`${s.patrolId}|${s.itemId}`),
+			contested: contested.has(`${s.patrolId}|${s.itemId}`)
 		})),
 		progress,
 		messages

@@ -1,28 +1,42 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { competitionLive, LiveStream } from '#lib/ui/live/liveStore.svelte.ts';
 
 	let { data, form } = $props();
 
 	new LiveStream(() => competitionLive(data.comp.slug));
 
-	const ORIGIN = { device: 'Okänd enhet', admin: 'Ledningen', paper: 'Papper' } as Record<string, string>;
-	type S = (typeof data.conflicts)[number]['existing'];
-	const val = (s: S) => (s.state === 'void' ? 'Ångrad' : s.points === null ? '–' : s.stylePoints ? `${s.points} + ${s.stylePoints}` : `${s.points}`);
-	const src = (s: S) => [s.device ?? (s.origin ? ORIGIN[s.origin] : null), s.reason].filter(Boolean).join(' · ');
+	const val = (s: { points: number; stylePoints: number } | null, none = '–') => (!s ? none : s.stylePoints ? `${s.points} + ${s.stylePoints}` : `${s.points}`);
+	const count = $derived(data.conflicts.length + data.parked.length);
+	/** A refused decision means the conflict changed: show how it is now. */
+	const decide = () => {
+		return async ({ update, result }: { update: () => Promise<void>; result: { type: string } }) => {
+			await update();
+			if (result.type === 'failure') await invalidateAll();
+		};
+	};
 </script>
 
 <svelte:head><title>Konflikter · {data.comp.name}</title></svelte:head>
 
+{#snippet ids(c: { id: string; seen: string })}
+	<input type="hidden" name="id" value={c.id} />
+	<input type="hidden" name="seen" value={c.seen} />
+{/snippet}
+
 <div class="page stack">
 	<header class="stack tight">
 		<h1>Konflikter</h1>
-		<p class="muted">När två rapporter för samma patrull och kontroll skiljer sig åt skriver vi aldrig över tyst. Välj vilken poäng som gäller.</p>
+		<p class="muted">
+			När rapporter för samma patrull och kontroll skiljer sig åt skriver vi aldrig över tyst. Ofta gäller en av dem en annan patrull: jämför tiderna, och välj
+			vilken rapport som gäller.
+		</p>
 	</header>
 
 	{#if form?.message}<p class="card msg" role="status">{form.message}</p>{/if}
 
-	{#if data.conflicts.length === 0}
+	{#if count === 0}
 		<div class="card empty">
 			<h2>Inga öppna konflikter</h2>
 			<p class="muted">Alla rapporter stämmer överens.</p>
@@ -34,32 +48,87 @@
 					<div class="top">
 						<div class="stack tight">
 							<strong class="title"><a href="/admin/{data.comp.slug}/patrol/{c.patrolNumber}">{c.patrol}</a> · {c.where}</strong>
-							<span class="muted small">{c.time}{c.kind === 'quarantine' ? ' · I karantän (spärrad enhet)' : ''}</span>
+							<span class="muted small">{c.time}{c.decidedBefore ? ' · Poängen var redan avgjord, men en rapport har ändrats efteråt' : ''}</span>
 						</div>
-						{#if c.kind === 'quarantine'}<span class="pill pill-bad">Karantän</span>{:else}<span class="pill pill-warn">Konflikt</span>{/if}
+						<span class="pill pill-warn">Konflikt</span>
+					</div>
+					<div class="reports">
+						{#if c.decidedBefore}
+							<section class="report" aria-label="Nuvarande poäng">
+								<h2>Nuvarande poäng</h2>
+								<dl>
+									{#each c.items as it, n (n)}
+										<div class:differs={it.open}>
+											<dt>{it.name}</dt>
+											<dd>{val(it.score, 'Ingen poäng')}</dd>
+										</div>
+									{/each}
+								</dl>
+								<div class="row">
+									<form method="POST" action="?/current" use:enhance={decide}>{@render ids(c)}<button class="btn">Behåll</button></form>
+									{#if c.items.some((it) => it.open && it.score)}
+										<form method="POST" action="?/none" use:enhance={decide}>{@render ids(c)}<button class="btn">Ta bort poängen</button></form>
+									{/if}
+								</div>
+							</section>
+						{/if}
+						{#each c.reports as r (r.deviceId)}
+							<section class="report" class:withdrawn={r.withdrawn} aria-label="Rapport från {r.name}" data-testid="report">
+								<h2>{r.name}</h2>
+								<span class="muted small">Rapporterade {r.time}{r.withdrawn ? ' · Har tagit tillbaka rapporten' : ''}</span>
+								<dl>
+									{#each c.items as it, n (n)}
+										<div class:differs={it.open}>
+											<dt>{it.name}</dt>
+											<dd>{val(r.values[n], 'Ej rapporterad')}</dd>
+										</div>
+									{/each}
+								</dl>
+								{#if !r.withdrawn}
+									<form method="POST" action="?/report" use:enhance={decide} class="stack tight">
+										{@render ids(c)}
+										<input type="hidden" name="deviceId" value={r.deviceId} />
+										{#if r.missing.length}
+											<fieldset>
+												<legend>{r.name} rapporterade inte {r.missing.join(', ')}. Behåll poängen där?</legend>
+												{#if r.partlyAgrees}<p class="muted small">En del av rapporterna stämmer överens, så den poängen kan vara rätt.</p>{/if}
+												<label><input type="radio" name="rest" value="keep" required /> Ja, behåll</label>
+												<label><input type="radio" name="rest" value="drop" required /> Nej, lämna utan poäng</label>
+											</fieldset>
+										{/if}
+										<button class="btn btn-accent">Använd den här rapporten</button>
+									</form>
+								{/if}
+							</section>
+						{/each}
+					</div>
+				</li>
+			{/each}
+			{#each data.parked as c (c.id)}
+				<li class="card conflict" data-testid="parked">
+					<div class="top">
+						<div class="stack tight">
+							<strong class="title"><a href="/admin/{data.comp.slug}/patrol/{c.patrolNumber}">{c.patrol}</a> · {c.where}</strong>
+							<span class="muted small">{c.time}{c.reason ? ` · ${c.reason}` : ''}</span>
+						</div>
+						{#if c.quarantined}<span class="pill pill-bad">Karantän</span>{:else}<span class="pill pill-warn">Konflikt</span>{/if}
 					</div>
 					<div class="vs">
 						<div class="side">
-							<span class="label">Befintlig</span>
-							<span class="v">{val(c.existing)}</span>
-							<span class="muted small">{src(c.existing)}</span>
+							<span class="label">Nuvarande</span>
+							<span class="v">{val(c.current)}</span>
+							<span class="muted small">{c.current?.by ?? ''}</span>
 						</div>
 						<span class="arrow" aria-hidden="true">→</span>
 						<div class="side new">
 							<span class="label">Ny rapport</span>
-							<span class="v">{val(c.incoming)}</span>
-							<span class="muted small">{src(c.incoming)}</span>
+							<span class="v">{val(c.incoming, 'Ångrad')}</span>
+							<span class="muted small">{c.by ?? 'Okänd enhet'}</span>
 						</div>
 					</div>
 					<div class="row">
-						<form method="POST" action="?/keep" use:enhance>
-							<input type="hidden" name="id" value={c.id} />
-							<button class="btn">Behåll</button>
-						</form>
-						<form method="POST" action="?/useNew" use:enhance>
-							<input type="hidden" name="id" value={c.id} />
-							<button class="btn btn-accent">Använd ny</button>
-						</form>
+						<form method="POST" action="?/discardParked" use:enhance={decide}>{@render ids(c)}<button class="btn">Behåll</button></form>
+						<form method="POST" action="?/useParked" use:enhance={decide}>{@render ids(c)}<button class="btn btn-accent">Använd ny</button></form>
 					</div>
 				</li>
 			{/each}
@@ -111,6 +180,54 @@
 	}
 	.title a {
 		color: var(--ink);
+	}
+	.reports {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+		gap: 12px;
+	}
+	.report {
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		padding: 14px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.report.withdrawn dl {
+		opacity: 0.6;
+	}
+	dl {
+		margin: 0 0 auto;
+	}
+	dl div {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 4px 0;
+	}
+	dd {
+		margin: 0;
+		white-space: nowrap;
+	}
+	.differs dd {
+		font-weight: 800;
+	}
+	fieldset {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	fieldset p {
+		margin: 0;
+	}
+	legend {
+		padding: 0;
+		margin-bottom: 6px;
+		font-weight: 700;
 	}
 	.vs {
 		display: flex;

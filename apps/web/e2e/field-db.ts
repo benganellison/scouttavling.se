@@ -46,7 +46,10 @@ export async function scoresFor(nr: number, stationName: string) {
 /** Makes a run repeatable: removes scores for these patrols at a station. */
 export async function clearScores(nrs: number[], stationName: string) {
 	const items = (await stationItems(stationName)).map((i) => i.id);
-	for (const nr of nrs) await sql`delete from score where patrol_id = ${await patrolId(nr)} and item_id = any(${items})`;
+	for (const nr of nrs) {
+		await sql`delete from report where patrol_id = ${await patrolId(nr)} and item_id = any(${items})`;
+		await sql`delete from score where patrol_id = ${await patrolId(nr)} and item_id = any(${items})`;
+	}
 }
 
 export async function setStatus(nr: number, status: string) {

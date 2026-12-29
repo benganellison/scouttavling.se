@@ -77,6 +77,8 @@ Implementation: `anonymiseCompetition()` in one transaction, which also writes a
 | `message.title / body / created_by`, `message_read` | **Deleted.** |
 | `score.note`, `score.user_id`, `score.device_id` | **Nulled.** `points`, `style_points`, `raw`, `state`, `version`, `origin`, `scored_at` (visit time, 06 §2) kept. |
 | `score_revision.reason / user_id / device_id / command_id` | **Nulled.** Points history kept. |
+| `report.*` | **Deleted.** The score that counted is in `score`. |
+| `conflict.resolved_by` | **Nulled.** |
 | `score_conflict.existing / incoming` | Keys `deviceName, deviceId, userId, reason, note, by, name` **stripped**; `command_id` nulled. |
 | `status_event.device_id / user_id` | **Nulled.** |
 | `command.payload` → `{}`, `result_detail` → null, `device_id` → null | Ledger rows (id, type, result) kept. |
