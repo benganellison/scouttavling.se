@@ -59,7 +59,7 @@
 		"@scouttavling/domain": "0.1.0",
 		"drizzle-orm": "0.45.4",
 		"jose": "6.2.13",
-		"mysql2": "3.24.6",
+		"mysql2": "3.27.0",
 		"openid-client": "6.8.8",
 		"postgres": "3.4.9",
 		"qrcode": "1.5.4",
