@@ -22,6 +22,11 @@
 	}
 	/** A report to remove: one tap asks first ("Ta bort" sits right next to "Ändra poäng"). */
 	let confirmRemove = $state<string | null>(null);
+	async function withdraw(patrolId: string) {
+		await app.voidPatrol(patrolId);
+		open = null;
+		confirmRemove = null;
+	}
 
 	/** The volunteer is done: the competition (patrol list, contacts, reports) leaves this phone. */
 	async function forget() {
@@ -40,7 +45,7 @@
 			if (!r) continue;
 			const c = r.conflict;
 			const serverText = !c ? '' : c.state === 'void' ? 'borttagen' : styleOn ? `${c.points} + ${c.stylePoints}` : `${c.points + c.stylePoints}`;
-			out.push({ p, res: r.result, at: r.at, sync: r.sync, voidPending: r.voidPending, conflict: !!c, serverText, problem: r.problem });
+			out.push({ p, res: r.result, at: r.at, sync: r.sync, voidPending: r.voidPending, conflict: !!c, serverText, problem: r.problem, mine: r.mine });
 		}
 		const needle = q.trim().toLowerCase();
 		return out.filter((r) => !needle || String(r.p.number).startsWith(needle) || r.p.name.toLowerCase().includes(needle)).sort((a, b) => b.at - a.at);
@@ -99,40 +104,40 @@
 						</button>
 						{#if r.conflict}
 							<div class="inline-alert">
-								<p><strong>Konflikt:</strong> Din: {pts(r)} · Servern: {r.serverText}. Någon annan har ändrat samtidigt.</p>
-								<div class="actions">
-									<button type="button" class="act ghost" onclick={() => app.keepServer(r.p.id)}>Behåll serverns</button>
-									<button type="button" class="act primary" onclick={() => app.resendMine(r.p.id)}>Skicka min igen</button>
-								</div>
+								{#if r.mine}
+									<p><strong>Konflikt:</strong> Din: {pts(r)} · Poäng nu: {r.serverText}. Ledningen avgör vilken som gäller. Rapporterade du fel patrull?</p>
+									<div class="actions">
+										{#if confirmRemove === r.p.id}
+											<button type="button" class="act danger" onclick={() => withdraw(r.p.id)}>Ja, ta tillbaka</button>
+											<button type="button" class="act ghost" onclick={() => (confirmRemove = null)}>Avbryt</button>
+										{:else}
+											<button type="button" class="act primary" onclick={() => (confirmRemove = r.p.id)}>Ta tillbaka min rapport</button>
+										{/if}
+									</div>
+								{:else}
+									<p><strong>Konflikt:</strong> Du har tagit tillbaka din rapport. Poäng nu: {r.serverText}. Ledningen avgör vad som gäller.</p>
+								{/if}
 							</div>
 						{:else if r.problem}
 							<div class="inline-alert">
 								<p><strong>Nekad:</strong> {r.problem}</p>
-								<div class="actions"><button type="button" class="act ghost" onclick={() => app.keepServer(r.p.id)}>Ta bort från loggen</button></div>
+								<div class="actions"><button type="button" class="act ghost" onclick={() => app.dismissProblem(r.p.id)}>Ta bort från loggen</button></div>
 							</div>
 						{:else if r.sync === 'review'}
 							<p class="review">Väntar på granskning av tävlingsledningen.</p>
 						{/if}
 						{#if open === r.p.id && r.res}
 							<div class="actions expand">
-								{#if confirmRemove === r.p.id}
+								{#if confirmRemove === r.p.id && !r.conflict}
 									<p class="confirm-q" id="rm-q-{r.p.number}">Ta bort rapporten för {r.p.number} {r.p.name}?</p>
 									<!-- svelte-ignore a11y_autofocus -->
-									<button
-										type="button"
-										class="act danger"
-										aria-describedby="rm-q-{r.p.number}"
-										autofocus
-										onclick={async () => {
-											await app.voidPatrol(r.p.id);
-											open = null;
-											confirmRemove = null;
-										}}>Ja, ta bort</button
-									>
+									<button type="button" class="act danger" aria-describedby="rm-q-{r.p.number}" autofocus onclick={() => withdraw(r.p.id)}>Ja, ta bort</button>
 									<button type="button" class="act ghost" onclick={() => (confirmRemove = null)}>Avbryt</button>
 								{:else}
 									<button type="button" class="act primary" onclick={() => goto(`${base}/score/${r.p.number}`)}>Ändra poäng</button>
-									<button type="button" class="act danger" onclick={() => (confirmRemove = r.p.id)}>Ta bort…</button>
+									{#if r.mine && !r.conflict}
+										<button type="button" class="act danger" onclick={() => (confirmRemove = r.p.id)}>Ta bort…</button>
+									{/if}
 								{/if}
 							</div>
 						{/if}

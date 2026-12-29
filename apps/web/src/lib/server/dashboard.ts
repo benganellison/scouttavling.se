@@ -2,6 +2,7 @@
 import { and, desc, eq, isNull, max } from 'drizzle-orm';
 import { db, schema, type CompRow } from './db/index.ts';
 import { latestSeq } from './changes.ts';
+import { openDecisions, quietWithdrawals } from './reports.ts';
 import { loadStations, stationAppliesTo } from './queries.ts';
 import { formatDuration, formatTime } from '#lib/time.ts';
 import { firstName } from '#lib/names.ts';
@@ -76,11 +77,7 @@ export async function loadDashboard(comp: CompRow) {
 			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.statusEvent.patrolId))
 			.where(eq(schema.patrol.competitionId, comp.id))
 			.groupBy(schema.statusEvent.patrolId),
-		db
-			.select({ id: schema.scoreConflict.id, createdAt: schema.scoreConflict.createdAt })
-			.from(schema.scoreConflict)
-			.where(and(eq(schema.scoreConflict.competitionId, comp.id), eq(schema.scoreConflict.status, 'open')))
-			.orderBy(desc(schema.scoreConflict.createdAt)),
+		openDecisions(comp.id),
 		loadFeed(comp.id, 12)
 	]);
 
@@ -152,7 +149,7 @@ export async function loadDashboard(comp: CompRow) {
 			key: `conflict:${conflicts[0].id}:${conflicts.length}`,
 			kind: 'conflict',
 			title: conflicts.length === 1 ? '1 öppen poängkonflikt' : `${conflicts.length} öppna poängkonflikter`,
-			detail: 'Två rapporter skiljer sig åt och behöver ett beslut',
+			detail: 'Rapporter skiljer sig åt eller väntar på granskning',
 			href: `/admin/${comp.slug}/conflicts`
 		});
 	}
@@ -167,7 +164,7 @@ export async function loadDashboard(comp: CompRow) {
 	};
 }
 
-/** Latest score reports (revisions), newest first. */
+/** Latest score changes, and reports withdrawn while the score stayed, newest first. */
 export async function loadFeed(competitionId: string, limit: number) {
 	const stations = await loadStations(competitionId);
 	const codeOf = new Map(
@@ -196,7 +193,17 @@ export async function loadFeed(competitionId: string, limit: number) {
 		.where(eq(schema.score.competitionId, competitionId))
 		.orderBy(desc(schema.scoreRevision.at), desc(schema.scoreRevision.version))
 		.limit(limit);
-	return rows.map((r) => {
+	const withdrawn = (await quietWithdrawals(competitionId, limit)).map((r) => ({
+		...r,
+		at: r.at!,
+		version: 1,
+		state: 'withdrawn' as const,
+		origin: 'device' as const,
+		deviceName: r.by,
+		userName: null
+	}));
+	const latest = [...rows, ...withdrawn].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, limit);
+	return latest.map((r) => {
 		const c = codeOf.get(r.itemId);
 		return {
 			id: r.id,

@@ -2,7 +2,8 @@ import { error, fail } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { itemDef, writeScore } from '#lib/server/scores.ts';
+import { itemDef } from '#lib/server/scores.ts';
+import { correctScore, decisionsAbout } from '#lib/server/reports.ts';
 import { PATROL_STATUS_LABEL } from '#lib/ui/patrols/labels.ts';
 import { firstName } from '#lib/names.ts';
 import { formatTime } from '#lib/time.ts';
@@ -105,6 +106,17 @@ export async function load(event) {
 		const who = deviceName ?? (userName ? firstName(userName) : null);
 		events.push({ at: e.at, time: formatTime(e.at), text: `Status: ${PATROL_STATUS_LABEL[e.status]}${who ? ` · ${who}` : ''}`, kind: 'status', reason: null });
 	}
+	const stationCode = new Map(stations.map((st) => [st.id, st.code]));
+	for (const d of await decisionsAbout(p.id)) {
+		const at = d.at!;
+		events.push({
+			at,
+			time: formatTime(at),
+			text: `${stationCode.get(d.stationId) ?? '?'} konflikt avgjord av ${firstName(d.by)}`,
+			kind: 'edit',
+			reason: null
+		});
+	}
 	events.sort((a, b) => b.at.getTime() - a.at.getTime());
 
 	const track = tracks.find((t) => t.id === p.trackId) ?? null;
@@ -169,22 +181,21 @@ export const actions = {
 		if (!item) return fail(400, { itemId, message: 'Okänd kontroll' });
 		const r = parseForm(ScoreEditSchema, input);
 		if (!r.ok) return fail(400, { itemId, message: Object.values(r.errors)[0] });
-		// Check-ins have no value field; scorable items need one (the range itself is checked by writeScore).
+		// Check-ins have no value field; scorable items need one (the range itself is checked by correctScore).
 		if (r.data.value === null && isScorable(item.mode)) return fail(400, { itemId, message: 'Välj poäng' });
 		const { style, baseVersion, reason } = r.data;
 		const value = r.data.value ?? 0;
-		const res = await writeScore({
+		const res = await correctScore({
 			competitionId: comp.id,
 			patrolId: p.id,
 			itemId,
 			raw: { value, style },
 			baseVersion,
-			origin: 'admin',
 			userId: user.id,
 			reason: reason || null
 		});
 		if (res.result === 'rejected') return fail(400, { itemId, message: res.reason });
-		if (res.result === 'conflict') return fail(409, { itemId, message: 'Poängen ändrades av någon annan samtidigt. Ändringen ligger nu under Konflikter.' });
+		if (res.result === 'stale') return fail(409, { itemId, message: 'Poängen har ändrats, titta igen. Nu visas den senaste poängen.' });
 		if (res.result === 'duplicate') return { itemId, saved: false, message: 'Oförändrat — samma poäng var redan sparad.' };
 		return { itemId, saved: true, message: 'Ändringen är sparad.' };
 	}

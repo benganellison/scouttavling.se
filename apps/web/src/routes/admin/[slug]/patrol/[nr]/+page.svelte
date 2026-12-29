@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { selectableValues, styleValues } from '@scouttavling/domain';
 	import StatusPill from '#lib/ui/patrols/StatusPill.svelte';
 	import Medal from '#lib/ui/live/Medal.svelte';
@@ -111,8 +112,10 @@
 							class="stack item"
 							use:enhance={() => {
 								saving = true;
-								return async ({ update }) => {
+								return async ({ update, result }) => {
 									await update({ reset: false });
+									// Refused because the score changed meanwhile: show it.
+									if (result.type === 'failure') await invalidateAll();
 									saving = false;
 								};
 							}}

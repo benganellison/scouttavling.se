@@ -151,7 +151,7 @@
 									<span class="muted small">{f.what} · {f.by}{f.edited ? ' · ändrad' : ''}</span>
 								</span>
 								<span class="fpts">
-									{f.state === 'void' ? 'ångrad' : f.stylePoints ? `${f.points} + ${f.stylePoints}` : `${f.points}`}
+									{f.state === 'withdrawn' ? 'återtagen' : f.state === 'void' ? 'ångrad' : f.stylePoints ? `${f.points} + ${f.stylePoints}` : `${f.points}`}
 								</span>
 							</li>
 						{/each}

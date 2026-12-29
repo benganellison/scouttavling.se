@@ -175,6 +175,19 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			}
 			await db.insert(schema.statusEvent).values({ patrolId: p.id, status: 'finished', deviceId: device.id, userId: helper.id });
 		}
+		await db.insert(schema.report).values({
+			competitionId: comp.id,
+			patrolId: patrols[0].id,
+			itemId: items[0].id,
+			deviceId: device.id,
+			points: 18,
+			raw: { value: 18, style: null },
+			note: 'Enligt Volontär Påhittad',
+			reportedAt: new Date()
+		});
+		await db
+			.insert(schema.conflict)
+			.values({ competitionId: comp.id, patrolId: patrols[0].id, stationId: stations[0].id, status: 'resolved', resolvedBy: helper.id });
 		await db.insert(schema.scoreConflict).values({
 			competitionId: comp.id,
 			patrolId: patrols[0].id,
@@ -256,6 +269,9 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		const [conflict] = await db.select().from(schema.scoreConflict).where(eq(schema.scoreConflict.competitionId, comp.id));
 		expect(conflict.incoming).toEqual({ points: 17 });
 		expect(conflict.commandId).toBeNull();
+		expect(await db.select().from(schema.report).where(eq(schema.report.competitionId, comp.id))).toEqual([]);
+		const [decided] = await db.select().from(schema.conflict).where(eq(schema.conflict.competitionId, comp.id));
+		expect(decided.resolvedBy).toBeNull();
 		const events = await db.select().from(schema.statusEvent).where(inArray(schema.statusEvent.patrolId, pids));
 		expect(events.every((e) => e.deviceId === null && e.userId === null)).toBe(true);
 		const [cmd] = await db.select().from(schema.command).where(eq(schema.command.competitionId, comp.id));

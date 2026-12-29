@@ -278,7 +278,7 @@ test('fix: conflicts name the reporter; a report after closing is kept for HQ, w
 		${sql.json({ points: s.points, stylePoints: 2, version: s.version, state: 'active', origin: 'device' })},
 		${sql.json({ points: 9, stylePoints: 1, origin: 'admin', userId: bengt.id, raw: { value: 9, style: 1 } })})`;
 	await adminPage.goto(`/admin/${SLUG}/conflicts`);
-	const card = adminPage.getByTestId('conflict').filter({ hasText: '128' });
+	const card = adminPage.getByTestId('parked').filter({ hasText: '128' });
 	await expect(card.locator('.side').first()).toContainText('Anna Rapport');
 	await expect(card.locator('.side.new')).toContainText('Bengt Ellison');
 	await card.screenshot({ path: 'e2e/screenshots/patrol-conflict.png' });

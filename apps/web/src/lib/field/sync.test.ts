@@ -132,6 +132,39 @@ describe('SyncEngine', () => {
 		expect((await db.outbox.get(row.commandId))!.state).toBe('rejected');
 	});
 
+	it('a conflict on the phone goes away when the server says it is decided', async () => {
+		const db = await setup();
+		const row = scoreRow();
+		await db.outbox.add(row);
+		await localScore(db, row.commandId);
+		const key = scoreKey(SLUG, PATROL, ITEM);
+		await db.scores.update(key, { conflict: { points: 8, stylePoints: 0, version: 1, state: 'active' } });
+		const pack = (contested: boolean) => ({
+			cursor: 1,
+			serverTime: new Date().toISOString(),
+			scores: [
+				{
+					patrolId: PATROL,
+					itemId: ITEM,
+					points: 8,
+					stylePoints: 0,
+					raw: { value: 8, style: null },
+					state: 'active',
+					version: 1,
+					at: new Date().toISOString(),
+					by: 'Anna',
+					mine: true,
+					contested
+				}
+			]
+		});
+		const pull = (contested: boolean) => new SyncEngine(db, SLUG, (async () => Response.json(pack(contested))) as typeof globalThis.fetch).pull();
+		await pull(true);
+		expect(await db.scores.get(key)).toMatchObject({ conflict: { points: 8 }, local: { value: 12 } });
+		await pull(false);
+		expect(await db.scores.get(key)).toMatchObject({ conflict: null, local: null, server: { points: 8, by: 'Anna' } });
+	});
+
 	it('a disconnected phone gets an AuthError with a message for the volunteer, and the report stays', async () => {
 		const db = await setup();
 		const row = scoreRow();
