@@ -48,11 +48,15 @@ The people running the competition on the day; who volunteers call.
 _Avoid_: HQ (that is the place, not the people)
 
 **HQ** (*ledningscentralen*):
-Where a running competition is monitored and conflicts are decided.
+Where a running competition is monitored, and where conflicts the stations have not settled are decided.
 
 **Volunteer** (*funktionär*):
 A person who reports from a station or the start & finish desk. Needs no account.
 _Avoid_: Official, judge
+
+**Station lead** (*kontrollansvarig*):
+A volunteer who may also decide conflicts and correct others' scores at their own station. A station can have several.
+_Avoid_: Station contact (a name and phone number, with no rights)
 
 **Start & finish desk** (*start & mål*):
 The volunteers who mark patrols as started and finished. They do not give points.
@@ -153,7 +157,7 @@ Points for how a task was done, given beside the ordinary points.
 A score as sent in by a volunteer. It becomes the score unless it is a conflict, quarantined or refused.
 
 **Conflict** (*konflikt*):
-Differing reports from two volunteers for the same patrol and score item. HQ decides which one counts, unless one of them is withdrawn.
+Differing reports from two volunteers for the same patrol and score item. The station lead or HQ decides which one counts, unless one of them is withdrawn.
 _Avoid_: Using it when a volunteer changes their own report
 
 **Quarantine** (*karantän*):
