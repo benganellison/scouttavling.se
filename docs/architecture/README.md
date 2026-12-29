@@ -1,6 +1,6 @@
 # Architecture
 
-Architecture of scouttavling.se, a rebuild of gokapp. Start with the overview: **§0 says what v0.1 actually is**; the rest records the proposal and the reasons behind each decision. New to the code? Read [CONTRIBUTING.md](../../CONTRIBUTING.md) first.
+Architecture of scouttavling.se, a rebuild of gokapp. Terms are defined in [GLOSSARY.md](../../GLOSSARY.md) and the lasting decisions, with their reasons, in [docs/adr/](../adr/); where an ADR and a section here disagree, the ADR wins. Start with the overview: **§0 says what v0.1 actually is**; the rest records the proposal and the reasons behind each decision. New to the code? Read [CONTRIBUTING.md](../../CONTRIBUTING.md) first.
 
 | Doc | Contents |
 |---|---|

@@ -131,7 +131,7 @@ type Command = {
 
 ### 3.5 Conflicts
 - The server flags a conflict when a `score.set` carries a `baseVersion` older than the current version **and** the newer write came from a different device. A typical case is HQ correcting a score while the volunteer was offline.
-- The client shows the conflict in the **log**, not as a modal. The row shows "Din: 14 · HQ: 16 (Anna, 13:55)" and two big buttons, "Behåll HQ:s" and "Skicka min igen". Choosing the latter sends a `score.set` with the fresh `baseVersion`.
+- **To change ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)):** HQ decides, and the volunteer is told at once. As built: the client shows the conflict in the **log**, not as a modal. The row shows "Din: 14 · HQ: 16 (Anna, 13:55)" and two big buttons, "Behåll HQ:s" and "Skicka min igen". Choosing the latter sends a `score.set` with the fresh `baseVersion`.
 - Unresolved conflicts keep the sync badge orange. HQ sees the same conflict on its side.
 - Rejected commands (e.g. "patrol resigned") get the same inline treatment with an explanation.
 

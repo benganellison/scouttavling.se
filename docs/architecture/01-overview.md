@@ -32,7 +32,7 @@ The ranking (02) and both distribution strategies follow gokapp's behaviour exac
 | Other | qrcode (SVG), mysql2 (gokapp import CLI only) |
 | Tests | Vitest + fast-check (unit, property and `*.db.test.ts` against a real Postgres), Playwright (e2e) |
 | Quality | ESLint (incl. the module boundaries below), Prettier, `svelte-check`, `tsc -p apps/web/tsconfig.tools.json` |
-| Hosting | **Decided: one VPS** with Docker Compose: Traefik v3.7.16 (TLS, www redirect, compression) behind a read-only docker-socket proxy, the app, Postgres, nightly local dumps and restic offsite backups (`compose.prod.yaml`, `scripts/deploy.sh`, 04 §7) |
+| Hosting | **Not decided** ([ADR-0002](../adr/0002-portable-app-one-instance.md)); Scouterna's web services are the hope. Built and documented so far: one VPS with Docker Compose: Traefik v3.7.16 (TLS, www redirect, compression) behind a read-only docker-socket proxy, the app, Postgres, nightly local dumps and restic offsite backups (`compose.prod.yaml`, `scripts/deploy.sh`, 04 §7) |
 
 **Proposed but not built** (each can still be added; none is needed for v0.1):
 
@@ -111,7 +111,7 @@ flowchart LR
 | Auth (field) | QR invite → device grant (ES256 via `jose` 6.2.12) bound to a WebCrypto key → every offline command signed | Plain bearer cookie | 04 §3 |
 | Import | Parsed in the browser (SheetJS in a worker) against an allowlist of fields. Personnummer, addresses and criminal-record status are never uploaded, and the server rejects unknown fields. | Server-side parsing | 03 §8, 04 §6 |
 | Printing | Browser HTML/CSS print for every A4 artifact, including "Save as PDF". A server PDF renderer is optional later. | All-server PDF (headless Chromium in the app image) | 03 §7, 02 §8 |
-| Hosting | **Deferred.** Requirements: EU residency, OCI container, ≥60-min SSE requests, scale to zero with min-instances = 1 on event weekends. Options: Cloud Run (europe-north1) + Neon, Scaleway Serverless Containers + Serverless SQL, or a VPS (e.g. Hetzner) with Docker Compose + Traefik. | Committing to one host now | 04 §7 |
+| Hosting | **Deferred** ([ADR-0002](../adr/0002-portable-app-one-instance.md): hopefully Scouterna's web services). Requirements: EU residency, OCI container, ≥60-min SSE requests, scale to zero with min-instances = 1 on event weekends. Options: Cloud Run (europe-north1) + Neon, Scaleway Serverless Containers + Serverless SQL, or a VPS (e.g. Hetzner) with Docker Compose + Traefik. | Committing to one host now | 04 §7 |
 | Images | Event and series images (logos, covers) are stored **in Postgres** behind one module (`assetStore.ts`). Object storage only if uploads grow a lot (e.g. protocol or user photos). | An S3 bucket from day one | 05 §6 |
 | Series | A **series** (GökOpen) owns branding and class colours; each year is a competition (edition). Public archive at `/t/<series>`. Personal data is removed manually per closed edition; results stay identical. | Copying competitions by hand each year | 05 |
 | Migration | No personal data moves from gokapp. Old years are imported into the series archive (patrol name, kår, class, points) with `npm run gokapp:import`. Pilot runs in parallel with gokapp. | Big-bang switch | 04 §8, 02 §9 |
@@ -172,7 +172,7 @@ Every version below was verified against the npm registry, nodejs.org, postgresq
 - **Backend language (product owner, 2026-10-15):** TypeScript end-to-end, one codebase.
 
 **For the team:**
-1. **Hosting (deferred).** Choose between serverless containers (Cloud Run + Neon, or Scaleway Serverless Containers + Serverless SQL) and a VPS, after the phase-0 spike measures cold starts and SSE behaviour (04 §7). Does the district, as processor, require an **EU-owned** provider? That would rule out Cloud Run/Neon.
+1. **Hosting (deferred).** The hope is Scouterna's own web services ([ADR-0002](../adr/0002-portable-app-one-instance.md)). The original question: choose between serverless containers (Cloud Run + Neon, or Scaleway Serverless Containers + Serverless SQL) and a VPS, after the phase-0 spike measures cold starts and SSE behaviour (04 §7). Does the district, as processor, require an **EU-owned** provider? That would rule out Cloud Run/Neon.
 2. Whether to add Postgres row-level security on top of the app-level scoping to each competition (02 §2, 04 §4).
 3. Confirm the prices that could not be verified: Scaleway Serverless SQL, Hetzner after its 2026 repricing, and 46elks. The docs give ranges.
 
