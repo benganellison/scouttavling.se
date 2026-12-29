@@ -284,7 +284,7 @@ test('8: "Ta bort tävlingen från telefonen" leaves nothing about the competiti
 });
 
 test('two phones report differently: HQ sees both, a withdrawal settles it, and HQ decides the next one', async ({ browser }) => {
-	await clearScores([136, 141], 'Första hjälpen');
+	await clearScores([119, 136, 141], 'Första hjälpen');
 	const phone = async (name: string) => {
 		const p = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
 		await join(p, await createInvite('Första hjälpen'), name);
@@ -295,6 +295,13 @@ test('two phones report differently: HQ sees both, a withdrawal settles it, and 
 	const erik = await phone('Erik Sedan');
 	const home = (p: Page) => p.getByRole('link', { name: 'Kontroll', exact: true }).click();
 	const points = async (nr: number) => (await scoresFor(nr, 'Första hjälpen')).filter((s) => s.state === 'active').map((s) => s.points);
+	const done = async (p: Page) => {
+		await p.getByRole('link', { name: 'Skanna nästa patrull' }).click();
+		await p.getByRole('link', { name: 'Stäng' }).click();
+	};
+	// Visit the pages once while online (the dev server serves route chunks lazily; a build precaches them).
+	await scoreK6(erik, 119, 10, 2);
+	await done(erik);
 	// Erik is offline, so his phone does not know that Anna has reported.
 	const conflictOn = async (nr: number) => {
 		await erik.context().setOffline(true);
@@ -302,7 +309,9 @@ test('two phones report differently: HQ sees both, a withdrawal settles it, and 
 		await expect.poll(() => points(nr), { timeout: 20_000 }).toEqual([12]);
 		await scoreK6(erik, nr, 7, 2);
 		await erik.context().setOffline(false);
-		for (const p of [anna, erik]) await p.goto(`/f/${SLUG}`);
+		await erik.evaluate(() => dispatchEvent(new Event('online')));
+		await done(anna);
+		await done(erik);
 		await expect(erik.getByTestId('sync-pill')).toContainText('Konflikt', { timeout: 20_000 });
 		expect(await points(nr)).toEqual([12]);
 	};
