@@ -1,18 +1,17 @@
 /**
- * Field app state + sync engine (03 §3.3–3.5, contract C8).
+ * Field app state (03 §3.3–3.5, contract C8): what the screens show, and when to sync.
  *
  * - Reads come from Dexie (liveQuery → $state); the UI never waits on the network.
- * - Saves go to the outbox and update the local projection optimistically.
+ * - The rules for reports (save, undo, withdraw, their state) are in reports.ts, sending in sync.ts.
  * - The flusher sends ~3 s after the last change, then every 10 s, on `online`
  *   and on visibility, with exponential backoff; one tab at a time (Web Locks).
- * - Commands are signed at flush time (deviceSeq + prev hash assigned then), so
- *   an undo within the window simply deletes the unsigned command.
  */
 import { getContext, setContext } from 'svelte';
 import { liveQuery } from 'dexie';
-import { evaluate, parsePatrolCode, verifyPatrolCode, type ScoreItemDef } from '@scouttavling/domain';
-import { fieldDb, scoreKey, type GrantRow, type LocalScore, type LocalStatus, type LocalValue, type OutboxRow, type Pack, type PackRow } from './db.ts';
-import { uuidv7, type PatrolStatus } from './protocol.ts';
+import { parsePatrolCode, verifyPatrolCode } from '@scouttavling/domain';
+import { fieldDb, type GrantRow, type LocalScore, type LocalStatus, type OutboxRow, type Pack, type PackRow } from './db.ts';
+import type { PatrolStatus } from './protocol.ts';
+import { PhoneReports, ReportView, type SaveEntry } from './reports.ts';
 import { AuthError, SyncEngine } from './sync.ts';
 
 export const UNDO_MS = 10_000;
@@ -23,28 +22,6 @@ const MAX_BACKOFF_MS = 120_000;
 export type PackItem = Pack['items'][number];
 export type PackPatrol = Pack['patrols'][number];
 export type PackStation = Pack['stations'][number];
-
-export interface DisplayScore {
-	points: number;
-	stylePoints: number;
-	raw: { value: number; style: number | null };
-	state: 'active' | 'void';
-	at: number;
-	by: string;
-	version: number | null;
-	sync: 'synced' | 'pending' | 'conflict' | 'problem' | 'review';
-}
-
-export interface SaveEntry {
-	itemId: string;
-	value: number;
-	style: number | null;
-	note?: string | null;
-}
-
-/** Sync states from fine to needs-attention: a station's state is its worst item's. */
-export const SYNC_SEVERITY: DisplayScore['sync'][] = ['synced', 'pending', 'review', 'problem', 'conflict'];
-export const worstSync = (a: DisplayScore['sync'], b: DisplayScore['sync']) => (SYNC_SEVERITY.indexOf(b) > SYNC_SEVERITY.indexOf(a) ? b : a);
 
 export class FieldApp {
 	readonly slug: string;
@@ -69,20 +46,14 @@ export class FieldApp {
 	patrols = $derived(this.pack?.patrols ?? []);
 	patrolById = $derived(new Map(this.patrols.map((p) => [p.id, p])));
 	patrolByNumber = $derived(new Map(this.patrols.map((p) => [p.number, p])));
-	scoreByKey = $derived(new Map(this.scores.map((s) => [s.key, s])));
-	outboxById = $derived(new Map(this.outbox.map((o) => [o.commandId, o])));
-	statusOverride = $derived(new Map(this.statuses.map((s) => [s.patrolId, s])));
-	pendingRows = $derived(this.outbox.filter((o) => o.state === 'pending'));
-	/** Pending reports (a Mål save with 4 items counts as one). */
-	pendingCount = $derived(new Set(this.pendingRows.map((o) => o.groupId)).size);
-	/** Real conflicts only (someone else changed the score). */
-	conflictCount = $derived(this.scores.filter((s) => s.conflict).length);
-	/** Reports the server refused (e.g. competition closed); the reason is in the log. */
-	rejectedCount = $derived(
-		this.scores.filter((s) => !s.conflict && s.problem).length +
-			this.outbox.filter((o) => o.type === 'SetStatus' && o.state === 'rejected' && this.statusOverride.get(o.payload.patrolId)?.commandId === o.commandId)
-				.length
+	private displayName = $derived(this.grant?.displayName ?? '');
+	private view = $derived.by(
+		() => new ReportView({ slug: this.slug, displayName: this.displayName, scores: this.scores, outbox: this.outbox, statuses: this.statuses })
 	);
+	statusOverride = $derived(this.view.statusOverride);
+	pendingCount = $derived(this.view.pendingCount);
+	conflictCount = $derived(this.view.conflictCount);
+	rejectedCount = $derived(this.view.rejectedCount);
 	/** The organiser closed the competition: the server no longer accepts reports. */
 	closed = $derived(this.pack?.competition.status === 'closed');
 	unreadCount = $derived((this.pack?.messages ?? []).filter((m) => !m.read).length);
@@ -93,10 +64,12 @@ export class FieldApp {
 	private cleanup: (() => void)[] = [];
 	private db = fieldDb();
 	private engine: SyncEngine;
+	private reports: PhoneReports;
 
 	constructor(slug: string) {
 		this.slug = slug;
 		this.engine = new SyncEngine(this.db, slug);
+		this.reports = new PhoneReports(this.db, slug);
 	}
 
 	// ---------- lifecycle ----------
@@ -160,25 +133,8 @@ export class FieldApp {
 		return Date.now() + (this.packRow?.offsetMs ?? 0);
 	}
 
-	display(patrolId: string, itemId: string): DisplayScore | null {
-		const s = this.scoreByKey.get(scoreKey(this.slug, patrolId, itemId));
-		if (!s) return null;
-		if (s.local) {
-			const row = this.outboxById.get(s.local.commandId);
-			const sync = s.conflict ? 'conflict' : s.problem ? 'problem' : row?.state === 'quarantined' ? 'review' : 'pending';
-			return { ...s.local, raw: { value: s.local.value, style: s.local.style }, by: this.grant?.displayName ?? '', version: s.server?.version ?? null, sync };
-		}
-		if (!s.server) return null;
-		return {
-			points: s.server.points,
-			stylePoints: s.server.stylePoints,
-			raw: s.server.raw,
-			state: s.server.state,
-			at: Date.parse(s.server.at),
-			by: s.server.by,
-			version: s.server.version,
-			sync: s.conflict ? 'conflict' : s.problem ? 'problem' : 'synced'
-		};
+	display(patrolId: string, itemId: string) {
+		return this.view.score(patrolId, itemId);
 	}
 
 	patrolStatus(p: PackPatrol): PatrolStatus {
@@ -190,52 +146,18 @@ export class FieldApp {
 		return station.trackIds === null || (p.trackId !== null && station.trackIds.includes(p.trackId));
 	}
 
-	/** Items the volunteer actually fills in (AUTO_ON_SCAN is recorded automatically). */
-
-	/** The patrol's result at this station across all items, or null if not (fully) reported. */
+	/** The patrol's result at this station (ReportView.stationResult). */
 	stationResult(patrolId: string) {
-		const items = this.items;
-		if (!items.length) return null;
-		let points = 0;
-		let style = 0;
-		let at = 0;
-		let by = '';
-		let sync: DisplayScore['sync'] = 'synced';
-		for (const it of items) {
-			const d = this.display(patrolId, it.id);
-			if (!d || d.state !== 'active') return null;
-			points += d.points;
-			style += d.stylePoints;
-			if (d.at > at) {
-				at = d.at;
-				by = d.by;
-			}
-			sync = worstSync(sync, d.sync);
-		}
-		return { points, style, total: points + style, at, by, sync };
+		return this.view.stationResult(patrolId, this.itemIds());
 	}
 
-	/**
-	 * What this phone has reported for a patrol at its station, for the log: the result (null while
-	 * incomplete or removed), the worst sync state, and the server's side of a conflict. null when
-	 * there is nothing to show.
-	 */
+	/** The patrol's line in the log (ReportView.stationReport). */
 	stationReport(patrolId: string) {
-		const parts = this.items.map((it) => ({ s: this.scoreByKey.get(scoreKey(this.slug, patrolId, it.id)), d: this.display(patrolId, it.id) }));
-		if (!parts.some((x) => x.d)) return null;
-		const result = this.stationResult(patrolId);
-		const voidPending = !result && parts.some((x) => x.d?.state === 'void' && x.d.sync === 'pending');
-		const conflict = parts.find((x) => x.s?.conflict)?.s?.conflict ?? null;
-		const problem = parts.find((x) => x.s?.problem)?.s?.problem ?? null;
-		if (!result && !voidPending && !conflict && !problem) return null;
-		const sync: DisplayScore['sync'] = conflict
-			? 'conflict'
-			: problem
-				? 'problem'
-				: parts.reduce<DisplayScore['sync']>((w, x) => (x.d ? worstSync(w, x.d.sync) : w), 'synced');
-		/** This phone has something to change or take back. */
-		const mine = parts.some((x) => (x.s?.local ? x.s.local.state === 'active' : x.s?.server?.mine));
-		return { result, sync, voidPending, conflict, problem, mine, at: Math.max(...parts.map((x) => x.d?.at ?? 0)) };
+		return this.view.stationReport(patrolId, this.itemIds());
+	}
+
+	private itemIds(): string[] {
+		return this.items.map((i) => i.id);
 	}
 
 	/**
@@ -253,159 +175,32 @@ export class FieldApp {
 
 	// ---------- writes ----------
 
-	private def(itemId: string): ScoreItemDef | undefined {
-		return this.pack?.items.find((i) => i.id === itemId);
-	}
-
-	/** Base for a new command on (patrol,item): own unconfirmed command → chain to it; else the server version we saw. */
-	private baseFor(s: LocalScore | undefined): { baseVersion: number | null; baseFrom: string | null } {
-		if (s?.conflict) return { baseVersion: s.conflict.version, baseFrom: null };
-		if (s?.local) {
-			const row = this.outboxById.get(s.local.commandId);
-			if (row && row.state === 'pending') return { baseVersion: null, baseFrom: row.commandId };
-		}
-		return { baseVersion: s?.server?.version ?? null, baseFrom: null };
-	}
-
-	/** One save = one command per item, all in one group (one undo). Returns the group id. */
 	async saveScores(patrolId: string, entries: SaveEntry[]): Promise<string> {
-		const db = this.db;
-		const groupId = uuidv7();
-		const now = this.serverNow();
-		await db.transaction('rw', db.outbox, db.scores, async () => {
-			for (const [i, e] of entries.entries()) {
-				const def = this.def(e.itemId);
-				if (!def) throw new Error('Okänt moment');
-				const value = evaluate(def, { value: e.value, style: e.style });
-				const key = scoreKey(this.slug, patrolId, e.itemId);
-				const cur = await db.scores.get(key);
-				const commandId = uuidv7(now + i);
-				const local: LocalValue = { value: e.value, style: def.styleEnabled ? e.style : null, ...value, state: 'active', at: now, commandId };
-				await db.outbox.add({
-					commandId,
-					slug: this.slug,
-					groupId,
-					createdAt: now + i,
-					type: 'SetScore',
-					state: 'pending',
-					payload: { patrolId, itemId: e.itemId, value: e.value, style: def.styleEnabled ? e.style : null, ...(e.note ? { note: e.note } : {}) },
-					...this.baseFor(cur),
-					prevLocal: cur?.local ?? serverAsLocal(cur)
-				});
-				await db.scores.put({ key, slug: this.slug, patrolId, itemId: e.itemId, server: cur?.server ?? null, local, conflict: null, problem: null });
-			}
-		});
+		const groupId = await this.reports.save(patrolId, entries);
 		this.flushSoon();
 		return groupId;
 	}
 
-	/** "Ta bort" and "Ta tillbaka min rapport": VoidScore for every item of the station this phone has reported. */
-	async voidPatrol(patrolId: string, itemIds = this.items.map((i) => i.id)): Promise<string> {
-		const db = this.db;
-		const groupId = uuidv7();
-		const now = this.serverNow();
-		await db.transaction('rw', db.outbox, db.scores, async () => {
-			for (const [i, itemId] of itemIds.entries()) {
-				const key = scoreKey(this.slug, patrolId, itemId);
-				const cur = await db.scores.get(key);
-				if (!cur || (!cur.local && !cur.server?.mine) || cur.local?.state === 'void') continue;
-				const commandId = uuidv7(now + i);
-				await db.outbox.add({
-					commandId,
-					slug: this.slug,
-					groupId,
-					createdAt: now + i,
-					type: 'VoidScore',
-					state: 'pending',
-					payload: { patrolId, itemId },
-					...this.baseFor(cur),
-					prevLocal: cur.local
-				});
-				const base = cur.local ?? {
-					value: cur.server!.raw.value,
-					style: cur.server!.raw.style,
-					points: cur.server!.points,
-					stylePoints: cur.server!.stylePoints
-				};
-				await db.scores.put({ ...cur, local: { ...base, state: 'void', at: now, commandId }, conflict: null, problem: null });
-			}
-		});
+	/** "Ta bort" and "Ta tillbaka min rapport": withdraws every item of the station this phone has reported. */
+	async voidPatrol(patrolId: string): Promise<string> {
+		const groupId = await this.reports.withdraw(patrolId, this.itemIds());
 		this.flushSoon();
 		return groupId;
 	}
 
 	async setStatus(patrolId: string, status: PatrolStatus): Promise<string> {
-		const db = this.db;
-		const groupId = uuidv7();
-		const now = this.serverNow();
-		const p = this.patrolById.get(patrolId);
-		const prevStatus = p ? this.patrolStatus(p) : undefined;
-		const commandId = uuidv7(now);
-		await db.transaction('rw', db.outbox, db.statuses, async () => {
-			await db.outbox.add({
-				commandId,
-				slug: this.slug,
-				groupId,
-				createdAt: now,
-				type: 'SetStatus',
-				state: 'pending',
-				payload: { patrolId, status },
-				baseVersion: null,
-				baseFrom: null,
-				prevStatus
-			});
-			await db.statuses.put({ key: `${this.slug}|${patrolId}`, slug: this.slug, patrolId, status, commandId, at: now });
-		});
+		const groupId = await this.reports.setStatus(patrolId, status);
 		this.flushSoon();
 		return groupId;
 	}
 
-	/** Undo a save: unsent commands are deleted; sent ones get a compensating command. */
 	async undo(groupId: string) {
-		const db = this.db;
-		const rows = await db.outbox.where('groupId').equals(groupId).toArray();
-		const compensate: OutboxRow[] = [];
-		await db.transaction('rw', db.outbox, db.scores, db.statuses, async () => {
-			for (const row of rows) {
-				if (!row.jws) {
-					await db.outbox.delete(row.commandId);
-					if (row.type === 'SetStatus') {
-						const k = `${this.slug}|${row.payload.patrolId}`;
-						const st = await db.statuses.get(k);
-						if (st?.commandId === row.commandId) await db.statuses.delete(k);
-					} else {
-						const key = scoreKey(this.slug, row.payload.patrolId, row.payload.itemId as string);
-						const cur = await db.scores.get(key);
-						if (cur && cur.local?.commandId === row.commandId) {
-							const prev = row.prevLocal && (await db.outbox.get(row.prevLocal.commandId))?.state === 'pending' ? row.prevLocal : null;
-							if (!prev && !cur.server) await db.scores.delete(key);
-							else await db.scores.put({ ...cur, local: prev });
-						}
-					}
-				} else compensate.push(row);
-			}
-		});
-		for (const row of compensate) {
-			const pid = row.payload.patrolId;
-			if (row.type === 'SetStatus') {
-				if (row.prevStatus) await this.setStatus(pid, row.prevStatus);
-			} else if (row.type === 'SetScore') {
-				const prev = row.prevLocal;
-				if (prev && prev.state === 'active') await this.saveScores(pid, [{ itemId: row.payload.itemId as string, value: prev.value, style: prev.style }]);
-				else await this.voidPatrol(pid, [row.payload.itemId as string]);
-			}
-		}
+		if (await this.reports.undo(groupId)) this.flushSoon();
 	}
 
-	/** A report the server refused: remove it from the log, back to what the server has. */
+	/** A report the server refused: remove it from the log, then fetch what the server has. */
 	async dismissProblem(patrolId: string) {
-		const db = this.db;
-		await db.transaction('rw', db.scores, async () => {
-			for (const it of this.items) {
-				const cur = await db.scores.get(scoreKey(this.slug, patrolId, it.id));
-				if (cur?.problem) await db.scores.put({ ...cur, local: null, problem: null });
-			}
-		});
+		await this.reports.dismissRefused(patrolId, this.itemIds());
 		void this.syncNow();
 	}
 
@@ -464,7 +259,7 @@ export class FieldApp {
 			} finally {
 				this.syncing = false;
 				const backoff = this.failures ? Math.min(TICK_MS * 2 ** (this.failures - 1), MAX_BACKOFF_MS) * (0.8 + Math.random() * 0.4) : TICK_MS;
-				this.schedule(this.pendingRows.length && !this.failures ? Math.min(backoff, FLUSH_DELAY_MS) : backoff);
+				this.schedule(this.pendingCount && !this.failures ? Math.min(backoff, FLUSH_DELAY_MS) : backoff);
 			}
 		};
 		const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
@@ -472,20 +267,6 @@ export class FieldApp {
 		if (locks?.request) await locks.request(`st-sync-${this.slug}`, { ifAvailable: true }, async (lock) => (lock ? run() : this.schedule(TICK_MS)));
 		else await run();
 	}
-}
-
-/** This phone's synced score as an undo target. Undoing a change to somebody else's score takes the report back instead. */
-function serverAsLocal(s: LocalScore | undefined): LocalValue | null {
-	if (!s?.server?.mine || s.server.state !== 'active') return null;
-	return {
-		value: s.server.raw.value,
-		style: s.server.raw.style,
-		points: s.server.points,
-		stylePoints: s.server.stylePoints,
-		state: 'active',
-		at: Date.parse(s.server.at),
-		commandId: ''
-	};
 }
 
 // ---------- forgetting ----------
