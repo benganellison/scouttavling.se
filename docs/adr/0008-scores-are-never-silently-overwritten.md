@@ -7,13 +7,13 @@ A conflict does not only mean that the points are wrong. Often one of the report
 **Different volunteers**
 
 - **HQ decides** which report counts. No volunteer can replace another volunteer's score.
-- **Both volunteers are told** as soon as their phones have a connection, and asked to check that they reported the right patrol.
+- **Both volunteers are told** as soon as their phones have a connection, and asked to check that they reported the right patrol. They see when each report was made, which helps them work out which patrol was really there.
 - **Either of them can withdraw their own report.** The other report then counts and the conflict is closed, without HQ.
 
 **The same volunteer, on the same phone**
 
 - They can change their own report, and it is not a conflict.
-- They are told first that they have already reported this patrol, with the earlier score, because either the earlier or the new report may belong to another patrol.
+- They are told first that they have already reported this patrol, with the earlier score and its time, because either the earlier or the new report may belong to another patrol.
 
 Two identical reports are not a conflict. Every change to a score is kept in its history.
 
