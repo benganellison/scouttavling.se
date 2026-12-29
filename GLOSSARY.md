@@ -153,7 +153,8 @@ Points for how a task was done, given beside the ordinary points.
 A score as sent in by a volunteer. It becomes the score unless it is a conflict, quarantined or refused.
 
 **Conflict** (*konflikt*):
-Two differing reports for the same patrol and score item. HQ decides which one counts.
+Differing reports from two volunteers for the same patrol and score item. HQ decides which one counts, unless one of them is withdrawn.
+_Avoid_: Using it when a volunteer changes their own report
 
 **Quarantine** (*karantän*):
 A report from a phone that no longer has permission, kept until HQ approves or rejects it.
