@@ -175,8 +175,11 @@ test('live dashboard, patrol edit, results, public page and ceremony', async ({ 
 		await expect(page.getByTestId('reveal-card')).toContainText('Strax dags');
 		await expect(page.getByTestId('place-item').first()).toContainText('? ? ?');
 		await shot(page, 'ceremony-start');
-		await page.getByRole('button', { name: 'Avslöja nästa' }).click();
-		await expect(page.getByTestId('reveal-name')).toBeVisible();
+		// The button is there before the page's code has started, and a click until then does nothing.
+		await expect(async () => {
+			if (!(await page.getByTestId('reveal-name').isVisible())) await page.getByRole('button', { name: 'Avslöja nästa' }).click();
+			await expect(page.getByTestId('reveal-name')).toBeVisible({ timeout: 1000 });
+		}).toPass({ timeout: 15_000 });
 		await page.keyboard.press('ArrowRight');
 		await page.keyboard.press('ArrowLeft');
 		await page.keyboard.press('ArrowRight');
