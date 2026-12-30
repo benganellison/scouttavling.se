@@ -373,7 +373,14 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		const mark = randomBytes(4).toString('hex');
 		const [comp] = await db
 			.insert(schema.competition)
-			.values({ slug: `anon-bare-${mark}`, name: 'Bar tävling', startDate: '2026-05-16', endDate: '2026-05-16', status: 'closed', patrolCodeKey: `key-${mark}` })
+			.values({
+				slug: `anon-bare-${mark}`,
+				name: 'Bar tävling',
+				startDate: '2026-05-16',
+				endDate: '2026-05-16',
+				status: 'closed',
+				patrolCodeKey: `key-${mark}`
+			})
 			.returning();
 		compIds.push(comp.id);
 		const [owner, helper] = await db
