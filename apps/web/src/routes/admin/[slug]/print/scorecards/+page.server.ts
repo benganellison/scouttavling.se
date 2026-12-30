@@ -1,6 +1,6 @@
 import { classColorTemplate, loadBranding } from '#lib/server/assets.ts';
 import { trackColors } from '#lib/brand/colors.ts';
-import { maxPoints, patrolCodeUrl } from '@scouttavling/domain';
+import { expectedAtStations, maxPoints, patrolCodeUrl } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { itemDef } from '#lib/server/scores.ts';
 import { loadPatrols, loadStations, loadTracks, scoredItems, stationDoesTrack } from '#lib/server/prep.ts';
@@ -10,7 +10,7 @@ export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
 	const showNames = event.url.searchParams.get('names') === '1';
 	const [{ days, stations }, tracks, all] = await Promise.all([loadStations(comp.id), loadTracks(comp.id), loadPatrols(comp.id)]);
-	const patrols = all.filter((p) => p.status !== 'resigned');
+	const patrols = all.filter((p) => expectedAtStations(p.status));
 	const trackName = new Map(tracks.map((t) => [t.id, t.name]));
 	const colors = trackColors(tracks, await classColorTemplate(comp.id));
 	const origin = publicOrigin(event.url);

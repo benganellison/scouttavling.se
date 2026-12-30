@@ -69,7 +69,14 @@ function seedLike(): Input {
 			[13, 3]
 		]
 	};
-	const patrols = [112, 115, 119, 123, 137, 144].map((n) => ({ id: `p${n}`, number: n, name: `Patrull ${n}`, troop: 'Kår', trackId: 'upp', status: 'active' }));
+	const patrols: Input['patrols'] = [112, 115, 119, 123, 137, 144].map((n) => ({
+		id: `p${n}`,
+		number: n,
+		name: `Patrull ${n}`,
+		troop: 'Kår',
+		trackId: 'upp',
+		status: 'active'
+	}));
 	const scores = Object.entries(sheet).flatMap(([nr, rows]) =>
 		rows.map(([points, stylePoints], i) => ({ patrolId: `p${nr}`, itemId: range[i].id, points, stylePoints }))
 	);
