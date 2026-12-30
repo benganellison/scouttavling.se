@@ -220,6 +220,7 @@ export class SyncEngine {
 
 	async pull() {
 		const db = this.db;
+		const grant = (await db.grants.get(this.slug))?.grant;
 		const before = await db.packs.get(this.slug);
 		const since = before?.format === PACK_FORMAT ? before.cursor : undefined;
 		const t0 = Date.now();
@@ -234,7 +235,10 @@ export class SyncEngine {
 			return;
 		}
 		const pack = snap as Pack;
-		await db.transaction('rw', db.packs, db.scores, db.outbox, async () => {
+		await db.transaction('rw', db.grants, db.packs, db.scores, db.outbox, async () => {
+			// The volunteer removed the competition, or joined again, while this was on its way: an answer to
+			// the old grant must not bring the patrol list back.
+			if (!grant || (await db.grants.get(this.slug))?.grant !== grant) return;
 			await db.packs.put({ slug: this.slug, pack, cursor: pack.cursor, fetchedAt: t1, offsetMs, format: PACK_FORMAT });
 			// Only rows that changed: rewriting all of them on every pack re-renders the whole station.
 			const existing = new Map((await db.scores.where('slug').equals(this.slug).toArray()).map((r) => [r.key, r]));

@@ -10,6 +10,7 @@ import { getContext, setContext } from 'svelte';
 import { liveQuery } from 'dexie';
 import { parsePatrolCode, verifyPatrolCode } from '@scouttavling/domain';
 import { fieldDb, type GrantRow, type LocalScore, type LocalStatus, type OutboxRow, type Pack, type PackRow } from './db.ts';
+import { forgetCompetition, forgetLeftovers } from './forget.ts';
 import { Latest } from './latest.ts';
 import type { PatrolStatus } from './protocol.ts';
 import { PhoneReports, ReportView, type OpenConflict, type SaveEntry } from './reports.ts';
@@ -111,6 +112,7 @@ export class FieldApp {
 		const [grant, packRow] = await Promise.all([db.grants.get(slug), db.packs.get(slug)]);
 		this.grant = grant ?? null;
 		this.packRow = packRow ?? null;
+		await forgetLeftovers(db);
 		// Before any screen: the score page fills in this phone's earlier report once, when it opens.
 		await this.refresh();
 		this.subs.push(
@@ -126,7 +128,7 @@ export class FieldApp {
 		// Personal data must not stay on volunteers' phones after the competition: a week after the
 		// permission expired, everything about it goes, also on phones that never synced again.
 		if (this.grant && this.grant.exp * 1000 < Date.now() - FORGET_AFTER_MS) {
-			await forgetCompetition(slug, { keepUnsent: false });
+			await forgetCompetition(db, slug, { keepUnsent: false });
 		}
 		this.ready = true;
 		if (!this.grant) return;
@@ -367,7 +369,7 @@ export class FieldApp {
 					this.authProblem = e.message;
 					// No longer connected (expired, disconnected, new code): drop the patrol list, contact
 					// phones, messages and sent reports. Unsent reports stay for a re-join.
-					await forgetCompetition(this.slug, { keepUnsent: true });
+					await forgetCompetition(this.db, this.slug, { keepUnsent: true });
 				} else {
 					this.failures++;
 					this.lastFailedAt = Date.now();
@@ -390,31 +392,6 @@ export class FieldApp {
 
 /** A week after the grant expired the phone forgets the competition on its own. */
 const FORGET_AFTER_MS = 7 * 86400_000;
-
-/**
- * Removes what the phone holds about a competition: patrol list (with contact phones on the desk),
- * scores, statuses, messages, sent reports. `keepUnsent`: reports not yet accepted stay (and the
- * grant, so the volunteer can re-join and send them); otherwise everything, grant included, goes.
- */
-export async function forgetCompetition(slug: string, { keepUnsent }: { keepUnsent: boolean }) {
-	const db = fieldDb();
-	await db.transaction('rw', [db.packs, db.scores, db.statuses, db.reads, db.outbox, db.grants], async () => {
-		await db.packs.delete(slug);
-		await db.scores.where('slug').equals(slug).delete();
-		await db.statuses.where('slug').equals(slug).delete();
-		await db.reads.where('slug').equals(slug).delete();
-		if (keepUnsent)
-			await db.outbox
-				.where('slug')
-				.equals(slug)
-				.and((r) => r.state !== 'pending')
-				.delete();
-		else {
-			await db.outbox.where('slug').equals(slug).delete();
-			await db.grants.delete(slug);
-		}
-	});
-}
 
 // ---------- joining ----------
 

@@ -3,7 +3,9 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { forgetCompetition, useField, hhmm, shortTroop, type PackPatrol } from '#lib/field/app.svelte.ts';
+	import { fieldDb } from '#lib/field/db.ts';
+	import { forgetCompetition } from '#lib/field/forget.ts';
+	import { useField, hhmm, shortTroop, type PackPatrol } from '#lib/field/app.svelte.ts';
 	import { applyContrast, readContrast } from '#lib/field/contrast.ts';
 	import ConflictPanel from '#lib/field/ui/ConflictPanel.svelte';
 	import Icon from '#lib/field/ui/Icon.svelte';
@@ -108,7 +110,7 @@
 
 	/** The volunteer is done: the competition (patrol list, contacts, reports) leaves this phone. */
 	async function forget() {
-		await forgetCompetition(app.slug, { keepUnsent: false });
+		await forgetCompetition(fieldDb(), app.slug, { keepUnsent: false });
 		location.href = '/';
 	}
 
