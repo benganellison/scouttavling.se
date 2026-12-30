@@ -202,11 +202,11 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 			expect(await pull()).toBeNull();
 
 			const [hq] = await db.select({ id: schema.appUser.id }).from(schema.appUser).limit(1);
-			await correctScore({ competitionId: compId, patrolId: p, itemId, raw: { value: 9, style: null }, baseVersion: 1, userId: hq.id });
+			await correctScore({ competitionId: compId, patrolId: p, itemId, raw: { value: 9, style: null }, baseVersion: 1, by: { kind: 'hq', userId: hq.id } });
 			// The third phone's report was only about the item HQ has decided.
 			expect((await pull())!.conflicts[0].others.map((o) => o.by)).toEqual(['Andra']);
 			const c = (await listConflicts(compId)).find((x) => x.patrolId === p)!;
-			await decideConflict(compId, c.id, { use: 'report', deviceId }, c.seen, hq.id);
+			await decideConflict(compId, c.id, { use: 'report', deviceId }, c.seen, { kind: 'hq', userId: hq.id });
 			expect((await pull())!.conflicts).toEqual([]);
 		});
 
@@ -278,7 +278,7 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 		expect(await conflicts()).toBe(1);
 		const c = (await listConflicts(compId)).find((x) => x.patrolId === p)!;
 		const [hq] = await db.select({ id: schema.appUser.id }).from(schema.appUser).limit(1);
-		await decideConflict(compId, c.id, { use: 'report', deviceId: other.id }, c.seen, hq.id);
+		await decideConflict(compId, c.id, { use: 'report', deviceId: other.id }, c.seen, { kind: 'hq', userId: hq.id });
 		await engine.run();
 		expect(await conflicts()).toBe(0);
 

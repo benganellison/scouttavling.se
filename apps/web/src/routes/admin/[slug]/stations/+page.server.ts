@@ -21,7 +21,7 @@ export async function load(event) {
 				db
 					.selectDistinct({ stationId: schema.invite.stationId })
 					.from(schema.invite)
-					.where(and(eq(schema.invite.competitionId, cid), isNotNull(schema.invite.stationId))),
+					.where(and(eq(schema.invite.competitionId, cid), eq(schema.invite.lead, false), isNotNull(schema.invite.stationId))),
 				db
 					.select({ itemId: schema.score.itemId, n: sql<number>`count(*)::int` })
 					.from(schema.score)

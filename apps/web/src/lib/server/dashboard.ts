@@ -1,4 +1,5 @@
 /* Ledningscentralen: key figures, station tiles, alarms and the report feed. */
+import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull, max } from 'drizzle-orm';
 import { db, schema, type CompRow } from './db/index.ts';
 import { latestSeq } from './changes.ts';
@@ -55,9 +56,8 @@ export function unseenAlarms(
 	return out;
 }
 
-export async function loadDashboard(comp: CompRow) {
-	const now = Date.now();
-	const [stations, patrols, scores, devices, statusEvents, conflicts, feed] = await Promise.all([
+export async function loadDashboard(comp: CompRow, now = Date.now()) {
+	const [stations, patrols, scores, devices, statusEvents, decisions, feed] = await Promise.all([
 		loadStations(comp.id),
 		db
 			.select({ id: schema.patrol.id, number: schema.patrol.number, name: schema.patrol.name, status: schema.patrol.status, trackId: schema.patrol.trackId })
@@ -77,7 +77,7 @@ export async function loadDashboard(comp: CompRow) {
 			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.statusEvent.patrolId))
 			.where(eq(schema.patrol.competitionId, comp.id))
 			.groupBy(schema.statusEvent.patrolId),
-		openDecisions(comp.id),
+		openDecisions(comp.id, new Date(now)),
 		loadFeed(comp.id, 12)
 	]);
 
@@ -144,9 +144,12 @@ export async function loadDashboard(comp: CompRow) {
 			href: null
 		});
 	}
+	const conflicts = decisions.due;
 	if (conflicts.length > 0) {
+		// Of what alarms now: one that becomes due later alarms again, whenever it was opened.
+		const ids = conflicts.map((c) => c.id).sort();
 		alarms.push({
-			key: `conflict:${conflicts[0].id}:${conflicts.length}`,
+			key: `conflict:${createHash('sha256').update(ids.join()).digest('base64url').slice(0, 22)}`,
 			kind: 'conflict',
 			title: conflicts.length === 1 ? '1 öppen poängkonflikt' : `${conflicts.length} öppna poängkonflikter`,
 			detail: 'Rapporter skiljer sig åt eller väntar på granskning',
@@ -160,6 +163,8 @@ export async function loadDashboard(comp: CompRow) {
 		alarms: alarms.filter((a) => !ack.has(a.key)),
 		acknowledged: alarms.filter((a) => ack.has(a.key)).length,
 		feed,
+		/** Load again then, also if nothing changes: a conflict that waits for a station lead alarms. */
+		nextCheckAt: decisions.nextCheckAt,
 		seq: await latestSeq(comp.id)
 	};
 }

@@ -108,6 +108,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 				role: 'station_volunteer',
 				stationIds: [stations[0].id],
 				displayName: 'Volontär Påhittad',
+				isLead: true,
 				publicJwk: { kty: 'EC' }
 			})
 			.returning();
@@ -198,9 +199,25 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			payload: { type: 'SetNote', payload: { patrolId: patrols[0].id, itemId: items[0].id, note: comment } },
 			result: 'accepted'
 		});
-		await db
-			.insert(schema.conflict)
-			.values({ competitionId: comp.id, patrolId: patrols[0].id, stationId: stations[0].id, status: 'resolved', resolvedBy: helper.id });
+		await db.insert(schema.conflict).values({
+			competitionId: comp.id,
+			patrolId: patrols[0].id,
+			stationId: stations[0].id,
+			status: 'resolved',
+			resolvedBy: helper.id,
+			resolvedByDevice: device.id
+		});
+		// A station lead's correction: the score and its history have the lead's phone, and the request is in the ledger.
+		await db.insert(schema.command).values({
+			id: crypto.randomUUID(),
+			competitionId: comp.id,
+			deviceId: device.id,
+			type: 'Correct',
+			payload: { type: 'Correct', deviceId: device.id, patrolId: patrols[0].id },
+			result: 'accepted',
+			resultDetail: { message: 'Poängen är rättad.' }
+		});
+		await db.update(schema.score).set({ origin: 'admin', decision: 'hand', decidedBy: 'lead' }).where(eq(schema.score.patrolId, patrols[1].id));
 		await db.insert(schema.scoreConflict).values({
 			competitionId: comp.id,
 			patrolId: patrols[0].id,
@@ -284,11 +301,12 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		expect(conflict.commandId).toBeNull();
 		expect(await db.select().from(schema.report).where(eq(schema.report.competitionId, comp.id))).toEqual([]);
 		const [decided] = await db.select().from(schema.conflict).where(eq(schema.conflict.competitionId, comp.id));
-		expect(decided.resolvedBy).toBeNull();
+		expect([decided.resolvedBy, decided.resolvedByDevice]).toEqual([null, null]);
 		const events = await db.select().from(schema.statusEvent).where(inArray(schema.statusEvent.patrolId, pids));
 		expect(events.every((e) => e.deviceId === null && e.userId === null)).toBe(true);
 		const cmd = await db.select().from(schema.command).where(eq(schema.command.competitionId, comp.id));
 		expect(cmd.map((c) => [c.payload, c.resultDetail, c.deviceId])).toEqual([
+			[{}, null, null],
 			[{}, null, null],
 			[{}, null, null]
 		]);

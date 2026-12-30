@@ -43,6 +43,7 @@ export async function inviteInfo(secret: string) {
 	}
 	return {
 		role: invite.role,
+		...(invite.lead ? { lead: true as const } : {}),
 		closed: comp.status === 'closed',
 		competition: { slug: comp.slug, name: comp.name },
 		inviter: (row.inviter ?? 'Tävlingsledningen').split(' ')[0],
@@ -107,7 +108,7 @@ export async function redeemInvite(input: { secret: unknown; displayName: unknow
 	const device = await db.transaction(async (tx) => {
 		const [d] = await tx
 			.insert(schema.device)
-			.values({ competitionId: comp.id, inviteId: invite.id, role: invite.role, stationIds, displayName, publicJwk: jwk as JsonWebKey })
+			.values({ competitionId: comp.id, inviteId: invite.id, role: invite.role, stationIds, displayName, isLead: invite.lead, publicJwk: jwk as JsonWebKey })
 			.returning();
 		await recordChange(tx, comp.id, 'device', d.id);
 		return d;
@@ -123,5 +124,15 @@ export async function redeemInvite(input: { secret: unknown; displayName: unknow
 		.setNotBefore('0s')
 		.setExpirationTime(exp)
 		.sign(key.privateKey);
-	return { grant, deviceId: device.id, slug: comp.slug, role: invite.role, stations: stationIds, displayName, exp, publicKeys: [key.publicJwk] };
+	return {
+		grant,
+		deviceId: device.id,
+		slug: comp.slug,
+		role: invite.role,
+		stations: stationIds,
+		displayName,
+		exp,
+		publicKeys: [key.publicJwk],
+		...(invite.lead ? { lead: true as const } : {})
+	};
 }

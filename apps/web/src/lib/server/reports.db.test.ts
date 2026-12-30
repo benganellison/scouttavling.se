@@ -35,6 +35,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 
 	let compId = '';
 	let hq = '';
+	const byHq = () => ({ kind: 'hq' as const, userId: hq });
 	let stationId = '';
 	let nextPatrol = 100;
 	/** Four score items at one station. */
@@ -112,7 +113,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 				...at(item),
 				raw: { value, style: null },
 				baseVersion: baseVersion === undefined ? ((await row(item))?.version ?? null) : baseVersion,
-				userId: hq
+				by: byHq()
 			});
 		const conflict = async () => {
 			const all = (await listConflicts(compId)).filter((c) => c.patrolId === p.id);
@@ -121,7 +122,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 		};
 		const decide = async (choice: Parameters<typeof decideConflict>[2]) => {
 			const c = (await conflict())!;
-			return decideConflict(compId, c.id, choice, c.seen, hq);
+			return decideConflict(compId, c.id, choice, c.seen, byHq());
 		};
 		const choose = (who: Name, rest?: 'keep' | 'drop') => decide({ use: 'report', deviceId: phone[who], rest });
 		return { id: p.id, number: n, at, report, comment, reportRows, packed, withdraw, row, score, correct, conflict, decide, choose };
@@ -138,7 +139,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 				['erik', '2026-05-15T09:30:00.000Z', 5],
 				['anna', '2026-05-15T10:00:00.000Z', 8]
 			]);
-			expect((await openDecisions(compId)).some((d) => d.id === c.id)).toBe(true);
+			expect((await openDecisions(compId)).due.some((d) => d.id === c.id)).toBe(true);
 		});
 
 		it('one conflict per patrol and station, however many items and volunteers', async () => {
@@ -244,11 +245,11 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 			const shown = (await p.conflict())!;
 			await p.report('erik', 1, 6);
 			const choice = { use: 'report', deviceId: phone.erik } as const;
-			expect(await decideConflict(compId, shown.id, choice, shown.seen, hq)).toMatchObject({ ok: false, status: 409 });
+			expect(await decideConflict(compId, shown.id, choice, shown.seen, byHq())).toMatchObject({ ok: false, status: 409 });
 			expect(await p.score(1)).toBe(8);
 			// Two people at once: one decides, the other is told.
 			const now = (await p.conflict())!;
-			const both = await Promise.all([1, 2].map(() => decideConflict(compId, now.id, choice, now.seen, hq)));
+			const both = await Promise.all([1, 2].map(() => decideConflict(compId, now.id, choice, now.seen, byHq())));
 			expect(both.map((r) => r.ok).sort()).toEqual([false, true]);
 			expect(await p.score(1)).toBe(6);
 		});
@@ -379,7 +380,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 				['anna', null]
 			]);
 			expect([await p.row(1), (await p.reportRows('erik')).map((r) => ({ ...r, note: null }))]).toEqual(before);
-			expect(await decideConflict(compId, shown.id, { use: 'report', deviceId: phone.erik }, shown.seen, hq)).toMatchObject({ ok: true });
+			expect(await decideConflict(compId, shown.id, { use: 'report', deviceId: phone.erik }, shown.seen, byHq())).toMatchObject({ ok: true });
 		});
 
 		it('twice is the same as once, and empty clears it', async () => {

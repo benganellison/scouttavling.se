@@ -30,7 +30,7 @@ export async function load(event) {
 		db
 			.selectDistinct({ stationId: schema.invite.stationId })
 			.from(schema.invite)
-			.where(and(eq(schema.invite.competitionId, cid), isNotNull(schema.invite.stationId))),
+			.where(and(eq(schema.invite.competitionId, cid), eq(schema.invite.lead, false), isNotNull(schema.invite.stationId))),
 		db.select().from(schema.day).where(eq(schema.day.competitionId, cid)).orderBy(asc(schema.day.sort)),
 		db.select({ name: schema.track.name }).from(schema.track).where(eq(schema.track.competitionId, cid)).orderBy(asc(schema.track.sort))
 	]);

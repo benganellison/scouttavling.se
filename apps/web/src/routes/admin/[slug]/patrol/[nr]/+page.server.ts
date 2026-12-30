@@ -108,11 +108,10 @@ export async function load(event) {
 	}
 	const stationCode = new Map(stations.map((st) => [st.id, st.code]));
 	for (const d of await decisionsAbout(p.id)) {
-		const at = d.at!;
 		events.push({
-			at,
-			time: formatTime(at),
-			text: `${stationCode.get(d.stationId) ?? '?'} konflikt avgjord av ${firstName(d.by)}`,
+			at: d.at,
+			time: formatTime(d.at),
+			text: `${stationCode.get(d.stationId) ?? '?'} konflikt avgjord av ${d.asLead ? `${d.by} (kontrollansvarig)` : firstName(d.by)}`,
 			kind: 'edit',
 			reason: null
 		});
@@ -191,7 +190,7 @@ export const actions = {
 			itemId,
 			raw: { value, style },
 			baseVersion,
-			userId: user.id,
+			by: { kind: 'hq', userId: user.id },
 			reason: reason || null
 		});
 		if (res.result === 'rejected') return fail(400, { itemId, message: res.reason });

@@ -55,7 +55,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 async function decide(event: Event, choiceOf: (get: (k: string) => string) => Choice) {
 	const f = await read(event);
 	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig konflikt' });
-	return answer(await decideConflict(f.compId, f.id, choiceOf(f.get), f.seen, f.userId));
+	return answer(await decideConflict(f.compId, f.id, choiceOf(f.get), f.seen, { kind: 'hq', userId: f.userId }));
 }
 
 async function park(event: Event, choice: 'use' | 'discard') {

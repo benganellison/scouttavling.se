@@ -173,6 +173,7 @@ export interface NextPlan {
 	days: { sort: number; name: string; from: string; date: string }[];
 	registrationOpensOn: string | null;
 	registrationClosesOn: string | null;
+	/** `invites`: with the leads' own. */
 	counts: { stations: number; items: number; tracks: number; invites: number };
 	/** An edition of that year already exists. */
 	existing: { slug: string; name: string } | null;
@@ -186,7 +187,7 @@ export async function planNextEdition(source: CompRow): Promise<NextPlan> {
 	const seriesName = series?.name ?? stripYear(source.name);
 	const year = editionYearOf(source) + 1;
 	const shift = editionShiftDays(source.startDate, 1);
-	const [days, [{ stations }], [{ items }], [{ tracks }], invites] = await Promise.all([
+	const [days, [{ stations }], [{ items }], [{ tracks }], invites, leadInvites] = await Promise.all([
 		db.select().from(schema.day).where(eq(schema.day.competitionId, source.id)).orderBy(asc(schema.day.sort)),
 		db
 			.select({ stations: sql<number>`count(*)::int` })
@@ -201,7 +202,8 @@ export async function planNextEdition(source: CompRow): Promise<NextPlan> {
 			.select({ tracks: sql<number>`count(*)::int` })
 			.from(schema.track)
 			.where(eq(schema.track.competitionId, source.id)),
-		activeInvites(source.id)
+		activeInvites(source.id),
+		activeInvites(source.id, { lead: true })
 	]);
 	let existing: NextPlan['existing'] = null;
 	if (series) {
@@ -232,7 +234,7 @@ export async function planNextEdition(source: CompRow): Promise<NextPlan> {
 			: [{ sort: 1, name: '', from: source.startDate, date: addDays(source.startDate, shift) }],
 		registrationOpensOn: shiftDate(source.registrationOpensOn, shift),
 		registrationClosesOn: shiftDate(source.registrationClosesOn, shift),
-		counts: { stations, items, tracks, invites: invites.size },
+		counts: { stations, items, tracks, invites: invites.size + leadInvites.size },
 		existing
 	};
 }
@@ -367,11 +369,12 @@ export async function createNextEdition(source: CompRow, input: NextInput, userI
 		}
 
 		// Invite structure: one fresh invite (new secret) per target that had an active one.
-		const invites = await activeInvites(source.id);
-		for (const inv of invites.values()) {
-			const target = inv.stationId ? stationMap.get(inv.stationId) : null;
-			if (inv.stationId && !target) continue;
-			await rotateInvite(tx, comp, target ?? null);
+		for (const lead of [false, true]) {
+			for (const inv of (await activeInvites(source.id, { lead })).values()) {
+				const target = inv.stationId ? stationMap.get(inv.stationId) : null;
+				if (inv.stationId && !target) continue;
+				await rotateInvite(tx, comp, target ?? null, { lead });
+			}
 		}
 
 		await recordChange(tx, comp.id, 'competition', comp.id);

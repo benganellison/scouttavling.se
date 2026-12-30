@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
-import { isFinishReport, nextPatrolStatus, sameScore, statusAfterUndo, type ScoreDecision, type ScoreItemDef } from '@scouttavling/domain';
+import { isFinishReport, nextPatrolStatus, sameScore, statusAfterUndo, type DecidedBy, type ScoreDecision, type ScoreItemDef } from '@scouttavling/domain';
 import { schema, type CompRow, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
 import { setPatrolStatus } from './patrolStatus.ts';
@@ -38,9 +38,17 @@ export interface Actor {
 	userId?: string | null;
 	commandId?: string | null;
 	reason?: string | null;
+	/** The phone decides as station lead. Otherwise a decision is HQ's. */
+	lead?: boolean;
 	/** When it happened (a phone's clock, capped at now). Default: now. */
 	at?: Date | null;
 }
+
+/** Who the row says decided: written together with every decision, and null without one. */
+export const deciderOf = (decision: ScoreDecision | null, by: Pick<Actor, 'lead'>): DecidedBy | null => (decision ? (by.lead ? 'lead' : 'hq') : null);
+
+/** A station lead typed this score. It has `origin` admin, since no report is behind it, and the lead's phone. */
+export const typedByLead = (s: Pick<ScoreRow, 'origin' | 'decidedBy'>) => s.origin === 'admin' && s.decidedBy === 'lead';
 
 export interface ScoreTarget {
 	competitionId: string;
@@ -53,6 +61,7 @@ export interface NewScore {
 	stylePoints: number;
 	raw: { value: number; style: number | null };
 	note?: string | null;
+	/** `device`: a phone's report. `admin`: typed by HQ, or by a station lead (then with their `deviceId`). */
 	origin: 'device' | 'admin';
 	deviceId: string | null;
 	userId: string | null;
@@ -190,7 +199,8 @@ async function addRevision(tx: Tx, s: ScoreRow, by: Actor) {
  * they are decided is updated. Call with the patrol locked.
  */
 export async function setScore(tx: Tx, w: ScoreTarget, current: ScoreRow | undefined, next: NewScore, by: Actor): Promise<ScoreRow> {
-	const { note, ...values } = next;
+	const { note, ...rest } = next;
+	const values = { ...rest, decidedBy: deciderOf(next.decision, by) };
 	if (!current) {
 		const [row] = await tx
 			.insert(schema.score)
@@ -223,7 +233,7 @@ export async function clearScore(tx: Tx, w: ScoreTarget, current: ScoreRow, deci
 	const was = current.state === 'active';
 	const [row] = await tx
 		.update(schema.score)
-		.set({ decision, state: 'void', ...(was ? { version: current.version + 1, updatedAt: sql`now()` } : {}) })
+		.set({ decision, decidedBy: deciderOf(decision, by), state: 'void', ...(was ? { version: current.version + 1, updatedAt: sql`now()` } : {}) })
 		.where(eq(schema.score.id, current.id))
 		.returning();
 	if (was) {

@@ -1,10 +1,12 @@
 /** Verifying a device grant on every field request (04 §3, C3). */
 import { refuseIfSuspended } from '../suspended.ts';
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, or } from 'drizzle-orm';
+import { LEAD_WAIT_MS } from '@scouttavling/domain';
 import { calculateJwkThumbprint, compactVerify, decodeProtectedHeader, type JWK } from 'jose';
 import { db, schema, type CompRow } from '#lib/server/db/index.ts';
 import { GRANT_TYP, type GrantClaims } from '#lib/field/protocol.ts';
+import { recordChange } from '../changes.ts';
 import { signingKey, GRANT_ISSUER } from './keys.ts';
 
 export interface DeviceContext {
@@ -57,4 +59,35 @@ export async function authenticateDevice(request: Request, slug: string): Promis
 		superseded: !!row.invite.revokedAt || claims.gen < row.invite.generation,
 		revoked: !!row.device.revokedAt
 	};
+}
+
+/** `last_seen_at` is written at most this often per phone. */
+const CONTACT_EVERY_MS = 60_000;
+
+/**
+ * Notes that the phone was in contact, for HQ's page and for whether the station has a lead. Not for a
+ * phone that can no longer do anything. A lead who comes back after a silence may take over the wait
+ * for a conflict, so HQ's page is told.
+ */
+export async function noteContact(ctx: DeviceContext, now = new Date()) {
+	if (ctx.revoked || ctx.superseded || ctx.expired) return;
+	const last = ctx.device.lastSeenAt;
+	if (last && now.getTime() - last.getTime() < CONTACT_EVERY_MS) return;
+	await db.transaction(async (tx) => {
+		const [d] = await tx
+			.update(schema.device)
+			.set({ lastSeenAt: now })
+			.where(
+				and(eq(schema.device.id, ctx.device.id), or(isNull(schema.device.lastSeenAt), lt(schema.device.lastSeenAt, new Date(now.getTime() - CONTACT_EVERY_MS))))
+			)
+			.returning({ isLead: schema.device.isLead, stationIds: schema.device.stationIds });
+		if (!d?.isLead || !d.stationIds.length || (last && now.getTime() - last.getTime() < LEAD_WAIT_MS)) return;
+		const [open] = await tx
+			.select({ id: schema.conflict.id })
+			.from(schema.conflict)
+			.where(and(inArray(schema.conflict.stationId, d.stationIds), eq(schema.conflict.status, 'open')))
+			.limit(1);
+		// Without the phone's id: no phone need fetch anything.
+		if (open) await recordChange(tx, ctx.comp.id, 'device', null);
+	});
 }

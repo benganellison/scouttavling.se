@@ -114,7 +114,10 @@ export async function anonymiseCompetition(competitionId: string, actor?: Actor)
 
 		// Reports: who reported what, with the note. The score that counted is already in `score`.
 		await tx.delete(schema.report).where(eq(schema.report.competitionId, competitionId));
-		await tx.update(schema.conflict).set({ resolvedBy: null, status: 'resolved' }).where(eq(schema.conflict.competitionId, competitionId));
+		await tx
+			.update(schema.conflict)
+			.set({ resolvedBy: null, resolvedByDevice: null, status: 'resolved' })
+			.where(eq(schema.conflict.competitionId, competitionId));
 
 		// Commands: keep the idempotency ledger rows (id, type, result) but not what they carried.
 		await tx.update(schema.command).set({ payload: {}, resultDetail: null, deviceId: null }).where(eq(schema.command.competitionId, competitionId));
