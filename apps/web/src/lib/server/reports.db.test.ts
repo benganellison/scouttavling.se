@@ -628,7 +628,11 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 		expect(await status()).toBe('finished');
 		await withdrawReport(scan);
 		expect(await status()).toBe('active');
-		const events = await db.select({ s: schema.statusEvent.status }).from(schema.statusEvent).where(eq(schema.statusEvent.patrolId, p.id));
+		const events = await db
+			.select({ s: schema.statusEvent.status })
+			.from(schema.statusEvent)
+			.where(eq(schema.statusEvent.patrolId, p.id))
+			.orderBy(schema.statusEvent.at);
 		expect(events.map((e) => e.s).slice(-2)).toEqual(['finished', 'active']);
 	});
 });
