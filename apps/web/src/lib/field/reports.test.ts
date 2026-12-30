@@ -6,7 +6,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { FieldDB, scoreKey, type OutboxRow, type ServerScore } from './db.ts';
-import { generateDeviceKey, peekJws, uuidv7, type CommandBody, type CommandResult, type Snapshot } from './protocol.ts';
+import { generateDeviceKey, peekJws, uuidv7, type CommandBody, type CommandResult, type PackConflict, type Snapshot } from './protocol.ts';
 import { PhoneReports, ReportView, type ReportSync } from './reports.ts';
 import { SyncEngine } from './sync.ts';
 
@@ -17,6 +17,7 @@ const PLAIN = uuidv7();
 const STYLED = uuidv7();
 const COUNT = uuidv7();
 const ITEMS = [PLAIN, STYLED, COUNT];
+const STATION = uuidv7();
 const OFFSET_MS = 90_000;
 
 type Answer = (c: CommandBody) => CommandResult;
@@ -46,7 +47,7 @@ async function phone() {
 		joinedAt: Date.now(),
 		stationId: null
 	});
-	const item = { mode: 'RANGE', min: 0, max: 20, styleEnabled: false, styleMin: 0, styleMax: 5, countsForTiebreak: true };
+	const item = { stationId: STATION, mode: 'RANGE', min: 0, max: 20, styleEnabled: false, styleMin: 0, styleMax: 5, countsForTiebreak: true };
 	const pack = {
 		items: [
 			{ ...item, id: PLAIN, name: 'Knopar' },
@@ -82,8 +83,14 @@ async function phone() {
 			await new SyncEngine(db, SLUG, fetch).push().catch(() => {});
 		},
 		async view() {
-			const [scores, outbox, statuses] = await Promise.all([db.scores.toArray(), db.outbox.toArray(), db.statuses.toArray()]);
-			return new ReportView({ slug: SLUG, displayName: 'Testtelefon', scores, outbox, statuses });
+			const [scores, outbox, statuses, packRow] = await Promise.all([db.scores.toArray(), db.outbox.toArray(), db.statuses.toArray(), db.packs.get(SLUG)]);
+			const { conflicts, items, patrols } = packRow?.pack ?? {};
+			return new ReportView({ slug: SLUG, displayName: 'Testtelefon', scores, outbox, statuses, conflicts, items, patrols });
+		},
+		/** What the last pull said about conflicts. */
+		async listed(...conflicts: PackConflict[]) {
+			const row = (await db.packs.get(SLUG))!;
+			await db.packs.put({ ...row, pack: { ...row.pack, conflicts } });
 		},
 		async score(itemId = PLAIN) {
 			return (await this.view()).score(PATROL, itemId);
@@ -615,6 +622,340 @@ describe('patrol status from the desk', () => {
 		expect(await p.view()).toMatchObject({ rejectedCount: 1, pendingCount: 0 });
 		await p.reports.setStatus(PATROL, 'finished');
 		expect(await p.view()).toMatchObject({ rejectedCount: 0, pendingCount: 1 });
+	});
+});
+
+const T = (minute: number) => new Date(Date.parse('2026-05-09T10:00:00.000Z') + minute * 60_000).toISOString();
+const own = (value: number, at = T(0)) => ({ points: value, stylePoints: 0, raw: { value, style: null }, at });
+const listed = (note: string | null = null, mine = 12): PackConflict => ({
+	patrolId: PATROL,
+	stationId: STATION,
+	own: { at: T(0), note, values: [{ itemId: PLAIN, points: mine, stylePoints: 0 }] },
+	others: [{ by: 'Erik', at: T(5), values: [{ itemId: PLAIN, points: 7, stylePoints: 0 }] }]
+});
+
+/** The first to report: 12 points, sent, and the pack says that Erik differs. */
+async function first(note: string | null = null) {
+	const p = await phone();
+	await p.fromServer({ points: 12, raw: { value: 12, style: null }, mine: true, by: 'Testtelefon', at: T(0), own: own(12) });
+	await p.listed(listed(note));
+	return p;
+}
+const conflictOf = async (p: Awaited<ReturnType<typeof phone>>) => (await p.view()).stationReport(PATROL, ITEMS)?.open ?? null;
+
+describe('a conflict in the pack', () => {
+	it('is shown to the first one to report too, with both reports and their times', async () => {
+		const p = await first();
+		const view = await p.view();
+		expect(view.conflictCount).toBe(1);
+		expect(view.score(PATROL, PLAIN)).toMatchObject({ points: 12, sync: 'conflict' });
+		expect(view.stationReport(PATROL, ITEMS)).toMatchObject({ sync: 'conflict', mine: true });
+		expect(await conflictOf(p)).toEqual({
+			patrolId: PATROL,
+			stationId: STATION,
+			own: { at: Date.parse(T(0)), values: [{ itemId: PLAIN, points: 12, stylePoints: 0 }], waiting: false },
+			others: [{ by: 'Erik', at: Date.parse(T(5)), values: [{ itemId: PLAIN, points: 7, stylePoints: 0 }] }],
+			comment: { text: '', state: 'none' }
+		});
+	});
+
+	it('counts conflicts, not items, whether from the pack or the server’s answer', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, [...plain(12), { itemId: COUNT, value: 2, style: null }]);
+		await p.send(differ);
+		expect((await p.view()).conflictCount).toBe(1);
+		// Not listed yet: only what the server answered can be shown, and no comment is offered.
+		const answered = (await conflictOf(p))!;
+		expect(answered).toMatchObject({ others: null, comment: null });
+		expect(answered.own.values.map((v) => v.points).sort((a, b) => a - b)).toEqual([4, 12]);
+		await p.listed(listed());
+		expect((await p.view()).conflictCount).toBe(1);
+		expect(await conflictOf(p)).toMatchObject({ others: [{ by: 'Erik' }] });
+	});
+
+	it('is gone at once when the report is withdrawn, before and after it is sent, and until the next pull', async () => {
+		const p = await first('Hej');
+		await p.reports.withdraw(PATROL, ITEMS);
+		expect((await p.view()).conflicts).toEqual([]);
+		await p.send(accept(2));
+		expect((await p.view()).conflicts).toEqual([]);
+	});
+
+	it('shows an unsent change as my report, with the time it was first made', async () => {
+		const p = await first();
+		await p.reports.save(PATROL, plain(9));
+		expect(await conflictOf(p)).toMatchObject({ own: { at: Date.parse(T(0)), values: [{ points: 9 }], waiting: true } });
+		await p.send(accept(2));
+		expect(await conflictOf(p)).toMatchObject({ own: { at: Date.parse(T(0)), values: [{ points: 9 }], waiting: false } });
+	});
+
+	it('about a patrol HQ has deleted is none, but the unsent report still counts as waiting', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		await p.send(differ);
+		await p.reports.save(PATROL, plain(13));
+		await p.db.scores.toCollection().modify({ conflict: { points: 8, stylePoints: 0, version: 1, state: 'active' } });
+		expect((await p.view()).conflictCount).toBe(1);
+		const row = (await p.db.packs.get(SLUG))!;
+		await p.db.packs.put({ ...row, pack: { ...row.pack, patrols: [], conflicts: [] } });
+		expect(await p.view()).toMatchObject({ conflictCount: 0, pendingCount: 1 });
+	});
+
+	it('shows the score apart only when no report says the same', async () => {
+		const p = await first();
+		const apart = async () => {
+			const view = await p.view();
+			return view.scoreApart(view.conflicts[0], ITEMS);
+		};
+		expect(await apart()).toBeNull(); // mine
+		await p.fromServer({ points: 7, by: 'Erik', mine: true, own: own(12) });
+		expect(await apart()).toBeNull(); // Erik's
+		await p.fromServer({ points: 9, by: 'Tävlingsledningen', mine: true, own: own(12) });
+		expect(await apart()).toEqual({ points: 9, stylePoints: 0, by: 'Tävlingsledningen' });
+		// HQ gave one more item: nobody's report says all of it.
+		await p.fromServer({ points: 12, by: 'Testtelefon', mine: true, own: own(12) });
+		await p.fromServer({ points: 4, by: 'Tävlingsledningen' }, COUNT);
+		expect(await apart()).toEqual({ points: 16, stylePoints: 0, by: null });
+		await p.fromServer({ state: 'void' });
+		await p.fromServer({ state: 'void' }, COUNT);
+		expect(await apart()).toEqual({ points: null, stylePoints: 0, by: null });
+	});
+
+	it('at other stations: counted per station, with one to open', async () => {
+		const p = await first();
+		const [a, b, second] = [uuidv7(), uuidv7(), uuidv7()];
+		await p.listed(listed(), ...[a, b].map((patrolId) => ({ ...listed(), patrolId, stationId: second })));
+		const row = (await p.db.packs.get(SLUG))!;
+		const item = { ...row.pack.items[0], id: uuidv7(), stationId: second };
+		const conflicts = row.pack.conflicts!.map((c) =>
+			c.stationId === second ? { ...c, own: { ...c.own, values: [{ itemId: item.id, points: 3, stylePoints: 0 }] } } : c
+		);
+		await p.db.packs.put({ ...row, pack: { ...row.pack, items: [...row.pack.items, item], conflicts } });
+		const view = await p.view();
+		expect(view.conflictsElsewhere(STATION)).toEqual([{ stationId: second, patrolId: a, count: 2 }]);
+		expect(view.conflictsElsewhere(second)).toEqual([{ stationId: STATION, patrolId: PATROL, count: 1 }]);
+	});
+
+	it('that HQ has to settle after the withdrawal of a chosen report is no longer mine', async () => {
+		const p = await first();
+		await p.reports.withdraw(PATROL, ITEMS);
+		await p.send(differ);
+		const view = await p.view();
+		expect(view.conflictCount).toBe(0);
+		expect(view.stationReport(PATROL, ITEMS)).toMatchObject({ open: null, conflict: { points: 8 }, mine: false });
+	});
+});
+
+describe('a comment', () => {
+	const comment = async (p: Awaited<ReturnType<typeof phone>>) => (await conflictOf(p))?.comment;
+
+	it('waits, is sent, and is then shown without another pull; the score is untouched', async () => {
+		const p = await first('Gammal');
+		const score = await p.db.scores.toArray();
+		expect(await comment(p)).toEqual({ text: 'Gammal', state: 'saved' });
+		await p.reports.setNote(PATROL, ITEMS, '  Vi bytte nummer ');
+		expect(await comment(p)).toEqual({ text: 'Vi bytte nummer', state: 'waiting' });
+		await p.send(accept(3));
+		expect(p.sent).toMatchObject([{ type: 'SetNote', payload: { patrolId: PATROL, itemId: PLAIN, note: 'Vi bytte nummer' } }]);
+		expect(await comment(p)).toEqual({ text: 'Vi bytte nummer', state: 'saved' });
+		expect(await p.db.scores.toArray()).toEqual(score);
+	});
+
+	it('waiting is not a report waiting, but is counted', async () => {
+		const p = await first();
+		await p.reports.setNote(PATROL, ITEMS, 'Hej');
+		expect(await p.view()).toMatchObject({ pendingCount: 0, pendingNoteCount: 1 });
+		await p.reports.save(PATROL, plain(9));
+		expect(await p.view()).toMatchObject({ pendingCount: 1, pendingNoteCount: 1 });
+		await p.send(accept(2));
+		expect(await p.view()).toMatchObject({ pendingCount: 0, pendingNoteCount: 0 });
+	});
+
+	it('is cleared with an empty text', async () => {
+		const p = await first('Gammal');
+		await p.reports.setNote(PATROL, ITEMS, ' ');
+		expect(await comment(p)).toEqual({ text: '', state: 'waiting' });
+		await p.send((c) => ({ commandId: c.commandId, result: 'duplicate', version: 3 }));
+		expect((p.sent[0].payload as { note: unknown }).note).toBeNull();
+		expect(await comment(p)).toEqual({ text: '', state: 'none' });
+	});
+
+	it.each([
+		['refused', refuse],
+		['quarantined', quarantine]
+	] as const)('%s: the volunteer is told, with the text, until a new one is written', async (_name, answer) => {
+		const p = await first('Gammal');
+		await p.reports.setNote(PATROL, ITEMS, 'Ny');
+		await p.send(answer);
+		expect(await comment(p)).toEqual({ text: 'Ny', state: 'refused' });
+		await p.reports.setNote(PATROL, ITEMS, 'Nyare');
+		expect(await comment(p)).toEqual({ text: 'Nyare', state: 'waiting' });
+		await p.send(accept(3));
+		await p.db.outbox.filter((r) => r.state === 'accepted').delete(); // pruned after two hours
+		expect(await comment(p)).toEqual({ text: 'Nyare', state: 'saved' });
+	});
+
+	it('goes after the report and before a later change, also when the clock steps back', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, [...plain(12), { itemId: COUNT, value: 2, style: null }]);
+		p.clock.now -= 3600_000;
+		await p.reports.setNote(PATROL, ITEMS, 'Första');
+		p.clock.now -= 3600_000;
+		await p.reports.setNote(PATROL, ITEMS, 'Andra');
+		p.clock.now -= 3600_000;
+		await p.reports.save(PATROL, [
+			{ ...plain(13)[0], note: 'Tredje' },
+			{ itemId: COUNT, value: 3, style: null }
+		]);
+		await p.send(accept(1));
+		expect(p.sent.map((c) => (c.payload as { note?: string }).note ?? c.type)).toEqual(['SetScore', 'SetScore', 'Första', 'Andra', 'Tredje', 'SetScore']);
+	});
+
+	it('of a withdrawn report does not show on the next one, sent or not', async () => {
+		const p = await first('Gammal');
+		await p.reports.setNote(PATROL, ITEMS, 'Om den förra');
+		await p.reports.withdraw(PATROL, ITEMS);
+		await p.reports.save(PATROL, plain(9));
+		expect(await comment(p)).toEqual({ text: '', state: 'none' });
+		await p.reports.setNote(PATROL, ITEMS, 'Om den nya');
+		expect(await comment(p)).toEqual({ text: 'Om den nya', state: 'waiting' });
+	});
+
+	it('needs an own report: without one, or after a withdrawal or a refusal, nothing is stored', async () => {
+		const p = await phone();
+		await p.fromServer({ mine: false });
+		await expect(p.reports.setNote(PATROL, ITEMS, 'Hej')).rejects.toThrow(/ingen egen rapport/);
+		await p.fromServer({ mine: true, own: own(8) });
+		await p.reports.withdraw(PATROL, ITEMS);
+		await expect(p.reports.setNote(PATROL, ITEMS, 'Hej')).rejects.toThrow(/ingen egen rapport/);
+		const q = await phone();
+		await q.reports.save(PATROL, plain(12));
+		await q.send(refuse);
+		await expect(q.reports.setNote(PATROL, ITEMS, 'Hej')).rejects.toThrow(/ingen egen rapport/);
+		expect((await p.db.outbox.toArray()).concat(await q.db.outbox.toArray()).some((r) => r.type === 'SetNote')).toBe(false);
+	});
+});
+
+describe('reporting a patrol that is already reported', () => {
+	it('by me: my own score and time, also when somebody else’s is the score', async () => {
+		const p = await phone();
+		await p.fromServer({ points: 7, by: 'Erik', at: T(5), mine: true, own: own(12, T(0)) });
+		const view = await p.view();
+		expect(view.earlier(PATROL, ITEMS)).toEqual({ by: 'me', name: 'Testtelefon', points: 12, stylePoints: 0, at: Date.parse(T(0)) });
+		expect(view.own(PATROL, PLAIN)).toMatchObject({ points: 12, raw: { value: 12 } });
+		expect(view.score(PATROL, PLAIN)).toMatchObject({ points: 7, by: 'Erik' });
+	});
+
+	it('by somebody else, or by nobody', async () => {
+		const p = await phone();
+		expect((await p.view()).earlier(PATROL, ITEMS)).toBeNull();
+		await p.fromServer({ at: T(5) });
+		const view = await p.view();
+		expect(view.earlier(PATROL, ITEMS)).toEqual({ by: 'other', name: 'Anna', points: 8, stylePoints: 0, at: Date.parse(T(5)) });
+		expect(view.own(PATROL, PLAIN)).toBeNull();
+	});
+
+	it('"Den förra var fel patrull" offline, with the earlier one not sent: a new, empty start, and a report of its own', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		const before = (await p.score())!.at;
+		p.clock.now += 600_000;
+		await p.reports.withdraw(PATROL, ITEMS);
+		expect((await p.view()).earlier(PATROL, ITEMS)).toBeNull();
+		expect((await p.view()).own(PATROL, PLAIN)).toBeNull();
+		await p.reports.save(PATROL, plain(9));
+		expect((await p.score())!.at).toBeGreaterThan(before + 600_000);
+		await p.send(accept(1));
+		expect(p.sent.map((c) => [c.type, (c.payload as { value?: number }).value])).toEqual([
+			['SetScore', 12],
+			['VoidScore', undefined],
+			['SetScore', 9]
+		]);
+	});
+
+	it('after withdrawing a sent report, the server’s old copy of it is nobody else’s; somebody else’s score still is', async () => {
+		const p = await phone();
+		await p.fromServer({ by: 'Testtelefon', mine: true, own: own(8) });
+		await p.reports.withdraw(PATROL, ITEMS);
+		expect((await p.view()).earlier(PATROL, ITEMS)).toBeNull();
+		const q = await phone();
+		await q.fromServer({ by: 'Anna', points: 7, mine: true, own: own(8) });
+		await q.reports.withdraw(PATROL, ITEMS);
+		expect((await q.view()).earlier(PATROL, ITEMS)).toMatchObject({ by: 'other', name: 'Anna', points: 7 });
+	});
+
+	it('whose score it is does not depend on the name: two volunteers called the same', async () => {
+		const p = await phone();
+		await p.fromServer({ by: 'Testtelefon', points: 7, mine: true, own: own(7), fromMe: false });
+		await p.reports.withdraw(PATROL, ITEMS);
+		expect((await p.view()).earlier(PATROL, ITEMS)).toMatchObject({ by: 'other', points: 7 });
+		const q = await phone();
+		await q.fromServer({ by: 'Mitt förra namn', mine: true, own: own(8), fromMe: true });
+		await q.reports.withdraw(PATROL, ITEMS);
+		expect((await q.view()).earlier(PATROL, ITEMS)).toBeNull();
+	});
+
+	it('a change keeps the time of the report, and undoing it sends my own score, not the one that counts', async () => {
+		const p = await phone();
+		await p.fromServer({ points: 7, by: 'Erik', at: T(5), mine: true, own: own(12, T(0)) });
+		const g = await p.reports.save(PATROL, plain(13));
+		expect((await p.score())!.at).toBe(Date.parse(T(0)));
+		await p.send(accept(4));
+		expect((await p.db.scores.toArray())[0].server).toMatchObject({ at: T(0), own: { points: 13, at: T(0) } });
+		await p.reports.undo(g);
+		expect((await p.waiting())[0].payload).toMatchObject({ value: 12 });
+	});
+
+	it('a report that was refused was never made: the next one is made now', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		await p.send(refuse);
+		p.clock.now += 600_000;
+		await p.reports.save(PATROL, plain(12));
+		expect((await p.score())!.at).toBe(p.clock.now + OFFSET_MS);
+	});
+});
+
+describe('when the phone has lost its access, and the pack is gone', () => {
+	it('nothing is saved, withdrawn or commented without saying so', async () => {
+		const p = await phone();
+		await p.fromServer({ mine: true, own: own(8) });
+		await p.db.packs.clear();
+		await expect(p.reports.save(PATROL, plain(12))).rejects.toThrow(/finns inte kvar/);
+		await expect(p.reports.withdraw(PATROL, ITEMS)).rejects.toThrow(/finns inte kvar/);
+		await expect(p.reports.setNote(PATROL, ITEMS, 'Hej')).rejects.toThrow(/finns inte kvar/);
+		expect(await p.db.outbox.count()).toBe(0);
+		expect(await p.score()).toMatchObject({ points: 8, sync: 'synced' });
+	});
+});
+
+describe('what an older app or server has left out', () => {
+	it('a pack without conflicts: the server’s answer is shown as before, and no comment is offered', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		await p.send(differ);
+		expect((await p.view()).stationReport(PATROL, ITEMS)).toMatchObject({ sync: 'conflict', conflict: { points: 8 }, open: { others: null, comment: null } });
+	});
+
+	it('a stored score without `own`: it is my report when it is marked as mine', async () => {
+		const p = await phone();
+		await p.fromServer({ mine: true, by: 'Testtelefon', at: T(3) });
+		expect((await p.view()).earlier(PATROL, ITEMS)).toMatchObject({ by: 'me', points: 8, at: Date.parse(T(3)) });
+	});
+
+	it('rows without pack items: a conflict is still one, about its patrol', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		await p.send(differ);
+		const view = new ReportView({
+			slug: SLUG,
+			displayName: 'Testtelefon',
+			scores: await p.db.scores.toArray(),
+			outbox: await p.db.outbox.toArray(),
+			statuses: []
+		});
+		expect(view.conflicts).toMatchObject([{ patrolId: PATROL, stationId: null }]);
+		expect(view.stationReport(PATROL, ITEMS)!.open).not.toBeNull();
 	});
 });
 

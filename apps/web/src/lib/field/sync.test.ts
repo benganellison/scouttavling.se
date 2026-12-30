@@ -5,7 +5,7 @@
  */
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { FieldDB, scoreKey, type OutboxRow } from './db.ts';
+import { FieldDB, PACK_FORMAT, scoreKey, type OutboxRow, type Pack } from './db.ts';
 import { generateDeviceKey, peekJws, sha256b64url, uuidv7, type CommandBody, type CommandResult } from './protocol.ts';
 import { AuthError, SyncEngine } from './sync.ts';
 
@@ -76,6 +76,15 @@ function server(answer: (bodies: CommandBody[]) => CommandResult[]) {
 	}) as typeof globalThis.fetch;
 	return { fetch, sent };
 }
+
+/** Accepts one command; after that there is no network. */
+const acceptOnly = (commandId: string) => {
+	let calls = 0;
+	return (async () => {
+		if (calls++) throw new TypeError('Failed to fetch');
+		return Response.json({ results: [{ commandId, result: 'accepted', version: 2 }] });
+	}) as typeof globalThis.fetch;
+};
 
 describe('SyncEngine', () => {
 	it('signs in order with increasing deviceSeq and a hash chain, and settles accepted reports', async () => {
@@ -163,6 +172,95 @@ describe('SyncEngine', () => {
 		expect(await db.scores.get(key)).toMatchObject({ conflict: { points: 8 }, local: { value: 12 } });
 		await pull(false);
 		expect(await db.scores.get(key)).toMatchObject({ conflict: null, local: null, server: { points: 8, by: 'Anna' } });
+	});
+
+	describe('the station pack', () => {
+		const at = '2026-05-09T10:20:00.000Z';
+		const madeAt = '2026-05-09T09:45:00.000Z';
+		const score = { patrolId: PATROL, itemId: ITEM, points: 8, stylePoints: 0, raw: { value: 8, style: null }, state: 'active', version: 1, by: 'Anna' };
+		/** A server that answers "unchanged" when asked for changes, and records what it was asked. */
+		function packServer(pack: object) {
+			const asked: string[] = [];
+			const fetch = (async (url: string) => {
+				asked.push(String(url).split('/snapshot')[1]);
+				const base = { cursor: 5, serverTime: new Date().toISOString() };
+				return Response.json(String(url).includes('since=') ? { ...base, unchanged: true } : { ...base, unchanged: false, ...pack });
+			}) as typeof globalThis.fetch;
+			return { fetch, asked };
+		}
+
+		it('fetched by an older app: once in full, so an open conflict shows; then only changes, also from an older server', async () => {
+			for (const pack of [{ scores: [], conflicts: [] }, { scores: [] }]) {
+				const db = await setup();
+				await db.packs.put({ slug: SLUG, pack: { scores: [] } as unknown as Pack, cursor: 5, fetchedAt: 0, offsetMs: 0 });
+				const srv = packServer(pack);
+				const engine = new SyncEngine(db, SLUG, srv.fetch);
+				for (let i = 0; i < 3; i++) await engine.pull();
+				expect(srv.asked).toEqual(['', '?since=5', '?since=5']);
+				expect((await db.packs.get(SLUG))!.format).toBe(PACK_FORMAT);
+			}
+		});
+
+		it('a score has the time it was reported; what is stored is corrected when only the time or my own report differs', async () => {
+			const db = await setup();
+			const key = scoreKey(SLUG, PATROL, ITEM);
+			const pull = (s: object) => new SyncEngine(db, SLUG, packServer({ scores: [{ ...score, at, mine: true, contested: false, ...s }] }).fetch).pull();
+			await pull({});
+			expect((await db.scores.get(key))!.server).toMatchObject({ at });
+			await db.packs.clear();
+			await pull({ madeAt, own: { points: 8, stylePoints: 0, raw: { value: 8, style: null }, at: madeAt } });
+			expect((await db.scores.get(key))!.server).toMatchObject({ at: madeAt, own: { points: 8 } });
+			await db.packs.clear();
+			await pull({ madeAt, own: { points: 6, stylePoints: 0, raw: { value: 6, style: null }, at: madeAt } });
+			expect((await db.scores.get(key))!.server).toMatchObject({ points: 8, own: { points: 6 } });
+		});
+
+		it('without a score the phone has, since HQ deleted the patrol: its conflict goes too, but nothing the volunteer has not got through', async () => {
+			const db = await setup();
+			const kinds = ['conflict', 'pending', 'rejected', 'quarantined', 'comment', 'listed'] as const;
+			for (const kind of kinds) {
+				const patrolId = uuidv7();
+				const state = kind === 'comment' || kind === 'listed' ? 'accepted' : kind;
+				const row = scoreRow({ state, payload: { patrolId, itemId: ITEM, value: 12, style: null }, groupId: kind });
+				await db.outbox.add(row);
+				if (kind === 'comment') await db.outbox.add(scoreRow({ type: 'SetNote', payload: { patrolId, itemId: ITEM, note: 'Hej' } }));
+				const local = { value: 12, style: null, points: 12, stylePoints: 0, state: 'active' as const, at: 1, commandId: row.commandId };
+				const conflict = { points: 8, stylePoints: 0, version: 1, state: 'active' };
+				await db.scores.put({ key: scoreKey(SLUG, patrolId, ITEM), slug: SLUG, patrolId, itemId: ITEM, server: null, local, conflict, problem: null });
+			}
+			const listed = (await db.outbox.where('groupId').equals('listed').first())!.payload.patrolId;
+			const pack = { scores: [{ ...score, patrolId: listed, at, mine: true, contested: true }], conflicts: [] };
+			await new SyncEngine(db, SLUG, packServer(pack).fetch).pull();
+			const left = new Map((await db.scores.toArray()).map((s) => [s.patrolId, s.conflict]));
+			const result = Object.fromEntries((await db.outbox.toArray()).filter((o) => o.type === 'SetScore').map((o) => [o.groupId, left.get(o.payload.patrolId)]));
+			expect(result).toEqual({
+				conflict: undefined,
+				pending: null,
+				rejected: null,
+				quarantined: null,
+				comment: null,
+				listed: { points: 8, stylePoints: 0, version: 1, state: 'active' }
+			});
+			expect(await db.outbox.count()).toBe(kinds.length + 1);
+		});
+	});
+
+	it('a withdrawal that is followed by a new report: the old one is not mine any more when the server has taken it', async () => {
+		const db = await setup();
+		const gone = scoreRow({ createdAt: 1, type: 'VoidScore', payload: { patrolId: PATROL, itemId: ITEM } });
+		const anew = scoreRow({ createdAt: 2, baseFrom: gone.commandId });
+		await db.outbox.bulkAdd([gone, anew]);
+		await localScore(db, anew.commandId);
+		const key = scoreKey(SLUG, PATROL, ITEM);
+		const raw = { value: 5, style: null };
+		const server = { points: 5, stylePoints: 0, raw, state: 'active' as const, version: 1, at: 'x', by: 'Testtelefon', mine: true };
+		await db.scores.update(key, { server: { ...server, own: { points: 5, stylePoints: 0, raw, at: 'x' } } });
+		const srv = acceptOnly(gone.commandId);
+		await new SyncEngine(db, SLUG, srv).push().catch(() => {});
+		const row = (await db.scores.get(key))!;
+		expect(row.local).toMatchObject({ commandId: anew.commandId });
+		expect(row.server).toMatchObject({ mine: false });
+		expect(row.server!.own).toBeUndefined();
 	});
 
 	it('a disconnected phone gets an AuthError with a message for the volunteer, and the report stays', async () => {

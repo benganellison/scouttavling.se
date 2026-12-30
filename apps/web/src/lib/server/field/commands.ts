@@ -2,7 +2,7 @@
 import { error } from '@sveltejs/kit';
 import { and, eq, sql } from 'drizzle-orm';
 import { db, schema, type Queryable } from '#lib/server/db/index.ts';
-import { parkReport, submitReport, withdrawReport } from '#lib/server/reports.ts';
+import { parkReport, setNote, submitReport, withdrawReport } from '#lib/server/reports.ts';
 import { recordChange } from '#lib/server/changes.ts';
 import { setPatrolStatus } from '../patrolStatus.ts';
 import { type CommandBody, type CommandResult } from '#lib/field/protocol.ts';
@@ -112,12 +112,15 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 			const r =
 				body.type === 'SetScore'
 					? await submitReport({ ...from, raw: { value: body.payload.value, style: body.payload.style }, note: body.payload.note ?? null }, q)
-					: await withdrawReport(from, q);
+					: body.type === 'SetNote'
+						? await setNote({ ...from, note: body.payload.note }, q)
+						: await withdrawReport(from, q);
 			// Status (På banan / I läger / I mål, incl. C10 AUTO_ON_SCAN) follows with the score.
 			return { commandId: body.commandId, ...r };
 		},
 		async quarantine(body, reason) {
-			if (body.type === 'SetStatus' || !compItems.has(body.payload.itemId)) return true; // kept in the command ledger only
+			// Kept in the command ledger only: a comment is no score for HQ to approve.
+			if (body.type === 'SetStatus' || body.type === 'SetNote' || !compItems.has(body.payload.itemId)) return true;
 			return parkReport(
 				{
 					competitionId: comp.id,

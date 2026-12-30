@@ -258,7 +258,7 @@ test('fix: conflicts name the reporter; a report after closing is kept for HQ, w
 		await p.getByRole('tab', { name: 'Nummer' }).click();
 		for (const d of String(nr)) await p.getByRole('button', { name: d, exact: true }).click();
 		await p.getByRole('button', { name: new RegExp(`^${nr}`) }).click();
-		await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng/ }).click();
+		await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng|Rapportera ändå/ }).click();
 		await p.getByRole('button', { name: '12', exact: true }).click();
 		await p.getByRole('button', { name: 'Stil 2' }).click();
 		await p.getByRole('button', { name: 'Spara 12 + 2 = 14 p' }).click();

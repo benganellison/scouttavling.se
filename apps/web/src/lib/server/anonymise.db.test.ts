@@ -16,6 +16,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { anonymiseCompetition, personalDataLeft, archivedLinkTarget } = await import('./anonymise.ts');
+	const { setNote } = await import('./reports.ts');
 	const { computeResults, loadResultsInput } = await import('./results.ts');
 	const { eq, inArray } = await import('drizzle-orm');
 	const { createHash, randomBytes } = await import('node:crypto');
@@ -175,6 +176,8 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			}
 			await db.insert(schema.statusEvent).values({ patrolId: p.id, status: 'finished', deviceId: device.id, userId: helper.id });
 		}
+		// A volunteer's comment, sent the way a phone does: on the report, and in the command that brought it.
+		const comment = 'Hanna Påhittad mådde dåligt';
 		await db.insert(schema.report).values({
 			competitionId: comp.id,
 			patrolId: patrols[0].id,
@@ -184,6 +187,16 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			raw: { value: 18, style: null },
 			note: 'Enligt Volontär Påhittad',
 			reportedAt: new Date()
+		});
+		await setNote({ competitionId: comp.id, patrolId: patrols[0].id, itemId: items[0].id, deviceId: device.id, note: comment });
+		expect((await db.select().from(schema.report).where(eq(schema.report.competitionId, comp.id)))[0].note).toBe(comment);
+		await db.insert(schema.command).values({
+			id: crypto.randomUUID(),
+			competitionId: comp.id,
+			deviceId: device.id,
+			type: 'SetNote',
+			payload: { type: 'SetNote', payload: { patrolId: patrols[0].id, itemId: items[0].id, note: comment } },
+			result: 'accepted'
 		});
 		await db
 			.insert(schema.conflict)
@@ -274,8 +287,11 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		expect(decided.resolvedBy).toBeNull();
 		const events = await db.select().from(schema.statusEvent).where(inArray(schema.statusEvent.patrolId, pids));
 		expect(events.every((e) => e.deviceId === null && e.userId === null)).toBe(true);
-		const [cmd] = await db.select().from(schema.command).where(eq(schema.command.competitionId, comp.id));
-		expect([cmd.payload, cmd.resultDetail, cmd.deviceId]).toEqual([{}, null, null]);
+		const cmd = await db.select().from(schema.command).where(eq(schema.command.competitionId, comp.id));
+		expect(cmd.map((c) => [c.payload, c.resultDetail, c.deviceId])).toEqual([
+			[{}, null, null],
+			[{}, null, null]
+		]);
 		const members = await db.select().from(schema.competitionMember).where(eq(schema.competitionMember.competitionId, comp.id));
 		expect(members).toEqual([{ competitionId: comp.id, userId: owner.id, role: 'owner' }]);
 		const sts = await db.select().from(schema.station).where(eq(schema.station.competitionId, comp.id));

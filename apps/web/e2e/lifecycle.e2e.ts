@@ -155,7 +155,7 @@ async function toScan(p: Page, nr: number) {
 	await numberTab.click();
 	for (const d of String(nr)) await p.getByRole('button', { name: d, exact: true }).click();
 	await p.getByRole('button', { name: new RegExp(`^${nr}`) }).click();
-	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng/ }).click();
+	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng|Rapportera ändå/ }).click();
 }
 
 /** Scores one RANGE station with style; leaves the phone on the "Sparat!" screen → next scan. */
@@ -440,6 +440,8 @@ test('5 day 1: desk starts patrols, two volunteers score, one offline', async ({
 	await expect(phones.anna.page.getByRole('heading', { name: 'F1 · Eldstaden' })).toBeVisible();
 	await shot(phones.anna.page, '16-anna-home');
 	// Cia's phone loses coverage now, with a pack that has no Knopar scores yet (stale base for step 7).
+	// Not before the app is stored for offline use: that takes a few seconds after joining.
+	await expect.poll(() => phones.cia.page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 30_000 }).toBe(true);
 	await phones.cia.ctx.setOffline(true);
 
 	const scorers = PLAN.filter((x) => x.F1);

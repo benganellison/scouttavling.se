@@ -37,10 +37,8 @@ A conflict does not only mean that the points are wrong. Often one of the report
 
 Two identical reports are not a conflict. Every change to a score is kept in its history.
 
-**Not fully built** (as of 2026-12-29):
+**Not fully built** (as of 2026-12-30):
 
 - There is no station lead; only HQ can decide (#23).
-- The first volunteer is not told about the conflict. The second sees it only in the phone's log (#14).
-- The notice about an earlier report is shown, but does not say that the earlier one may be for the wrong patrol (#14).
 
 How it is stored: [ADR-0014](0014-scores-follow-from-stored-reports.md). Details: [architecture 02 §4](../architecture/02-backend-and-domain.md).

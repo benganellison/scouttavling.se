@@ -39,7 +39,7 @@
 	}
 </script>
 
-<section class="item" class:grow={item.mode === 'RANGE' || (fill && item.mode === 'DISTINCT')} class:fill aria-labelledby="h-{item.id}">
+<section class="item" class:grow={item.mode === 'RANGE' || (fill && item.mode === 'DISTINCT')} aria-labelledby="h-{item.id}">
 	<div class="item-head">
 		<h2 id="h-{item.id}">{heading} <span class="range">{rangeText}</span></h2>
 		<span class="shown">{value ?? '–'}</span>
@@ -94,12 +94,9 @@
 		flex-direction: column;
 		gap: 8px;
 	}
+	/* Fills the height there is, but never less than its content: with a banner above, the page scrolls. */
 	.item.grow {
 		flex: 1 0 auto;
-	}
-	.item.grow.fill {
-		min-height: 0;
-		flex: 1 1 0;
 	}
 	.item-head {
 		display: flex;
@@ -119,8 +116,7 @@
 		color: var(--brand);
 	}
 	.grid {
-		flex: 1;
-		min-height: 0;
+		flex: 1 0 auto;
 		display: grid;
 		grid-auto-rows: minmax(56px, 1fr);
 		gap: 8px;

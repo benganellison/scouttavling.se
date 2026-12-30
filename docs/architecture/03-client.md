@@ -119,9 +119,12 @@ type Command = {
 
 **As built** (`apps/web/src/lib/field/`): the parts have one job each. Only `app.svelte.ts` needs a browser.
 
-- `reports.ts` owns the volunteer's own reports: saving, undoing, withdrawing and dismissing a refused one (`PhoneReports`), and working out whether a report is waiting, sent, refused, in quarantine or in conflict (`ReportView`). It does the same for the patrol status set at the start & finish desk. `PhoneReports` uses only the phone database, and `ReportView` only the rows it is given.
+- `reports.ts` owns the volunteer's own reports: saving, undoing, withdrawing, commenting and dismissing a refused one (`PhoneReports`), and working out whether a report is waiting, sent, refused, in quarantine or in conflict, and what this phone or somebody else has already reported (`ReportView`). It does the same for the patrol status set at the start & finish desk. `PhoneReports` uses only the phone database, and `ReportView` only the rows it is given.
 - `sync.ts` signs and sends what is waiting, and applies the server's answers.
-- `app.svelte.ts` shows the result and decides when to sync.
+- `app.svelte.ts` shows the result and decides when to sync. After a write it reads the rows again before it returns, and an older `liveQuery` result can't replace them (`latest.ts`). Otherwise a page opened right after a withdrawal could start from the withdrawn report.
+- Changing a report keeps the time it was made, as the server does. A report after a withdrawal is a new one.
+- A comment (`SetNote`) waits for everything else about the same report, and what is written after it waits for the comment, so the order holds even if the phone's clock steps back.
+- If saving fails, the page says that the report was **not** saved and keeps what was entered. When the phone loses its access the pack is deleted. The score page, and the log while a comment is being written, therefore hold the pack in memory for as long as they are open (`holdPack`); it is never written back. The page says that nothing was saved as soon as the access is lost, before "Spara" is tapped. If nothing has been entered, the ordinary page for a phone without access is shown.
 - An undo deletes a command that is not yet signed. A signed one may have reached the server, so then this phone's own earlier report is sent again, or the report is withdrawn. Somebody else's score is never sent as this phone's own. A signed withdrawal is not undone.
 - The stored rows (`db.ts`) must stay compatible, since phones may hold unsent reports when the app updates.
 
@@ -130,6 +133,7 @@ type Command = {
 - **Triggers:** enqueue, the `online` event, `visibilitychange` to visible, a successful SSE reconnect, and a timer (15 s, exponential backoff up to 2 min with jitter). Background Sync is used opportunistically on Chromium. It is never relied on, because Safari and Firefox don't support it.
 - **Push:** `POST /api/v1/competitions/{cid}/sync/commands` with up to 100 device-signed commands in `deviceSeq` order (01 C1). The response gives a per-command result: `accepted {version}` | `duplicate` | `conflict {server}` | `quarantined {reason}` | `rejected {reason}`. The client predicts likely outcomes with the same `packages/domain/sync` rules the server runs.
 - **Pull:** `GET /api/v1/competitions/{cid}/sync/snapshot?since=<cursor>` returns a delta (new patrols, changed station config, HQ messages, backup-mode flag).
+- **As built:** a pack fetched by an older version of the app is fetched once in full (`PACK_FORMAT` in `db.ts`), so what is new in it, such as conflicts already open, does not wait for the next change.
 - **Visible sync state** is shown in the station header on every screen:
   - "Synkad 14:02"
   - "3 i kö · offline sedan 13:40"
@@ -139,10 +143,12 @@ type Command = {
 
 ### 3.5 Conflicts
 - The server answers `conflict` when the phone's report differs from a score that another phone reported or HQ decided ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)). The report is kept, and HQ decides.
-- The client shows it in the **log**, not as a modal: "Din: 14 · Poäng nu: 16", and one button, "Ta tillbaka min rapport". A phone cannot replace somebody else's score.
-- The snapshot says for each score whether this phone has reported it (`mine`) and whether that report is in an open conflict (`contested`). When it no longer is, the phone drops the conflict and shows the score that counts.
-- **To build (#14):** both volunteers are told, with the times of both reports.
-- Unresolved conflicts keep the sync badge orange. HQ sees the same conflict on its side.
+- **Everyone with a report in it is told**, from the next sync. A banner at the top of every page names the patrol, or the number of conflicts, and links to the first conflict in the log. The log links to those at the phone's other stations. It is part of the page's height, so it covers nothing, and it never takes focus. While a score is being entered it neither comes nor goes, so the number pad stays where it is. It goes away by itself when the conflict is over, and at once on a phone that withdraws its report.
+- The **log** shows the conflict first in the list, not as a modal: this phone's report and the others', with points, name and the time each was made. The button is "Ta tillbaka min rapport". A phone cannot replace somebody else's score.
+- The volunteer can write one **comment** to HQ on their own report, also without coverage. Other volunteers do not see it.
+- The snapshot lists the conflicts (`conflicts`). It also says for each score whether this phone has reported it (`mine`, `own`), whether the score is that report (`fromMe`), and whether that report is in an open conflict (`contested`). When it no longer is, the phone drops the conflict and shows the score that counts. Scores that are no longer in the pack, because HQ deleted the patrol, are dropped with their conflicts, but not what the phone still has to send or was refused. If `conflicts` is missing, the phone shows what the server answered ("Din: 14 · Poäng nu: 16") and offers no comment.
+- **Before reporting a patrol that is already reported:** if this phone did it, the volunteer sees the points and time and chooses "Ändra poäng", "Fel patrull nu" (nothing changes) or "Den förra var fel patrull" (the earlier report is withdrawn, and an empty score page opens). If somebody else did, they can report anyway or cancel. Only this phone's own report is filled in on the score page.
+- Unresolved conflicts keep the sync badge red. HQ sees the same conflict on its side.
 - Rejected commands (e.g. "patrol resigned") get the same inline treatment with an explanation.
 
 ### 3.6 App updates during a competition

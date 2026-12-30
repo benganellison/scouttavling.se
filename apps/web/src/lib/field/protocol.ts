@@ -13,6 +13,8 @@ import * as v from 'valibot';
 export const CMD_TYP = 'st-cmd+jwt';
 export const GRANT_TYP = 'st-grant+jwt';
 export const MAX_BATCH = 100;
+/** Characters in a report's comment. */
+export const NOTE_MAX = 500;
 
 export type PatrolStatus = PatrolStatusValue;
 
@@ -26,12 +28,17 @@ const SetScore = v.object({
 		itemId: uuid,
 		value: int,
 		style: v.nullable(int),
-		note: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(500))))
+		note: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(NOTE_MAX))))
 	})
 });
 const VoidScore = v.object({
 	type: v.literal('VoidScore'),
 	payload: v.object({ patrolId: uuid, itemId: uuid })
+});
+/** The comment on this phone's report at the station `itemId` belongs to: any item it has reported there. Null clears it. */
+const SetNote = v.object({
+	type: v.literal('SetNote'),
+	payload: v.object({ patrolId: uuid, itemId: uuid, note: v.nullable(v.pipe(v.string(), v.maxLength(NOTE_MAX))) })
 });
 const SetStatus = v.object({
 	type: v.literal('SetStatus'),
@@ -50,7 +57,7 @@ const Envelope = v.object({
 	prev: v.nullable(v.string())
 });
 
-export const CommandSchema = v.intersect([Envelope, v.variant('type', [SetScore, VoidScore, SetStatus])]);
+export const CommandSchema = v.intersect([Envelope, v.variant('type', [SetScore, VoidScore, SetNote, SetStatus])]);
 export type CommandBody = v.InferOutput<typeof CommandSchema>;
 export type CommandType = CommandBody['type'];
 export type SetScorePayload = Extract<CommandBody, { type: 'SetScore' }>['payload'];
@@ -157,6 +164,30 @@ export interface JoinResponse {
 	publicKeys: JsonWebKey[];
 }
 
+/** A phone's own active report on one item. */
+export interface OwnReport {
+	points: number;
+	stylePoints: number;
+	raw: { value: number; style: number | null };
+	/** When it was made on the phone. */
+	at: string;
+}
+
+export interface ReportedValue {
+	itemId: string;
+	points: number;
+	stylePoints: number;
+}
+
+/** An open conflict, as shown to a volunteer with a report in it. Others' comments are for HQ only. */
+export interface PackConflict {
+	patrolId: string;
+	stationId: string;
+	/** `at`: when the report was made on the phone. */
+	own: { at: string; note: string | null; values: ReportedValue[] };
+	others: { by: string; at: string; values: ReportedValue[] }[];
+}
+
 /**
  * The station pack (C1 pull, GET …/snapshot): what a phone stores in IndexedDB and works from
  * offline. It is a versioned wire format: change it backward-compatibly (phones may hold an older
@@ -204,13 +235,22 @@ export interface Snapshot {
 		raw: { value: number; style: number | null };
 		state: 'active' | 'void';
 		version: number;
+		/** When the server last changed the score. */
 		at: string;
+		/** When it was reported, on the phone that did. Absent from older servers, and when HQ gave the score. */
+		madeAt?: string;
 		by: string;
 		/** This phone has reported the item (another phone may have reported it too). */
 		mine: boolean;
+		/** With `mine`: what this phone reported, which may not be the score. Absent from older servers. */
+		own?: OwnReport;
+		/** The score is this phone's report, and not only the same points. Absent from older servers. */
+		fromMe?: boolean;
 		/** This phone's report is part of a conflict nobody has decided yet. */
 		contested: boolean;
 	}[];
+	/** Open conflicts this phone has a report in. Absent from older servers. */
+	conflicts?: PackConflict[];
 	/** Start & finish desk: per-patrol progress (stations done, points, last seen, times). */
 	progress: Record<
 		string,

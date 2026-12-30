@@ -6,7 +6,7 @@
  * FieldApp (app.svelte.ts).
  */
 import { MAX_BATCH, sha256b64url, signCommand, type CommandBody, type CommandResult, type PatrolStatus } from './protocol.ts';
-import { scoreKey, type FieldDB, type OutboxRow, type Pack } from './db.ts';
+import { PACK_FORMAT, scoreKey, type FieldDB, type LocalScore, type OutboxRow, type Pack, type ServerScore } from './db.ts';
 
 /** The grant no longer works (expired, disconnected, replaced): the UI asks the volunteer to re-join. */
 export class AuthError extends Error {}
@@ -54,11 +54,12 @@ export class SyncEngine {
 					let baseVersion = row.baseVersion;
 					if (row.baseFrom) {
 						const ref = await db.outbox.get(row.baseFrom);
-						const r = ref?.result;
 						// Wait for the earlier command's result, but only for THIS row: with a clock that stepped back
 						// the earlier one can sort after this one, and stopping here would block it (and all later
 						// reports) forever. It is signed and sent in this round; this row follows in the next one.
-						if (ref && !r) continue;
+						if (ref && !ref.result) continue;
+						// A comment is about the whole station, so what a report waited for can concern another item.
+						const r = ref?.payload.itemId === row.payload.itemId ? ref?.result : undefined;
 						if (r && (r.result === 'accepted' || r.result === 'duplicate') && r.version !== undefined) baseVersion = r.version;
 						else if (r?.result === 'conflict') baseVersion = r.server.version;
 					}
@@ -140,24 +141,34 @@ export class SyncEngine {
 					}
 					continue;
 				}
+				if (r.result !== 'rejected' && r.result !== 'quarantined') await this.updatePackConflict(row);
+				if (row.type === 'SetNote') continue; // says nothing about the score
 				const key = scoreKey(this.slug, row.payload.patrolId, row.payload.itemId as string);
 				const cur = await db.scores.get(key);
 				if (!cur) continue;
 				const mine = cur.local?.commandId === row.commandId;
 				if (r.result === 'accepted' || r.result === 'duplicate') {
-					if (!mine) continue;
+					if (!mine) {
+						// Taken back, and then reported again: the new report must not be mistaken for a change to it.
+						if (row.type === 'VoidScore' && cur.server) await db.scores.put({ ...cur, server: { ...cur.server, mine: false, own: undefined } });
+						continue;
+					}
 					const l = cur.local!;
+					const at = new Date(l.at).toISOString();
+					const raw = { value: l.value, style: l.style };
 					await db.scores.put({
 						...cur,
 						server: {
 							points: l.points,
 							stylePoints: l.stylePoints,
-							raw: { value: l.value, style: l.style },
+							raw,
 							state: l.state,
 							version: r.version ?? cur.server?.version ?? 1,
-							at: new Date(l.at).toISOString(),
+							at,
 							by: displayName,
-							mine: l.state === 'active'
+							mine: l.state === 'active',
+							fromMe: l.state === 'active',
+							...(l.state === 'active' ? { own: { points: l.points, stylePoints: l.stylePoints, raw, at } } : {})
 						},
 						local: null,
 						conflict: null,
@@ -170,6 +181,28 @@ export class SyncEngine {
 				}
 			}
 		});
+	}
+
+	/**
+	 * The server has taken a command: this phone's side of the conflict in the pack follows at once, so
+	 * nothing old is shown until the next pull (which a comment alone does not cause).
+	 */
+	private async updatePackConflict(row: OutboxRow) {
+		const pr = await this.db.packs.get(this.slug);
+		const { patrolId, itemId, note } = row.payload as { patrolId: string; itemId: string; note?: string | null };
+		const stationId = pr?.pack.items.find((i) => i.id === itemId)?.stationId;
+		if (!pr?.pack.conflicts?.length || !stationId) return;
+		const local = (await this.db.scores.get(scoreKey(this.slug, patrolId, itemId)))?.local;
+		const conflicts = pr.pack.conflicts.flatMap((c) => {
+			if (c.patrolId !== patrolId || c.stationId !== stationId) return [c];
+			const own = { ...c.own };
+			if (row.type === 'SetNote' || note) own.note = note ?? null;
+			if (row.type === 'VoidScore') own.values = own.values.filter((v) => v.itemId !== itemId);
+			if (row.type === 'SetScore' && local?.commandId === row.commandId)
+				own.values = [...own.values.filter((v) => v.itemId !== itemId), { itemId, points: local.points, stylePoints: local.stylePoints }];
+			return own.values.length ? [{ ...c, own }] : [];
+		});
+		await this.db.packs.put({ ...pr, pack: { ...pr.pack, conflicts } });
 	}
 
 	async flushReads() {
@@ -187,7 +220,8 @@ export class SyncEngine {
 
 	async pull() {
 		const db = this.db;
-		const since = (await db.packs.get(this.slug))?.cursor;
+		const before = await db.packs.get(this.slug);
+		const since = before?.format === PACK_FORMAT ? before.cursor : undefined;
 		const t0 = Date.now();
 		const res = await this.request(`/snapshot${since !== undefined ? `?since=${since}` : ''}`);
 		const snap = (await res.json()) as Pack | { unchanged: true; cursor: number; serverTime: string };
@@ -200,8 +234,8 @@ export class SyncEngine {
 			return;
 		}
 		const pack = snap as Pack;
-		await db.transaction('rw', db.packs, db.scores, async () => {
-			await db.packs.put({ slug: this.slug, pack, cursor: pack.cursor, fetchedAt: t1, offsetMs });
+		await db.transaction('rw', db.packs, db.scores, db.outbox, async () => {
+			await db.packs.put({ slug: this.slug, pack, cursor: pack.cursor, fetchedAt: t1, offsetMs, format: PACK_FORMAT });
 			// Only rows that changed: rewriting all of them on every pack re-renders the whole station.
 			const existing = new Map((await db.scores.where('slug').equals(this.slug).toArray()).map((r) => [r.key, r]));
 			const changed = [];
@@ -210,16 +244,19 @@ export class SyncEngine {
 				const local = existing.get(key);
 				// The conflict this phone's report was part of is over: show what counts.
 				const settled = !!local?.conflict && !s.contested;
-				if (
-					local?.server &&
-					local.server.version === s.version &&
-					local.server.state === s.state &&
-					local.server.by === s.by &&
-					local.server.mine === s.mine &&
-					!settled
-				)
-					continue;
-				const server = { points: s.points, stylePoints: s.stylePoints, raw: s.raw, state: s.state, version: s.version, at: s.at, by: s.by, mine: s.mine };
+				const server: ServerScore = {
+					points: s.points,
+					stylePoints: s.stylePoints,
+					raw: s.raw,
+					state: s.state,
+					version: s.version,
+					at: s.madeAt ?? s.at,
+					by: s.by,
+					mine: s.mine,
+					...(s.own ? { own: s.own } : {}),
+					...(s.fromMe === undefined ? {} : { fromMe: s.fromMe })
+				};
+				if (local?.server && !settled && sameRow(local.server, server)) continue;
 				changed.push({
 					key,
 					slug: this.slug,
@@ -232,9 +269,47 @@ export class SyncEngine {
 				});
 			}
 			if (changed.length) await db.scores.bulkPut(changed);
+			await this.dropGone(pack, [...existing.values()]);
 		});
 	}
+
+	/**
+	 * Rows for scores the server no longer has (HQ deleted the patrol, or the phone changed station): nothing
+	 * else would ever clear a conflict in them. What the volunteer reported and the server has not taken stays.
+	 */
+	private async dropGone(pack: Pack, rows: LocalScore[]) {
+		const db = this.db;
+		const has = new Set(pack.scores.map((s) => scoreKey(this.slug, s.patrolId, s.itemId)));
+		const gone = rows.filter((r) => !has.has(r.key));
+		if (!gone.length) return;
+		const unsettled = await db.outbox
+			.where('slug')
+			.equals(this.slug)
+			.and((o) => o.state === 'pending' || o.state === 'rejected' || o.state === 'quarantined')
+			.toArray();
+		const waiting = new Set(
+			unsettled.filter((o) => o.state === 'pending' && o.type !== 'SetStatus').map((o) => scoreKey(this.slug, o.payload.patrolId, o.payload.itemId as string))
+		);
+		const ids = new Set(unsettled.map((o) => o.commandId));
+		for (const r of gone) {
+			const kept = waiting.has(r.key) || !!r.problem || (!!r.local && ids.has(r.local.commandId));
+			if (!kept) await db.scores.delete(r.key);
+			else if (r.conflict) await db.scores.put({ ...r, conflict: null });
+		}
+	}
 }
+
+const sameRow = (a: ServerScore, b: ServerScore) =>
+	a.version === b.version &&
+	a.state === b.state &&
+	a.by === b.by &&
+	a.mine === b.mine &&
+	a.fromMe === b.fromMe &&
+	a.at === b.at &&
+	a.own?.points === b.own?.points &&
+	a.own?.stylePoints === b.own?.stylePoints &&
+	a.own?.at === b.own?.at &&
+	a.own?.raw.value === b.own?.raw.value;
 
 function authMessage(raw: string): string {
 	if (raw.startsWith('grant_expired')) return 'Behörigheten har gått ut. Skanna inbjudan igen. Osända rapporter finns kvar i telefonen.';

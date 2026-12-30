@@ -3,7 +3,7 @@
  * field UI shows is read from here; every write goes to the outbox first.
  */
 import Dexie, { type EntityTable } from 'dexie';
-import type { CommandResult, CommandType, PatrolStatus, Snapshot } from './protocol.ts';
+import type { CommandResult, CommandType, OwnReport, PatrolStatus, Snapshot } from './protocol.ts';
 
 export type Pack = Snapshot;
 
@@ -34,7 +34,15 @@ export interface PackRow {
 	fetchedAt: number;
 	/** serverTime − deviceTime (ms), from the last snapshot round-trip. */
 	offsetMs: number;
+	/** PACK_FORMAT of the app that fetched it; missing in rows from before it was introduced. */
+	format?: number;
 }
+
+/**
+ * Raise when the app starts to use something new in the pack: a pack fetched by an older version is
+ * then fetched once in full, instead of only when something changes. 2: conflicts, own reports.
+ */
+export const PACK_FORMAT = 2;
 
 export type OutboxState = 'pending' | 'accepted' | 'duplicate' | 'conflict' | 'rejected' | 'quarantined';
 
@@ -44,6 +52,10 @@ export interface LocalValue {
 	points: number;
 	stylePoints: number;
 	state: 'active' | 'void';
+	/**
+	 * When the report was made. Changing a report keeps its time, as the server does. For a withdrawal
+	 * (`void`): when it was withdrawn.
+	 */
 	at: number;
 	commandId: string;
 }
@@ -57,7 +69,7 @@ export interface OutboxRow {
 	type: CommandType;
 	payload: Record<string, unknown> & { patrolId: string };
 	baseVersion: number | null;
-	/** Resolve baseVersion at signing time from this earlier command's result (own unsynced edits). */
+	/** Wait for this earlier command's result before signing, and take baseVersion from it (own unsynced edits). */
 	baseFrom: string | null;
 	state: OutboxState;
 	deviceSeq?: number;
@@ -75,9 +87,14 @@ export interface ServerScore {
 	raw: { value: number; style: number | null };
 	state: 'active' | 'void';
 	version: number;
+	/** When it was reported; when HQ gave the score (or the server is older), when it was last changed. */
 	at: string;
 	by: string;
 	mine: boolean;
+	/** What this phone reported, when that is known. The score may be another one. */
+	own?: OwnReport;
+	/** The score is this phone's report. Missing in rows from an older app or server. */
+	fromMe?: boolean;
 }
 
 export interface LocalScore {
