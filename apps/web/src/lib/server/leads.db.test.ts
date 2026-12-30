@@ -460,6 +460,13 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		await p.hqCorrect(1, 7);
 		expect(await post(lea, jws)).toMatchObject(accepted);
 		expect(await p.score(1)).toBe(7);
+		// Also when the role was removed before the answer came through.
+		await db.update(schema.device).set({ isLead: false }).where(eq(schema.device.id, lea.id));
+		try {
+			expect(await post(lea, jws)).toMatchObject(accepted);
+		} finally {
+			await db.update(schema.device).set({ isLead: true }).where(eq(schema.device.id, lea.id));
+		}
 
 		const q = await newPatrol();
 		await q.report(anna, 1, 8);
@@ -679,6 +686,15 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 					expect(await p.correct(lea, item, 1)).toMatchObject(refusal(403, 'hq'));
 				}
 			}
+			// Also a score that the lead left out by picking a report without it.
+			const r = await newPatrol();
+			await r.differ();
+			await r.report(anna, 2, 9);
+			await r.decide(lea, pick(erik, 'drop'));
+			expect(await r.row(2)).toMatchObject({ state: 'void', decidedBy: 'lead' });
+			await r.report(cia, 1, 3);
+			expect(await r.hqDecide(pick(cia))).toMatchObject({ ok: true });
+			expect(await r.correct(lea, 2, 5)).toMatchObject(refusal(403, 'hq'));
 			// A lead who decides changes nothing about the others.
 			const q = await newPatrol();
 			await q.report(anna, 2, 9);

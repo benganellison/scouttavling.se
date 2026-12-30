@@ -1,6 +1,6 @@
 /** A station lead's decisions and corrections (POST …/lead): verified, and carried out at once or not at all. */
 import { isDeepStrictEqual } from 'node:util';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { correctScore, decideConflict, NOT_LEAD, type Decider } from '#lib/server/reports.ts';
 import type { LeadAnswer, LeadRequest } from '#lib/field/protocol.ts';
@@ -81,7 +81,15 @@ async function answerRequest(ctx: DeviceContext, jws: string): Promise<LeadAnswe
 	if (body.competitionId !== comp.id) return refused('invalid', 'Begäran gäller en annan tävling.');
 	await noteContact(ctx);
 	// Checked again with the write. Here it keeps everybody else from holding a connection and the patrol.
-	if (!device.isLead || device.role !== 'station_volunteer') return refused('not_lead', NOT_LEAD);
+	// A former lead whose answer was lost still hears that the decision was carried out.
+	if (!device.isLead || device.role !== 'station_volunteer') {
+		const [done] = await db
+			.select({ id: schema.command.id })
+			.from(schema.command)
+			.where(and(eq(schema.command.id, body.requestId), eq(schema.command.deviceId, device.id)))
+			.limit(1);
+		if (!done) return refused('not_lead', NOT_LEAD);
+	}
 	try {
 		return await db.transaction(async (tx) => {
 			// Reserves the id. A copy sent at the same time waits here until this one is done, then reads its answer.

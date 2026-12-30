@@ -681,16 +681,18 @@ export async function decideConflict(
 		if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
 		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
 
-		// HQ decides for the whole station, so what a lead typed there is HQ's from now on too.
-		const takeOverKept = async () => {
-			if (decider.kind === 'hq') for (const i of at.items) if (isKept(i)) await at.markDecided(i, 'hand', by);
+		// HQ decides for the whole station, so what a lead has decided there is HQ's from now on too, also a
+		// score that a lead left out.
+		const takeOverSettled = async () => {
+			if (decider.kind !== 'hq') return;
+			for (const i of at.items) if (i.score?.decision && i.score.decidedBy === 'lead' && !isOpen(i)) await at.markDecided(i, i.score.decision, by);
 		};
 		if (choice.use === 'report') {
 			const { deviceId, rest } = choice;
 			if (!at.items.some((i) => activeOf(i, deviceId))) return refused('invalid', 'Rapporten finns inte längre');
 			const missing = missingFrom(at.items, deviceId);
 			if (missing.length && !rest) return refused('invalid', `Välj om poängen för ${missing.map((i) => i.item.name).join(', ')} ska behållas.`);
-			await takeOverKept();
+			await takeOverSettled();
 			for (const i of at.items) {
 				if (isKept(i)) continue;
 				const r = activeOf(i, deviceId);
@@ -703,7 +705,7 @@ export async function decideConflict(
 			}
 		} else {
 			if (!at.openItems.some((i) => i.score?.decision)) return refused('invalid', 'Välj en av rapporterna');
-			await takeOverKept();
+			await takeOverSettled();
 			for (const i of at.openItems) {
 				if (choice.use === 'none') await at.clear(i, 'hand', by);
 				else await at.markDecided(i, 'hand', by);
