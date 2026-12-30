@@ -195,8 +195,8 @@ async function addRevision(tx: Tx, s: ScoreRow, by: Actor) {
 }
 
 /**
- * Makes `next` the score. The same points again are no new version; only whose they are and whether
- * they are decided is updated. Call with the patrol locked.
+ * Makes `next` the score. The same points again are no new version, except when HQ takes them over from
+ * a station lead; only whose they are and whether they are decided is updated. Call with the patrol locked.
  */
 export async function setScore(tx: Tx, w: ScoreTarget, current: ScoreRow | undefined, next: NewScore, by: Actor): Promise<ScoreRow> {
 	const { note, ...rest } = next;
@@ -210,7 +210,9 @@ export async function setScore(tx: Tx, w: ScoreTarget, current: ScoreRow | undef
 		await applyStatusRules(tx, w, by);
 		return row;
 	}
-	const unchanged = current.state === 'active' && sameScore(current, next);
+	// HQ typing the points a station lead decided makes them HQ's, and the history must show that.
+	const takenOver = next.decision === 'hand' && !by.lead && current.decidedBy === 'lead';
+	const unchanged = current.state === 'active' && sameScore(current, next) && !takenOver;
 	const [row] = await tx
 		.update(schema.score)
 		.set({

@@ -181,6 +181,9 @@ test('joins with the lead’s code, sees a conflict between two others and decid
 		/Gäller nu[\s\S]*Rapporterade \d\d:\d\d[\s\S]*12 \+ 2/
 	);
 	await expect(card(lea, 136).getByTestId('lead-report').filter({ hasText: 'Erik Sedan' })).toContainText('Kommentar: Såg numret på västen');
+	await expect(choice(lea, 136, 'Anna Först')).toHaveAccessibleDescription(/^Gäller nu Rapporterade \d\d:\d\d.* 12 \+ 2/);
+	await expect(choice(lea, 136, 'Erik Sedan')).toHaveAccessibleDescription(/^Rapporterade/);
+	await expect(card(lea, 136).locator('label :is(div, dl, p, ul, h3)')).toHaveCount(0);
 	const use = lea.getByRole('button', { name: 'Använd den här rapporten' });
 	await expect(use).toBeDisabled();
 	await noSideways(lea);
@@ -268,10 +271,17 @@ test('somebody else decides, or a report changes, while the lead is choosing: re
 	await expect(choice(lea, 133, 'Erik Sedan')).not.toBeChecked();
 	await shot(lea, 'refused');
 
-	// It changes again, and this time the phone knows before she decides: it stays put until she asks.
-	await choice(lea, 133, 'Anna Först').check();
+	// It changes again, and this time the phone knows before she decides: it stays put until she asks. The
+	// whole card can be pressed, also its text.
+	await card(lea, 133).getByText('9 + 2').click({ force: true }); // the label lies over it
+	await expect(choice(lea, 133, 'Anna Först')).toBeChecked();
+	const places = async () =>
+		Promise.all([choice(lea, 133, 'Anna Först'), choice(lea, 133, 'Erik Sedan'), lea.getByRole('button', { name: 'Använd den' })].map((x) => x.boundingBox()));
+	const before = await places();
 	await report(erik, 133, 5);
 	await expect(card(lea, 133).getByRole('button', { name: 'Visa hur det är nu' })).toBeVisible({ timeout: 30_000 });
+	await expect(card(lea, 133).getByRole('status')).toContainText('Något har ändrats sedan du började välja.');
+	expect(await places()).toEqual(before);
 	await expect(card(lea, 133).getByTestId('lead-report').filter({ hasText: 'Erik Sedan' })).toContainText('6 + 2');
 	await shot(lea, 'changed');
 	await card(lea, 133).getByRole('button', { name: 'Visa hur det är nu' }).click();
@@ -386,6 +396,37 @@ test('corrects a score, removes it and puts it back; the ordinary score page is 
 	expect(await decidedBy(128)).toEqual([]);
 });
 
+test('a report comes while the lead is entering a correction: nothing moves, and it is refused until she has seen it', async () => {
+	test.setTimeout(180_000);
+	await correctPage(lea, 119);
+	await lea.getByRole('button', { name: 'Skriv ny poäng' }).click();
+	const pad = lea.getByRole('button', { name: '15', exact: true });
+	await pad.click();
+	await lea.getByRole('button', { name: 'Stil 3' }).click();
+	const before = await pad.boundingBox();
+	await report(erik, 119, 7);
+	await expect.poll(() => packOf(lea).then((x) => x.lead!.conflicts.length), { timeout: 30_000 }).toBe(1);
+	await lea.waitForTimeout(500);
+	expect(await pad.boundingBox()).toEqual(before);
+	await expect(lea.getByRole('link', { name: /konflikt/i })).toHaveCount(0);
+
+	await lea.getByRole('button', { name: 'Spara rättningen' }).click();
+	await expect(lea.getByTestId('lead-problem')).toContainText('Titta på konflikten innan du rättar.');
+	await expect(lea.getByTestId('arrived')).toContainText('Erik Sedan 7 + 2');
+	await expect(lea.getByTestId('arrived')).toHaveAttribute('href', new RegExp(`/conflicts\\?konflikt=${await patrolId(119)}`));
+	for (const name of ['15', 'Stil 3']) await expect(lea.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await noSideways(lea);
+	await shot(lea, 'correct-arrived');
+	expect([await points(119), await openConflicts(119)]).toEqual([[10], 1]);
+
+	// Now she has seen it, and decides all the same.
+	await lea.getByRole('button', { name: 'Spara rättningen' }).click();
+	await expect(lea.getByTestId('lead-result')).toContainText('Poängen är rättad.');
+	expect([await points(119), await openConflicts(119)]).toEqual([[15], 0]);
+	await lea.getByRole('link', { name: 'Tillbaka till loggen' }).click();
+	await home(lea);
+});
+
 test('HQ gives the role to a phone with an unsent report, and takes it back while its page is open', async () => {
 	test.setTimeout(240_000);
 	await visitScore(cia);
@@ -478,4 +519,31 @@ test('a report that lacks a score item: the lead says what happens to the others
 	expect(by.get('Händighet')).toMatchObject({ points: 3, state: 'active' });
 	expect(by.get('Orientering')).toMatchObject({ state: 'active' });
 	for (const p of [mia, tor, lead]) await p.context().close();
+});
+
+test('the pages with codes say how many are missing, also when it is one', async () => {
+	const cid = await compId();
+	const [st] = await sql`select id from station where competition_id = ${cid} and name = ${STATION}`;
+	const without = async (lead: boolean) =>
+		(
+			await sql`select id from station s where competition_id = ${cid} and not exists
+				(select 1 from invite i where i.station_id = s.id and i.lead = ${lead} and i.revoked_at is null and i.secret_enc is not null)`
+		).length;
+	for (const [path, lead, text] of [
+		['leads', true, '1 kontroll har ingen kod'],
+		['signs', false, '1 kontroll saknar QR-kod']
+	] as const) {
+		const first = await hq.context().newPage();
+		await first.goto(`/admin/${SLUG}/print/${path}`);
+		const button = { name: /^Skapa kod/ };
+		if (await without(lead)) await first.getByRole('button', button).click();
+		await expect.poll(() => without(lead)).toBe(0);
+		await first.close();
+		await sql`update invite set revoked_at = now() where station_id = ${st.id} and lead = ${lead}`;
+		const page = await hq.context().newPage();
+		await page.goto(`/admin/${SLUG}/print/${path}`);
+		await expect(page.getByText(text)).toBeVisible();
+		await expect(page.getByRole('button', button)).toHaveText('Skapa kod för 1 kontroll');
+		await page.close();
+	}
 });

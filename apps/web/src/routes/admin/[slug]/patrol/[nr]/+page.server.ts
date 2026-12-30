@@ -97,6 +97,10 @@ export async function load(event) {
 		} else if (prev.state === 'void') {
 			text = `${code} återställd av ${who} · ${pts(r.points, r.stylePoints)}`;
 			kind = 'edit';
+		} else if (r.points === prev.points && r.stylePoints === prev.stylePoints) {
+			// HQ took over a score that a station lead had decided.
+			text = `${code} bekräftad av ${who} · ${pts(r.points, r.stylePoints)}`;
+			kind = 'edit';
 		} else {
 			text = `${code} ${deed === 'corrected' ? 'rättad' : 'ändrad'} av ${who} · var ${pts(prev.points, prev.stylePoints)} → ${pts(r.points, r.stylePoints)}`;
 			kind = 'edit';

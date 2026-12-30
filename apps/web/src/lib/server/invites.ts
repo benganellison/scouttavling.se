@@ -1,6 +1,6 @@
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { recordChange } from './changes.ts';
-import { db, schema, type Tx } from './db/index.ts';
+import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { seal, unseal } from './sealed.ts';
 
@@ -71,8 +71,8 @@ export async function rotateInvite(tx: Tx, comp: { id: string; patrolCodeKey: st
  * Active (non-revoked, newest) invite per station id; key '' = start & finish. The leads' invites only
  * with `lead`, and then nothing else, so that they are never shown or printed by mistake.
  */
-export async function activeInvites(competitionId: string, { lead = false }: { lead?: boolean } = {}): Promise<Map<string, InviteRow>> {
-	const rows = await db
+export async function activeInvites(competitionId: string, { lead = false }: { lead?: boolean } = {}, q: Queryable = db): Promise<Map<string, InviteRow>> {
+	const rows = await q
 		.select()
 		.from(schema.invite)
 		.where(and(eq(schema.invite.competitionId, competitionId), eq(schema.invite.lead, lead), isNull(schema.invite.revokedAt)))
@@ -83,4 +83,19 @@ export async function activeInvites(competitionId: string, { lead = false }: { l
 		if (!out.has(k)) out.set(k, r);
 	}
 	return out;
+}
+
+/** Creates leads' codes for the stations that have none, or whose code can no longer be shown. */
+export async function createMissingLeadInvites(comp: { id: string; patrolCodeKey: string }, stationIds: string[]) {
+	await db.transaction(async (tx) => {
+		// Every invite is locked before the first is replaced (which takes change_seq): a lead who is deciding
+		// holds their invite and then wants change_seq. And two people who press the button wait for each other.
+		await tx.select({ id: schema.invite.id }).from(schema.invite).where(eq(schema.invite.competitionId, comp.id)).orderBy(asc(schema.invite.id)).for('update');
+		const invites = await activeInvites(comp.id, { lead: true }, tx);
+		for (const id of stationIds) {
+			const inv = invites.get(id);
+			if (inv && (await decryptSecret(comp.patrolCodeKey, inv.secretEnc))) continue;
+			await rotateInvite(tx, comp, id, { lead: true });
+		}
+	});
 }

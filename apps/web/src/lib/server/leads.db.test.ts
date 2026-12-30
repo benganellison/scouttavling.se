@@ -175,7 +175,12 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 				return act(who, await this.decideAct(choice));
 			},
 			async correctAct(item: number, value: number | null, baseVersion?: number | null): Promise<Act> {
-				const base = { patrolId: p.id, itemId: at.items[item - 1], baseVersion: baseVersion === undefined ? await version(item) : baseVersion };
+				const base = {
+					patrolId: p.id,
+					itemId: at.items[item - 1],
+					baseVersion: baseVersion === undefined ? await version(item) : baseVersion,
+					seen: (await conflict())?.seen ?? null
+				};
 				return value === null ? { type: 'Remove', ...base } : { type: 'Correct', ...base, value, style: null };
 			},
 			async correct(who: Phone, item: number, value: number | null, baseVersion?: number | null) {
@@ -317,6 +322,15 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await refusesAll(who, 403, 'not_lead');
 		});
 
+		it('a station the phone no longer has, though its grant does', async () => {
+			const who = await join(c.slug, c.secrets.lead, 'Flyttad');
+			await db
+				.update(schema.device)
+				.set({ stationIds: [c.s2] })
+				.where(eq(schema.device.id, who.id));
+			await refusesAll(who, 403, 'not_lead');
+		});
+
 		it('a disconnected phone, a replaced code and an expired grant: 401', async () => {
 			const revoked = await join(c.slug, c.secrets.lead, 'Frånkopplad');
 			await db.update(schema.device).set({ revokedAt: new Date() }).where(eq(schema.device.id, revoked.id));
@@ -434,12 +448,15 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		}
 	}, 15_000);
 
-	it('the same request again gets the same answer, also at the same time; a refused one may be sent again', async () => {
+	it('the same request again gets the same answer; a refused one may be sent again; one at a time per phone', async () => {
 		const p = await newPatrol();
 		await p.differ();
 		const jws = await signLeadRequest(lea.key.privateKey, envelope(lea, await p.decideAct(pick(erik))));
-		const both = await Promise.all([post(lea, jws), post(lea, jws), post(lea, jws)]);
-		expect(both.map((r) => r.answer)).toEqual(Array(3).fill({ ok: true, message: 'Rapporten används.' }));
+		// While the first is under way the phone is told to try again, and then it gets its answer.
+		const three = await Promise.all([post(lea, jws), post(lea, jws), post(lea, jws)]);
+		expect(three.map((r) => r.status).sort()).toEqual([200, 503, 503]);
+		expect(three.find((r) => r.status === 503)!.answer).not.toHaveProperty('ok');
+		expect((await post(lea, jws)).answer).toEqual({ ok: true, message: 'Rapporten används.' });
 		await p.hqCorrect(1, 7);
 		expect(await post(lea, jws)).toMatchObject(accepted);
 		expect(await p.score(1)).toBe(7);
@@ -451,7 +468,38 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		expect(await act(lea, await q.correctAct(1, 4), { requestId })).toMatchObject(accepted);
 		// Another phone can't use the id, nor read its answer.
 		expect(await act(leo, await q.correctAct(1, 2), { requestId })).toMatchObject(refusal(400, 'invalid'));
+		// Nor the same phone for something else, which would be answered as done. The time it was sent does not matter.
+		const said = await q.correctAct(1, 4, 1);
+		expect(await act(lea, said, { requestId, clientNow: '2026-05-09T10:00:00.000Z' })).toMatchObject(accepted);
+		for (const other of [await q.correctAct(1, 9), await q.correctAct(1, null)])
+			expect(await act(lea, other, { requestId })).toMatchObject(refusal(400, 'invalid'));
 		expect(await q.score(1)).toBe(4);
+	});
+
+	it('many requests at once from an ordinary volunteer: one is refused at a time, and none waits for the patrol', async () => {
+		const p = await newPatrol();
+		await p.differ();
+		const jws = await signLeadRequest(cia.key.privateKey, envelope(cia, await p.decideAct(pick(erik))));
+		await db.transaction(async (tx) => {
+			await tx.select().from(schema.patrol).where(eq(schema.patrol.id, p.id)).for('update');
+			const all = await Promise.all(Array.from({ length: 100 }, () => post(cia, jws)));
+			expect(new Set(all.map((r) => r.status))).toEqual(new Set([403, 503]));
+			expect(await post(cia, jws)).toMatchObject(refusal(403, 'not_lead'));
+		});
+		expect(await p.score(1)).toBe(8);
+	});
+
+	it('odd values are refused, not an error', async () => {
+		const p = await newPatrol();
+		await p.differ();
+		const right = await p.decideAct(pick(erik));
+		for (const clientNow of ['0000-01-01T00:00:00.000Z', '1999-12-31T23:59:59.000Z', '2100-01-01T00:00:00.000Z'])
+			expect(await act(lea, right, { clientNow })).toMatchObject(refusal(400, 'invalid'));
+		for (const seen of ['\u0000', '', 'å', 'a b', 'x'.repeat(65)]) {
+			expect(await act(lea, { ...right, seen } as Act)).toMatchObject(refusal(400, 'invalid'));
+			expect(await act(lea, { ...(await p.correctAct(1, 3)), seen } as Act)).toMatchObject(refusal(400, 'invalid'));
+		}
+		expect(await p.score(1)).toBe(8);
 	});
 
 	// ---------- correcting ----------
@@ -519,6 +567,31 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect([await p.score(1), await p.score(2)]).toEqual([9, null]);
 		});
 
+		it('not when a report has come that the lead has not been shown: the conflict stays open', async () => {
+			for (const value of [6, null]) {
+				const p = await newPatrol();
+				await p.report(anna, 1, 5);
+				const old = await p.correctAct(1, value);
+				await p.report(erik, 1, 9);
+				const first = await act(lea, old);
+				expect(first).toMatchObject(refusal(409, 'changed'));
+				expect((first.answer as { message: string }).message).toContain('Titta på konflikten');
+				// Another one, while the lead looks at that conflict.
+				const shown = await p.correctAct(1, value);
+				await p.report(cia, 1, 7);
+				expect(await act(lea, shown)).toMatchObject(refusal(409, 'changed'));
+				expect([await p.score(1), (await p.conflict())!.reports.length]).toEqual([5, 3]);
+				expect(await p.correct(lea, 1, value)).toMatchObject(accepted);
+				expect([await p.score(1), await p.conflict()]).toEqual([value, null]);
+			}
+			// A conflict about another item says nothing about this score.
+			const q = await newPatrol();
+			await q.report(anna, 2, 5);
+			const about2 = await q.correctAct(2, 6);
+			await q.differ(1);
+			expect(await act(lea, about2)).toMatchObject(accepted);
+		});
+
 		it('two at the same moment: one correction, one refusal', async () => {
 			const p = await newPatrol();
 			await p.report(anna, 1, 8);
@@ -568,6 +641,51 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await q.report(anna, 1, 2);
 			expect(await q.hqDecide({ use: 'current' })).toMatchObject({ ok: true });
 			expect((await pull(lea))!.scores.find((s) => s.patrolId === q.id)).toMatchObject({ points: 6, by: 'Tävlingsledningen', fromMe: false, decidedBy: 'hq' });
+		});
+
+		it('HQ saves the same points: they are HQ’s from then on, and the history shows it', async () => {
+			const p = await newPatrol();
+			await p.report(anna, 1, 8);
+			await p.correct(lea, 1, 6);
+			const { version } = await p.row(1);
+			expect(await p.hqCorrect(1, 6)).toEqual({ result: 'accepted', version: version + 1 });
+			expect(await p.row(1)).toMatchObject({ points: 6, decision: 'hand', decidedBy: 'hq', userId: hqId, deviceId: null });
+			expect(await p.correct(lea, 1, 2)).toMatchObject(refusal(403, 'hq'));
+			// Once more changes nothing, nor does it for a score nobody has decided.
+			expect(await p.hqCorrect(1, 6)).toMatchObject({ result: 'duplicate' });
+			await p.report(anna, 2, 8);
+			expect(await p.hqCorrect(2, 8)).toMatchObject({ result: 'duplicate' });
+			expect((await p.row(2)).decidedBy).toBeNull();
+		});
+
+		it('HQ decides a conflict: what a lead has typed on other items is HQ’s too', async () => {
+			for (const choice of [pick(anna), { use: 'current' }] as Choice[]) {
+				const p = await newPatrol();
+				await p.differ();
+				await p.decide(lea, pick(anna));
+				await p.report(erik, 1, 4);
+				await p.report(anna, 2, 9);
+				await p.correct(lea, 2, 7);
+				await p.correct(lea, 2, 7);
+				await p.report(anna, 3, 9);
+				await p.correct(lea, 3, null);
+				// A refused choice changes nothing.
+				expect(await p.hqDecide(pick(cia))).toMatchObject({ ok: false });
+				expect((await p.row(2)).decidedBy).toBe('lead');
+				expect(await p.hqDecide(choice)).toMatchObject({ ok: true });
+				expect([await p.score(1), await p.score(2), await p.score(3)]).toEqual([8, 7, null]);
+				for (const item of [1, 2, 3]) {
+					expect((await p.row(item)).decidedBy).toBe('hq');
+					expect(await p.correct(lea, item, 1)).toMatchObject(refusal(403, 'hq'));
+				}
+			}
+			// A lead who decides changes nothing about the others.
+			const q = await newPatrol();
+			await q.report(anna, 2, 9);
+			await q.correct(lea, 2, 7);
+			await q.differ();
+			await q.decide(lea, pick(anna));
+			expect(await q.row(2)).toMatchObject({ points: 7, decidedBy: 'lead' });
 		});
 	});
 
@@ -795,6 +913,18 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect((await openDecisions(own.comp.id, at(5))).due).toHaveLength(1);
 		});
 
+		it('comes at once when the leads’ code is replaced: their phones are out', async () => {
+			const other = await competition('alarm-code');
+			const theirs = await join(other.slug, other.secrets.lead, 'Lead');
+			await heard(theirs, at(0));
+			const q = await newPatrol(other);
+			await open(q, opened, [await join(other.slug, other.secrets.volunteer, 'Ett'), await join(other.slug, other.secrets.volunteer, 'Två')]);
+			expect(await openDecisions(other.comp.id, at(1))).toMatchObject({ due: [], waiting: 1 });
+			await other.invite(other.s1, true);
+			expect(await openDecisions(other.comp.id, at(1))).toMatchObject({ due: [{ createdAt: opened }], waiting: 0 });
+			expect(await q.conflict(at(1))).toMatchObject({ waitsForLead: false });
+		});
+
 		it('comes at once when only HQ can decide, and a parked report always does', async () => {
 			await heard(lead, at(0));
 			const q = await newPatrol(own);
@@ -860,6 +990,21 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect(await lastSeen(who)).toBe(before);
 		});
 
+		it('is noted by reports, and by a lead’s request, also a refused one', async () => {
+			const who = await join(c.slug, c.secrets.lead, 'Hörs');
+			const p = await newPatrol();
+			await p.report(anna, 1, 8);
+			for (const contact of [
+				async () => void (await syncCommands(await ctx(who), [])),
+				async () => void (await p.correct(who, 1, 5)),
+				async () => void (await p.correct(who, 1, 4, 99))
+			]) {
+				await set(who, 5 * MIN);
+				await contact();
+				expect(Date.now() - (await lastSeen(who))!).toBeLessThan(10_000);
+			}
+		});
+
 		it('by a lead after a silence, while a conflict is open, tells HQ’s page', async () => {
 			const p = await newPatrol();
 			await p.differ();
@@ -908,6 +1053,22 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 	});
 
 	describe('the lead’s invite', () => {
+		it('a name can’t say that it is a lead’s', async () => {
+			const own = await competition('names');
+			const nameOf = async (name: string) =>
+				(
+					await db
+						.select()
+						.from(schema.device)
+						.where(eq(schema.device.id, (await join(own.slug, own.secrets.volunteer, name)).id))
+				)[0].displayName;
+			expect(await nameOf('Anna (kontrollansvarig)')).toBe('Anna');
+			expect(await nameOf(' Anna  (Kontrollansvarig) (kontrollansvarig) ')).toBe('Anna');
+			expect(await nameOf(`${'A'.repeat(42)}(kontrollansvarig) och mer`)).toBe('A'.repeat(42));
+			expect(await nameOf('Anna (Ettan)')).toBe('Anna (Ettan)');
+			expect(await nameOf('(kontrollansvarig)').catch(statusOf)).toBe(400);
+		});
+
 		it('joins as lead, and says so before', async () => {
 			expect(await inviteInfo(c.secrets.lead)).toMatchObject({ lead: true, station: { id: c.s1 } });
 			expect(await inviteInfo(c.secrets.volunteer)).not.toHaveProperty('lead');

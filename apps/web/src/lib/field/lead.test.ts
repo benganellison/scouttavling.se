@@ -98,7 +98,7 @@ const lost = () => {
 type Reply = () => Response | Promise<Response>;
 
 /** A lead's phone. `reply` answers …/lead; the snapshot is `now.pack`, and reports are accepted. */
-async function phone({ online = true, timeoutMs = 1000 } = {}) {
+async function phone({ online = true, timeoutMs = 1000, busyMs = 10 } = {}) {
 	const db = new FieldDB(`test-${uuidv7()}`);
 	const key = await generateDeviceKey();
 	const deviceId = uuidv7();
@@ -117,7 +117,7 @@ async function phone({ online = true, timeoutMs = 1000 } = {}) {
 		joinedAt: Date.now(),
 		stationId: STATION
 	});
-	const now = { pack: LEAD_PACK as Pack, reply: (() => Response.json(done)) as Reply, network: true };
+	const now = { pack: LEAD_PACK as Pack, reply: (() => Response.json(done)) as Reply, network: true, busySync: false };
 	const calls: string[] = [];
 	const requests: { body: LeadRequest; jws: string }[] = [];
 	const fetch = (async (url: string, init?: RequestInit) => {
@@ -133,6 +133,7 @@ async function phone({ online = true, timeoutMs = 1000 } = {}) {
 			]);
 		}
 		if (path === '/sync/commands') {
+			if (now.busySync) return new Response('Service Unavailable', { status: 503 });
 			const bodies = (JSON.parse(String(init!.body)) as { commands: string[] }).commands.map((j) => peekJws<CommandBody>(j));
 			return Response.json({ results: bodies.map((c) => ({ commandId: c.commandId, result: 'accepted', version: 1 })) });
 		}
@@ -150,7 +151,7 @@ async function phone({ online = true, timeoutMs = 1000 } = {}) {
 		requests,
 		engine,
 		reports: new PhoneReports(db, SLUG),
-		desk: new LeadDesk(db, SLUG, engine, () => online, timeoutMs),
+		desk: new LeadDesk(db, SLUG, engine, () => online, timeoutMs, busyMs),
 		pack: async () => (await db.packs.get(SLUG))?.pack,
 		server: async () => (await db.scores.get(scoreKey(SLUG, PATROL, ITEM)))?.server
 	};
@@ -198,10 +199,19 @@ describe('a decision', () => {
 		expect(other.body.requestId).not.toBe(first.body.requestId);
 		const newer = await again(decide({ seen: 'seen-2' }));
 		expect(newer.body.requestId).not.toBe(other.body.requestId);
-		const score = (baseVersion: number): LeadDeed => ({ type: 'Correct', patrolId: PATROL, itemId: ITEM, baseVersion, value: 5, style: null });
+		const score = (baseVersion: number, seen: string | null = null): LeadDeed => ({
+			type: 'Correct',
+			patrolId: PATROL,
+			itemId: ITEM,
+			baseVersion,
+			seen,
+			value: 5,
+			style: null
+		});
 		const corrected = await again(score(3));
 		expect((await again(score(3))).jws).toBe(corrected.jws);
-		expect((await again(score(4))).body.requestId).not.toBe(corrected.body.requestId);
+		expect((await again(score(4, 'seen-2'))).body.requestId).not.toBe(corrected.body.requestId);
+		expect((await again(score(4))).body).toMatchObject({ baseVersion: 4, seen: null });
 
 		p.now.reply = () => Response.json(done);
 		expect(await p.desk.send(score(4))).toMatchObject({ state: 'done' });
@@ -213,7 +223,6 @@ describe('a decision', () => {
 
 	it.each<[string, Reply]>([
 		['500', () => Response.json({ message: 'Internal Error' }, { status: 500 })],
-		['503', () => new Response('Service Unavailable', { status: 503 })],
 		['a log-in page on the network', () => new Response('<html>Logga in</html>')],
 		['silence', () => new Promise<Response>(() => {})]
 	])('%s is no answer: nothing is fetched, queued or changed', async (_, reply) => {
@@ -226,6 +235,38 @@ describe('a decision', () => {
 		// Not sent by itself either.
 		await p.engine.run();
 		expect(p.calls.filter((c) => c === '/lead')).toHaveLength(1);
+	});
+
+	it('a busy server: the same request goes once more by itself, and then it is said that the server is busy', async () => {
+		const p = await phone();
+		const busy = () => new Response('Service Unavailable', { status: 503 });
+		p.now.reply = () => (p.requests.length === 1 ? busy() : Response.json(done));
+		expect(await p.desk.send(decide())).toMatchObject({ state: 'done' });
+		expect(p.requests[1].jws).toBe(p.requests[0].jws);
+		expect(p.calls).toEqual(['/lead', '/lead', '/snapshot']);
+
+		p.now.reply = busy;
+		const r = await p.desk.send(decide());
+		expect(r).toEqual({ state: 'unreached', sent: true, busy: true, fresh: false });
+		expect(p.requests).toHaveLength(4);
+		const text = refusalText(r as Exclude<typeof r, { state: 'done' }>, 'beslutet');
+		expect(text).toContain('Servern har mycket att göra');
+		expect(text).not.toContain('kontakt');
+		// Pressed again: still the same one.
+		await p.desk.send(decide());
+		expect(p.requests[4].jws).toBe(p.requests[2].jws);
+
+		// Also when it is the phone's own report, which goes first, that the server has no time for.
+		await p.reports.save(PATROL, [{ itemId: ITEM, value: 4, style: null }]);
+		p.now.busySync = true;
+		expect(await p.desk.send(decide())).toEqual({ state: 'unreached', sent: false, busy: true, fresh: false });
+	});
+
+	it('a busy server, and the time runs out while waiting to try again', async () => {
+		const p = await phone({ timeoutMs: 50, busyMs: 60_000 });
+		p.now.reply = () => new Response('Service Unavailable', { status: 503 });
+		expect(await p.desk.send(decide())).toEqual({ state: 'unreached', sent: true, busy: true, fresh: false });
+		expect(p.calls).toEqual(['/lead']);
 	});
 
 	it('offline: said to be unsent, and it is tried although the browser says there is no network', async () => {
@@ -269,13 +310,17 @@ describe('a decision', () => {
 		expect(p.calls).toEqual(['/lead', '/snapshot']);
 		p.calls.length = 0;
 		await p.reports.save(PATROL, [{ itemId: ITEM, value: 4, style: null }]);
-		await p.desk.send({ type: 'Remove', patrolId: PATROL, itemId: ITEM, baseVersion: 3 });
+		await p.desk.send({ type: 'Remove', patrolId: PATROL, itemId: ITEM, baseVersion: 3, seen: null });
 		expect(p.calls.slice(0, 2)).toEqual(['/sync/commands', '/lead']);
 
 		await p.reports.save(PATROL, [{ itemId: ITEM, value: 5, style: null }]);
 		p.now.network = false;
 		p.calls.length = 0;
-		expect(await p.desk.send({ type: 'Remove', patrolId: PATROL, itemId: ITEM, baseVersion: 3 })).toEqual({ state: 'unreached', sent: false, fresh: false });
+		expect(await p.desk.send({ type: 'Remove', patrolId: PATROL, itemId: ITEM, baseVersion: 3, seen: null })).toEqual({
+			state: 'unreached',
+			sent: false,
+			fresh: false
+		});
 		expect(p.calls).toEqual(['/sync/commands']);
 		expect(await p.db.outbox.filter((o) => o.state === 'pending' && o.payload.patrolId === PATROL).count()).toBe(1);
 	});
@@ -348,6 +393,21 @@ describe('the role', () => {
 		}) as typeof globalThis.fetch);
 		await engine.pull();
 		expect(await p.db.packs.count()).toBe(0);
+	});
+
+	it('an app updated from the last version without leads fetches everything once, though nothing has changed', async () => {
+		const p = await phone();
+		await p.db.packs.update(SLUG, { pack: PLAIN_PACK, format: 2 });
+		const asked: string[] = [];
+		const engine = new SyncEngine(p.db, SLUG, (async (url: string) => {
+			asked.push(String(url).split('/snapshot')[1]);
+			const at = { cursor: 7, serverTime: new Date().toISOString() };
+			return Response.json(String(url).includes('since=') ? { ...at, unchanged: true } : { ...LEAD_PACK, ...at });
+		}) as typeof globalThis.fetch);
+		await engine.pull();
+		await engine.pull();
+		expect(asked).toEqual(['', '?since=7']);
+		expect(leadConflicts(await p.pack())).toHaveLength(1);
 	});
 
 	it('a pack from an older server, or fetched by an older app: no lead, and nothing is a correction', async () => {

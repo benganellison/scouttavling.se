@@ -80,27 +80,38 @@ export type CommandResult =
 // ---------- a station lead's decisions ----------
 
 const version = v.nullable(v.pipe(int, v.minValue(0), v.maxValue(2_147_483_647)));
+/** Our own fingerprint of a conflict (reports.ts, seenOf). */
+const seen = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,64}$/, 'fel värde'));
+const [EARLIEST, LATEST] = [Date.UTC(2000, 0), Date.UTC(2100, 0)];
 const LeadEnvelope = v.object({
 	/** The same id sent again gets the same answer. */
 	requestId: uuid,
 	deviceId: uuid,
 	competitionId: uuid,
-	clientNow: v.pipe(v.string(), v.isoTimestamp())
+	clientNow: v.pipe(
+		v.string(),
+		v.isoTimestamp(),
+		v.check((s) => Date.parse(s) >= EARLIEST && Date.parse(s) < LATEST, 'telefonens klocka går fel')
+	)
 });
 const Decide = v.object({
 	type: v.literal('Decide'),
 	conflictId: uuid,
 	/** `seen` of the conflict the choice was made on. */
-	seen: v.pipe(v.string(), v.maxLength(64)),
+	seen,
 	choice: v.variant('use', [
 		v.object({ use: v.literal('report'), deviceId: uuid, rest: v.optional(v.picklist(['keep', 'drop'])) }),
 		v.object({ use: v.literal('current') }),
 		v.object({ use: v.literal('none') })
 	])
 });
-/** `baseVersion`: the version of the score that was shown; null when there was none. */
-const Correct = v.object({ type: v.literal('Correct'), patrolId: uuid, itemId: uuid, baseVersion: version, value: int, style: v.nullable(int) });
-const Remove = v.object({ type: v.literal('Remove'), patrolId: uuid, itemId: uuid, baseVersion: version });
+/**
+ * `baseVersion`: the version of the score that was shown; null when there was none. `seen`: of the open
+ * conflict about the patrol at the station that was shown with it; null when none was.
+ */
+const shown = { patrolId: uuid, itemId: uuid, baseVersion: version, seen: v.nullable(seen) };
+const Correct = v.object({ type: v.literal('Correct'), ...shown, value: int, style: v.nullable(int) });
+const Remove = v.object({ type: v.literal('Remove'), ...shown });
 
 /**
  * POST …/lead `{request: <JWS>}`: a station lead decides or corrects, with a connection. Signed like a

@@ -15,21 +15,26 @@ import { AuthError, type SyncEngine } from './sync.ts';
 
 type Envelope = 'requestId' | 'deviceId' | 'competitionId' | 'clientNow';
 type Deed<T> = T extends unknown ? Omit<T, Envelope> : never;
-/** What the lead wants done, based on what was shown (`seen`, `baseVersion`). */
+/** What the lead wants done, based on what was shown (`seen`, `baseVersion`). Never on a pack that has come since. */
 export type LeadDeed = Deed<LeadRequest>;
 
 export type LeadOutcome =
 	| { state: 'done'; message: string }
 	/** The server said no, and nothing changed. */
 	| { state: 'refused'; code: LeadRefusal['code']; message: string }
-	/** No answer. `sent`: it may have reached the server all the same; the same choice again is safe. */
-	| { state: 'unreached'; sent: boolean }
+	/**
+	 * No answer. `sent`: it may have reached the server all the same; the same choice again is safe.
+	 * `busy`: the server said that it has too much to do.
+	 */
+	| { state: 'unreached'; sent: boolean; busy?: true }
 	/** The server is older than the app and has no station leads. */
 	| { state: 'unsupported' };
 /** `fresh`: the phone has fetched how things are now. */
 export type LeadResult = LeadOutcome & { fresh: boolean };
 
 const TIMEOUT_MS = 15_000;
+/** The server answers 503 while this phone's last request is under way, which is usually over soon. */
+const BUSY_MS = 2_000;
 
 export class LeadDesk {
 	/** The last request that got no answer. Only in memory. */
@@ -41,7 +46,8 @@ export class LeadDesk {
 		private engine: SyncEngine,
 		/** The browser may say that there is a network when there is none, but not so often the other way round. */
 		private online: () => boolean = () => typeof navigator === 'undefined' || navigator.onLine !== false,
-		private timeoutMs = TIMEOUT_MS
+		private timeoutMs = TIMEOUT_MS,
+		private busyMs = BUSY_MS
 	) {}
 
 	/** No longer a lead, or no longer joined. */
@@ -68,26 +74,33 @@ export class LeadDesk {
 				await this.engine.push(signal);
 			} catch (e) {
 				if (e instanceof AuthError) throw e;
-				return { state: 'unreached', sent: false };
+				return { state: 'unreached', sent: false, ...(e instanceof Error && e.message === 'HTTP 503' ? BUSY : {}) };
 			}
 		}
 		// The same choice, on the same grounds, is the same request: the server carries it out once.
 		const key = JSON.stringify([grant.deviceId, deed]);
 		if (this.unanswered?.key !== key) {
-			const body = {
+			const request = {
 				...deed,
 				requestId: uuidv7(),
 				deviceId: grant.deviceId,
 				competitionId: row.pack.competition.id,
 				clientNow: new Date(Date.now() + row.offsetMs).toISOString()
 			} as LeadRequest;
-			this.unanswered = { key, jws: await signLeadRequest(grant.privateKey, body) };
+			this.unanswered = { key, jws: await signLeadRequest(grant.privateKey, request) };
 		}
 		const mayArrive = this.online();
+		const body = JSON.stringify({ request: this.unanswered.jws });
+		const post = () => this.engine.call('/lead', { method: 'POST', body, signal });
 		try {
-			const res = await this.engine.call('/lead', { method: 'POST', body: JSON.stringify({ request: this.unanswered.jws }), signal });
-			const body = (await res.json().catch(() => null)) as LeadAnswer | { message?: unknown } | null;
-			const outcome: LeadOutcome = signal.aborted ? { state: 'unreached', sent: true } : read(res, body);
+			let res = await post();
+			if (res.status === 503) {
+				await pause(this.busyMs, signal);
+				if (signal.aborted) return { state: 'unreached', sent: true, ...BUSY };
+				res = await post();
+			}
+			const answer = (await res.json().catch(() => null)) as LeadAnswer | { message?: unknown } | null;
+			const outcome: LeadOutcome = signal.aborted ? { state: 'unreached', sent: true } : read(res, answer);
 			if (outcome.state !== 'unreached') this.unanswered = null;
 			return outcome;
 		} catch (e) {
@@ -152,9 +165,18 @@ export class LeadDesk {
 	}
 }
 
+const BUSY = { busy: true } as const;
+
+const pause = (ms: number, signal: AbortSignal) =>
+	new Promise<void>((done) => {
+		const timer = setTimeout(done, ms);
+		signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true });
+	});
+
 function read(res: Response, body: LeadAnswer | { message?: unknown } | null): LeadOutcome {
 	if (body && 'ok' in body) return body.ok ? { state: 'done', message: body.message } : { state: 'refused', code: body.code, message: body.message };
 	// Not our server's answer (a log-in page on the network), or the server is in trouble.
+	if (res.status === 503) return { state: 'unreached', sent: true, ...BUSY };
 	if (res.ok || res.status >= 500 || res.status === 408 || res.status === 429) return { state: 'unreached', sent: true };
 	if (res.status === 404) return { state: 'unsupported' };
 	return { state: 'refused', code: 'invalid', message: typeof body?.message === 'string' ? body.message : 'Servern tog inte emot det.' };
@@ -242,6 +264,7 @@ export function refusalText(r: Exclude<LeadResult, { state: 'done' }>, what: 'be
 		case 'unsupported':
 			return 'Det går inte att göra här just nu. Ring ledningen.';
 		case 'unreached':
+			if (r.busy) return 'Servern har mycket att göra just nu. Försök igen om en liten stund: det räknas bara en gång. Inget skickas av sig självt.';
 			return r.sent
 				? `Inget svar från servern, så det är osäkert om ${what} kom fram. Försök igen när du har täckning: det räknas bara en gång. Inget skickas av sig självt.`
 				: 'Ingen kontakt med servern. Inget har ändrats, och inget skickas av sig självt. Försök igen när du har täckning.';

@@ -80,7 +80,7 @@
 	<span class="name" id="{id}-n"
 		>{r.by}{#if r.mine}<span class="mine">Din rapport</span>{/if}</span
 	>
-	{#if r.countsNow}<span class="now">Gäller nu</span>{/if}
+	{#if r.countsNow}<span class="now" id="{id}-g">Gäller nu</span>{/if}
 {/snippet}
 
 <article class="card" aria-labelledby="{uid}-h" data-testid="lead-conflict">
@@ -95,12 +95,6 @@
 		<p class="hq" data-testid="hq-only">
 			<strong>Ledningen avgör den här konflikten.</strong> De har redan bestämt poäng här{byHq && c.items.length > 1 ? `: ${byHq}` : ''}.
 		</p>
-	{/if}
-	{#if changed}
-		<div class="notice" role="status">
-			<p>Något har ändrats sedan du började välja.</p>
-			<button type="button" class="act" onclick={onupdate}>Visa hur det är nu</button>
-		</div>
 	{/if}
 
 	{#if showScore}
@@ -146,20 +140,20 @@
 							{@render report(r, id)}
 						</div>
 					{:else}
-						<label class="report" data-testid="lead-report">
-							<span class="top">
+						<div class="report choice" data-testid="lead-report">
+							<label class="top">
 								<input
 									type="radio"
 									name="{uid}-use"
 									aria-labelledby="{id}-n"
-									aria-describedby="{id}-d"
+									aria-describedby="{r.countsNow ? `${id}-g ` : ''}{id}-d"
 									checked={picked?.deviceId === r.deviceId}
 									onchange={() => (choice = { use: 'report', deviceId: r.deviceId })}
 								/>
 								{@render who(r, id)}
-							</span>
+							</label>
 							{@render report(r, id)}
-						</label>
+						</div>
 					{/if}
 				{/each}
 				{#if c.decidedBefore}
@@ -192,6 +186,15 @@
 			{#if waiting}<p class="when">Din egen rapport om patrullen är inte skickad än. Den skickas först.</p>{/if}
 			{#if problem}<p class="problem" role="alert" data-testid="lead-problem" {@attach intoView}>{problem}</p>{/if}
 			<button class="act primary" disabled={!ready} aria-disabled={sending || undefined}>{sending ? 'Skickar…' : label}</button>
+			<!-- Below everything that can be pressed, so that nothing moves when it comes. Always there, so that it is read out. -->
+			<div role="status">
+				{#if changed}
+					<div class="notice">
+						<p>Något har ändrats sedan du började välja.</p>
+						<button type="button" class="act" onclick={onupdate}>Visa hur det är nu</button>
+					</div>
+				{/if}
+			</div>
 		</form>
 	{/if}
 	{#if c.reports.some((r) => r.mine && !r.withdrawn)}
@@ -268,8 +271,21 @@
 		font-weight: 400;
 		color: var(--ink);
 	}
-	label.report {
+	label {
 		cursor: pointer;
+	}
+	/* The whole card chooses the report, also the text, which can't be inside the label. */
+	.choice {
+		position: relative;
+	}
+	.choice label::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+	.choice input {
+		position: relative;
+		z-index: 1;
 	}
 	.report.plain {
 		border-color: var(--line);

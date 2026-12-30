@@ -9,6 +9,7 @@
 	import { hhmm, shortTroop, useField, type PackItem } from '#lib/field/app.svelte.ts';
 	import type { ServerScore } from '#lib/field/db.ts';
 	import { refusalText } from '#lib/field/lead.ts';
+	import type { LeadConflict } from '#lib/field/protocol.ts';
 	import Icon from '#lib/field/ui/Icon.svelte';
 	import ItemInput from '#lib/field/ui/ItemInput.svelte';
 
@@ -20,10 +21,17 @@
 	const styleOn = $derived(app.items.some((i) => i.styleEnabled));
 
 	/**
-	 * What is being changed. `shown` is the score as it was when the lead started: that is what the
-	 * correction is about, whatever the phone has fetched since. The server refuses it if it has changed.
+	 * What is being changed, and the page as it was when the lead started: that is what the correction is
+	 * about, whatever the phone has fetched since. The server refuses it if the score has changed, or if
+	 * other reports are in conflict about it. What is on the screen stays as well, so that nothing moves
+	 * above the number pad: `linked` is the conflict that the link at the top is about. After a refusal the
+	 * rest is as it was fetched then.
 	 */
-	let editing = $state.raw<{ itemId: string; remove: boolean; shown: ServerScore } | null>(null);
+	let editing = $state.raw<{ itemId: string; remove: boolean; scores: typeof scores; conflict: typeof conflict; linked: typeof conflict } | null>(null);
+	const rows = $derived(editing?.scores ?? scores);
+	const linked = $derived(editing ? editing.linked : conflict);
+	/** Came while the lead was entering the score. */
+	const arrived = $derived(editing?.conflict && editing.conflict.seen !== editing.linked?.seen ? editing.conflict : null);
 	let value = $state<number | null>(null);
 	let style = $state<number | null>(null);
 	let sending = $state(false);
@@ -49,8 +57,16 @@
 		return [s.state === 'active' && `${s.by} ${hhmm(s.at)}`, decided].filter(Boolean).join(' · ');
 	};
 
-	async function start(itemId: string, shown: ServerScore, remove: boolean) {
-		editing = { itemId, remove, shown };
+	const reportsIn = (c: LeadConflict, itemId: string) => {
+		const n = c.items.findIndex((i) => i.itemId === itemId);
+		return c.reports.flatMap((r) => {
+			const s = r.withdrawn ? null : r.values[n];
+			return s ? [`${r.by} ${s.stylePoints ? `${s.points} + ${s.stylePoints}` : s.points}`] : [];
+		});
+	};
+
+	async function start(itemId: string, remove: boolean) {
+		editing = { itemId, remove, scores, conflict, linked: conflict };
 		value = null;
 		style = null;
 		result = null;
@@ -66,11 +82,11 @@
 	}
 	const ready = (it: PackItem) => !isScorable(it.mode) || (value !== null && (!it.styleEnabled || style !== null));
 
-	async function send(it: PackItem) {
+	async function send(it: PackItem, shown: ServerScore) {
 		if (!editing || !patrol || sending || (!editing.remove && !ready(it))) return;
 		sending = true;
 		result = null;
-		const at = { patrolId: patrol.id, itemId: it.id, baseVersion: editing.shown.version };
+		const at = { patrolId: patrol.id, itemId: it.id, baseVersion: shown.version, seen: editing.conflict?.seen ?? null };
 		const r = await app.decide(
 			editing.remove
 				? { type: 'Remove', ...at }
@@ -81,9 +97,8 @@
 			result = { ok: true, text: r.message };
 		} else if (r) {
 			result = { ok: false, text: refusalText(r, 'rättningen') };
-			// Now the lead sees the score as it is; what was typed stays, and is about that one from here on.
-			const now = scores.find((s) => s.item.id === it.id)?.server;
-			if (r.state === 'refused' && editing && now) editing = { ...editing, shown: now };
+			// Now the lead sees the score and the reports as they are; what was typed stays, and is about them from here on.
+			if (r.state === 'refused' && editing) editing = { ...editing, scores, conflict };
 		}
 		sending = false;
 		await tick();
@@ -120,29 +135,28 @@
 				<p>Du är inte kontrollansvarig, så du kan inte rätta poäng.</p>
 			{:else}
 				<p class="help">Rättningen är ditt beslut som kontrollansvarig och gäller direkt. Den behöver täckning. Funktionärernas rapporter finns kvar.</p>
-				{#if conflict}
-					<a class="conflict" href="{base}/conflicts?konflikt={patrol.id}&kontroll={conflict.stationId}">
+				{#if linked}
+					<a class="conflict" href="{base}/conflicts?konflikt={patrol.id}&kontroll={linked.stationId}">
 						<Icon name="alert" /><span
-							>Det finns en öppen konflikt om patrullen. {conflict.hqOnly ? 'Ledningen avgör den.' : 'Där kan du välja en av rapporterna.'}</span
+							>Det finns en öppen konflikt om patrullen. {linked.hqOnly ? 'Ledningen avgör den.' : 'Där kan du välja en av rapporterna.'}</span
 						>
 						<strong>Visa</strong>
 					</a>
 				{/if}
-				{#each scores as { item: it, server, can } (it.id)}
+				{#each rows as { item: it, server, can } (it.id)}
 					{@const edit = editing?.itemId === it.id ? editing : null}
-					{@const s = edit?.shown ?? server}
 					<section class="item" aria-labelledby="i-{it.id}" data-testid="correct-item">
 						<div class="now">
 							<div>
 								<h2 id="i-{it.id}">{it.name}</h2>
-								<span class="by">{s ? by(s) : ''}</span>
+								<span class="by">{server ? by(server) : ''}</span>
 							</div>
-							<span class="v" data-testid="score-now">{s ? text(s, it) : 'Ej rapporterad'}</span>
+							<span class="v" data-testid="score-now">{server ? text(server, it) : 'Ej rapporterad'}</span>
 						</div>
 						{#if can === 'hq' && !edit}
 							<p data-testid="hq-only">
 								<strong
-									>{s?.decidedBy === 'hq'
+									>{server?.decidedBy === 'hq'
 										? 'Ledningen har bestämt poängen, så bara de kan ändra den.'
 										: 'Ledningen avgör konflikten om den här poängen.'}</strong
 								>
@@ -153,11 +167,11 @@
 							<p>Det finns ingen poäng att rätta. <a href="{base}/score/{patrol.number}">Rapportera</a> som vanligt.</p>
 						{:else if !edit}
 							<div class="actions">
-								<button type="button" class="act" id="start-{it.id}" aria-describedby="i-{it.id}" onclick={() => server && start(it.id, server, false)}>
+								<button type="button" class="act" id="start-{it.id}" aria-describedby="i-{it.id}" onclick={() => start(it.id, false)}>
 									{isScorable(it.mode) ? 'Skriv ny poäng' : 'Checka in'}
 								</button>
 								{#if server?.state === 'active'}
-									<button type="button" class="act danger" aria-describedby="i-{it.id}" onclick={() => server && start(it.id, server, true)}>Ta bort…</button>
+									<button type="button" class="act danger" aria-describedby="i-{it.id}" onclick={() => start(it.id, true)}>Ta bort…</button>
 								{/if}
 							</div>
 						{:else}
@@ -165,7 +179,7 @@
 								class="edit"
 								onsubmit={(e) => {
 									e.preventDefault();
-									void send(it);
+									if (server) void send(it, server);
 								}}
 							>
 								<h3 id="edit-{it.id}" tabindex="-1">
@@ -187,6 +201,12 @@
 									>
 										{result.text}
 									</p>{/if}
+								{#if arrived}
+									<a class="conflict" href="{base}/conflicts?konflikt={patrol.id}&kontroll={arrived.stationId}" data-testid="arrived">
+										<Icon name="alert" /><span>Rapporterat: {reportsIn(arrived, it.id).join(', ')}</span>
+										<strong>Visa konflikten</strong>
+									</a>
+								{/if}
 								<div class="actions">
 									<button class="act {edit.remove ? 'remove' : 'primary'}" disabled={!edit.remove && !ready(it)} aria-disabled={sending || undefined}>
 										{sending ? 'Skickar…' : edit.remove ? 'Ja, ta bort' : 'Spara rättningen'}

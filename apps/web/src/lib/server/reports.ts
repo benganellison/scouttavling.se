@@ -548,8 +548,9 @@ export function leadDeed(r: { origin: string; reason: string | null }): LeadDeed
 	return (Object.keys(LEAD_REASONS) as LeadDeed[]).find((k) => LEAD_REASONS[k] === r.reason) ?? null;
 }
 
-const HQ_DECIDED_SCORE = 'Tävlingsledningen har bestämt poängen, så bara de kan ändra den.';
-const HQ_DECIDES_CONFLICT = 'Bara tävlingsledningen kan avgöra den här konflikten, för de har redan bestämt poäng här.';
+export const NOT_LEAD = 'Du är inte kontrollansvarig.';
+const HQ_DECIDED_SCORE = 'Ledningen har bestämt poängen, så bara de kan ändra den.';
+const HQ_DECIDES_CONFLICT = 'Bara ledningen kan avgöra den här konflikten, för de har redan bestämt poäng här.';
 
 /**
  * May this phone decide at the station, right now? Call with the patrol locked; the phone and its invite
@@ -565,7 +566,7 @@ async function refuseLead(tx: Tx, competitionId: string, stationId: string, by: 
 		.limit(1);
 	if (!row || row.device.revokedAt || row.inviteRevokedAt) return { code: 'not_lead', message: 'Telefonen är frånkopplad.' };
 	const { device } = row;
-	if (device.role !== 'station_volunteer' || !device.isLead) return { code: 'not_lead', message: 'Du är inte kontrollansvarig.' };
+	if (device.role !== 'station_volunteer' || !device.isLead) return { code: 'not_lead', message: NOT_LEAD };
 	if (!device.stationIds.includes(stationId) || (by.stationIds && !by.stationIds.includes(stationId)))
 		return { code: 'not_lead', message: 'Du är inte kontrollansvarig på den här kontrollen.' };
 	const [comp] = await tx
@@ -579,8 +580,8 @@ async function refuseLead(tx: Tx, competitionId: string, stationId: string, by: 
 
 export type CorrectResult =
 	| { result: 'accepted' | 'duplicate'; version: number }
-	/** The score changed after the page showed it. */
-	| { result: 'stale' }
+	/** The score changed after the page showed it. `conflict`: the score is part of an open conflict that is not the one shown. */
+	| { result: 'stale'; conflict?: true }
 	| { result: 'rejected'; code: LeadRefusal['code']; reason: string };
 
 /**
@@ -595,6 +596,8 @@ export async function correctScore(
 		raw: RawScore | null;
 		/** The version the page showed; null = no score. */
 		baseVersion: number | null;
+		/** For a lead: `seen` of the open conflict that was shown with the score; null or absent = none was. */
+		seen?: string | null;
 		by: Decider;
 		/** HQ's own words. */
 		reason?: string | null;
@@ -613,10 +616,14 @@ export async function correctScore(
 			if (decidedByHq(i)) return rejected('hq', HQ_DECIDED_SCORE);
 			if (isOpen(i) && hqOnly(at.items)) return rejected('hq', HQ_DECIDES_CONFLICT);
 			if (!i.score && !i.reports.length) return rejected('invalid', 'Det finns ingen poäng att rätta. Rapportera som vanligt.');
+			// A correction closes the conflict about the score, so the lead must have seen every report in it.
+			if (isOpen(i) && seenOf(at.items) !== w.seen) return { result: 'stale', conflict: true };
 		}
 		const evaluated = w.raw && (await evaluateFor(tx, w.competitionId, i.item, w.raw));
 		if (evaluated && !evaluated.ok) return rejected('invalid', evaluated.reason);
-		if (sameScore(activeScore(i.score), evaluated?.value ?? null) && !isOpen(i)) return { result: 'duplicate', version: i.score?.version ?? 0 };
+		// HQ saving the points a lead decided makes them HQ's.
+		const takesOver = w.by.kind === 'hq' && i.score?.decidedBy === 'lead';
+		if (sameScore(activeScore(i.score), evaluated?.value ?? null) && !isOpen(i) && !takesOver) return { result: 'duplicate', version: i.score?.version ?? 0 };
 		if ((i.score?.version ?? null) !== w.baseVersion && !(i.score?.state === 'void' && w.baseVersion === null)) return { result: 'stale' };
 		const by = actorFor(w.by, { hq: w.reason, lead: w.raw ? LEAD_REASONS.corrected : LEAD_REASONS.removed });
 		if (evaluated) await at.correct(i, { ...evaluated.value, raw: w.raw! }, by);
@@ -674,11 +681,16 @@ export async function decideConflict(
 		if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
 		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
 
+		// HQ decides for the whole station, so what a lead typed there is HQ's from now on too.
+		const takeOverKept = async () => {
+			if (decider.kind === 'hq') for (const i of at.items) if (isKept(i)) await at.markDecided(i, 'hand', by);
+		};
 		if (choice.use === 'report') {
 			const { deviceId, rest } = choice;
 			if (!at.items.some((i) => activeOf(i, deviceId))) return refused('invalid', 'Rapporten finns inte längre');
 			const missing = missingFrom(at.items, deviceId);
 			if (missing.length && !rest) return refused('invalid', `Välj om poängen för ${missing.map((i) => i.item.name).join(', ')} ska behållas.`);
+			await takeOverKept();
 			for (const i of at.items) {
 				if (isKept(i)) continue;
 				const r = activeOf(i, deviceId);
@@ -691,6 +703,7 @@ export async function decideConflict(
 			}
 		} else {
 			if (!at.openItems.some((i) => i.score?.decision)) return refused('invalid', 'Välj en av rapporterna');
+			await takeOverKept();
 			for (const i of at.openItems) {
 				if (choice.use === 'none') await at.clear(i, 'hand', by);
 				else await at.markDecided(i, 'hand', by);

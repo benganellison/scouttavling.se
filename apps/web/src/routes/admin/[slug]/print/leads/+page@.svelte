@@ -6,6 +6,7 @@
 	import ScouternaLogo from '#lib/ui/brand/ScouternaLogo.svelte';
 
 	let { data } = $props();
+	const one = $derived(data.missing === 1);
 </script>
 
 <svelte:head><title>Koder för kontrollansvariga · {data.competition.name}</title></svelte:head>
@@ -18,9 +19,11 @@
 	/>
 	{#if data.missing}
 		<form method="POST" action="?/createMissing" class="print-empty no-print stack" use:enhance>
-			<strong>{data.missing} kontroller har ingen kod för kontrollansvariga.</strong>
+			<strong>{data.missing} {one ? 'kontroll' : 'kontroller'} har ingen kod för kontrollansvariga.</strong>
 			<span class="muted">Det behövs bara om någon på kontrollen ska kunna avgöra konflikter och rätta poäng.</span>
-			{#if data.canManage}<div><button class="btn btn-accent">Skapa koder för {data.missing} kontroller</button></div>{/if}
+			{#if data.canManage}<div>
+					<button class="btn btn-accent">{one ? 'Skapa kod för 1 kontroll' : `Skapa koder för ${data.missing} kontroller`}</button>
+				</div>{/if}
 		</form>
 	{/if}
 	<div class="sheets">

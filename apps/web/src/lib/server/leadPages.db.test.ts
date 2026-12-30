@@ -117,7 +117,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 
 		for (const lead of ['0', '1']) await expect(invites.actions.rotate(event('hq', '', { target: s1, lead }))).rejects.toMatchObject({ status: 403 });
 		await expect(invites.actions.disconnect(event('hq', '', { device: anna }))).rejects.toMatchObject({ status: 403 });
-		await expect(printLeads.actions.createMissing(event('hq', '', {}))).rejects.toMatchObject({ status: 403 });
+		for (const page of [printLeads, signs]) await expect(page.actions.createMissing(event('hq', '', {}))).rejects.toMatchObject({ status: 403 });
 		expect((await load('hq')).canManage).toBe(false);
 		for (const who of ['owner', 'organiser', 'admin'] as const) expect((await load(who)).canManage).toBe(true);
 	});
@@ -211,6 +211,17 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 		]);
 	});
 
+	it('HQ saves the points a lead gave: said to be saved, and shown in the history', async () => {
+		const [{ id }] = await db.insert(schema.patrol).values({ competitionId: comp.id, number: 8, name: 'Åttan', status: 'active' }).returning();
+		const at = { competitionId: comp.id, patrolId: id, itemId };
+		await submitReport({ ...at, deviceId: anna, raw: { value: 8, style: null } });
+		await correctScore({ ...at, raw: { value: 6, style: null }, baseVersion: 1, by: { kind: 'lead', deviceId: lea } });
+		const save = () => patrolPage.actions.save(event('hq', '', { itemId, value: '6', baseVersion: '2', reason: '' }, { nr: '8' }));
+		expect(await save()).toMatchObject({ saved: true, message: 'Ändringen är sparad.' });
+		const { events } = await patrolPage.load(event('hq', '', undefined, { nr: '8' }));
+		expect(events.map((e) => e.text)).toContainEqual(expect.stringContaining('bekräftad av hq · 6'));
+	});
+
 	it('replacing one code leaves the other and its phones, and tells HQ’s page', async () => {
 		const ordinary = await secretOf(false);
 		expect(await invites.actions.rotate(event('organiser', '', { target: s1, lead: '1' }))).toMatchObject({ rotated: true });
@@ -225,5 +236,40 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 		await invites.actions.rotate(event('organiser', '', { target: s1 }));
 		expect(await secretOf(true)).toBe(leads);
 		expect(await latestSeq(comp.id)).toBeGreaterThan(cursor);
+	});
+
+	it('creating the missing codes: two at once make one code each, and a lead who is deciding is not in the way', async () => {
+		const leadCodes = () =>
+			db
+				.select()
+				.from(schema.invite)
+				.where(and(eq(schema.invite.competitionId, comp.id), eq(schema.invite.lead, true)))
+				.orderBy(schema.invite.createdAt);
+		const create = () => printLeads.actions.createMissing(event('owner', '', {}));
+		const active = async () => (await leadCodes()).filter((i) => !i.revokedAt);
+		await db
+			.update(schema.invite)
+			.set({ revokedAt: new Date() })
+			.where(and(eq(schema.invite.competitionId, comp.id), eq(schema.invite.lead, true)));
+		const before = (await leadCodes()).length;
+		await Promise.all([create(), create()]);
+		expect([(await active()).map((i) => i.stationId).sort(), (await leadCodes()).length]).toEqual([[s1, s2].sort(), before + 2]);
+
+		// Codes that can't be shown any more are replaced. The lead holds the last one's and then wants change_seq.
+		const { recordChange } = await import('./changes.ts');
+		await db.update(schema.invite).set({ secretEnc: null }).where(eq(schema.invite.competitionId, comp.id));
+		let creating: Promise<unknown> = Promise.resolve();
+		await db.transaction(async (tx) => {
+			await tx
+				.select()
+				.from(schema.invite)
+				.where(and(eq(schema.invite.stationId, s2), eq(schema.invite.lead, true)))
+				.for('share');
+			creating = create();
+			await new Promise((r) => setTimeout(r, 300));
+			await recordChange(tx, comp.id, 'score', null);
+		});
+		await creating;
+		expect((await active()).every((i) => i.secretEnc)).toBe(true);
 	});
 });

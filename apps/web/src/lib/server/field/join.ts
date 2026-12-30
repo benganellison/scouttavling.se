@@ -7,6 +7,7 @@ import { db, schema, type CompRow } from '#lib/server/db/index.ts';
 import { sha256 } from '#lib/server/auth.ts';
 import { itemDef } from '#lib/server/scores.ts';
 import { recordChange } from '#lib/server/changes.ts';
+import { withoutLeadMark } from '#lib/names.ts';
 import { fromWallClock } from '@scouttavling/domain';
 import { GRANT_TYP, uuidv7, type JoinResponse } from '#lib/field/protocol.ts';
 import { signingKey, GRANT_ISSUER } from './keys.ts';
@@ -72,7 +73,7 @@ function cleanJwk(input: unknown): JWK | null {
 
 export async function redeemInvite(input: { secret: unknown; displayName: unknown; publicJwk: unknown }): Promise<JoinResponse> {
 	const secret = typeof input.secret === 'string' ? input.secret : '';
-	const displayName = typeof input.displayName === 'string' ? input.displayName.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+	const displayName = typeof input.displayName === 'string' ? withoutLeadMark(input.displayName.trim().replace(/\s+/g, ' ').slice(0, 60).trim()) : '';
 	if (!displayName) error(400, 'Skriv ditt namn');
 	const jwk = cleanJwk(input.publicJwk);
 	if (!jwk) error(400, 'Ogiltig enhetsnyckel');
