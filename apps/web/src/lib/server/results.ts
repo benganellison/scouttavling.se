@@ -3,7 +3,7 @@
  * per-competition cache keyed by the change_log cursor.
  */
 import { and, eq } from 'drizzle-orm';
-import { maxPoints, rank, type RankedPatrol } from '@scouttavling/domain';
+import { isRanked, maxPoints, rank, type PatrolStatusValue, type RankedPatrol } from '@scouttavling/domain';
 import { db, schema, type CompRow, type ItemRow } from './db/index.ts';
 import { latestSeq } from './changes.ts';
 import { itemDef } from './scores.ts';
@@ -14,7 +14,7 @@ export interface ResultsInput {
 	tracks: { id: string; name: string; sort: number }[];
 	stations: { id: string; name: string; sort: number; allTracks: boolean; trackIds: string[] }[];
 	items: ItemRow[];
-	patrols: { id: string; number: number; name: string; troop: string; trackId: string | null; status: string }[];
+	patrols: { id: string; number: number; name: string; troop: string; trackId: string | null; status: PatrolStatusValue }[];
 	scores: { patrolId: string; itemId: string; points: number; stylePoints: number }[];
 }
 
@@ -60,7 +60,7 @@ const DECIDED_TEXT = {
 	tiebreak: 'skiljs på flest maxpoäng'
 } as const;
 
-/** Per-track ranking with domain `rank()`; resigned patrols are left out. */
+/** Per-track ranking with domain `rank()`; only patrols that are ranked. */
 export function computeResults(input: ResultsInput): TrackResults[] {
 	const def = new Map(input.items.map((i) => [i.id, itemDef(i, { styleEnabled: input.styleEnabled })]));
 	const itemsByStation = new Map<string, ItemRow[]>();
@@ -75,7 +75,7 @@ export function computeResults(input: ResultsInput): TrackResults[] {
 		const stationOfItem = new Map<string, string>();
 		for (const st of stations) for (const it of itemsByStation.get(st.id) ?? []) stationOfItem.set(it.id, st.id);
 		const items = [...stationOfItem.keys()].map((id) => def.get(id)!);
-		const patrols = input.patrols.filter((p) => p.trackId === track.id && p.status !== 'resigned');
+		const patrols = input.patrols.filter((p) => p.trackId === track.id && isRanked(p.status));
 		const byId = new Map(patrols.map((p) => [p.id, p]));
 		const relevant = (pid: string) => (scoresByPatrol.get(pid) ?? []).filter((s) => stationOfItem.has(s.itemId));
 		const columns: ResultStation[] = stations

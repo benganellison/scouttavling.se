@@ -1,8 +1,10 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { tookPart } from '@scouttavling/domain';
 import { db, schema, type Tx, type CompRow } from './db/index.ts';
 import { randomToken, requireUser, type CompetitionRole } from './auth.ts';
 import { recordChange } from './changes.ts';
+import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
 import { insertCompetition, slugTaken as isTaken } from './competitions.ts';
 import { copyAssets } from './assetStore.ts';
@@ -117,13 +119,13 @@ export async function organisedSeries(userId: string): Promise<SeriesRow[]> {
  */
 export const slugTaken = (slug: string) => isTaken(db, slug);
 
-/** Patrol counts per competition id. */
+/** How many patrols took part, per competition id. */
 export async function patrolCounts(ids: string[]): Promise<Map<string, number>> {
 	if (!ids.length) return new Map();
 	const rows = await db
 		.select({ id: schema.patrol.competitionId, n: sql<number>`count(*)::int` })
 		.from(schema.patrol)
-		.where(and(inArray(schema.patrol.competitionId, ids), sql`${schema.patrol.status} <> 'resigned'`))
+		.where(and(inArray(schema.patrol.competitionId, ids), patrolsWhere(tookPart)))
 		.groupBy(schema.patrol.competitionId);
 	return new Map(rows.map((r) => [r.id, r.n]));
 }

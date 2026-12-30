@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
-import { distribute, type DistPatrol, type DistStation, type Strategy } from '@scouttavling/domain';
+import { distribute, expectedAtStations, type DistPatrol, type DistStation, type Strategy } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { recordChange } from '#lib/server/changes.ts';
 import { db, schema } from '#lib/server/db/index.ts';
@@ -14,7 +14,7 @@ async function inputs(competitionId: string) {
 		loadStations(competitionId),
 		loadPatrols(competitionId)
 	]);
-	const patrols = all.filter((p) => p.status !== 'resigned');
+	const patrols = all.filter((p) => expectedAtStations(p.status));
 	// Patrols start on the first day (later days start from that day's start), never at a start or
 	// finish desk: only the first day's ordinary stations can be a start station.
 	const firstDay = [...days].sort((a, b) => a.sort - b.sort || a.date.localeCompare(b.date))[0]?.id ?? null;

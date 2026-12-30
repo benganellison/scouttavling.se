@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { expectedAtStations } from '@scouttavling/domain';
 	import { useField, shortTroop, hhmm } from '#lib/field/app.svelte.ts';
 	import Icon from '#lib/field/ui/Icon.svelte';
 	import SyncPill from '#lib/field/ui/SyncPill.svelte';
@@ -15,7 +16,7 @@
 	});
 
 	const firstName = $derived((app.grant?.displayName ?? '').split(' ')[0]);
-	const eligible = $derived(app.patrols.filter((p) => app.eligible(p) && app.patrolStatus(p) !== 'resigned'));
+	const eligible = $derived(app.patrols.filter((p) => app.eligible(p) && expectedAtStations(app.patrolStatus(p))));
 	const done = $derived(eligible.filter((p) => app.stationResult(p.id)));
 	const avg = $derived.by(() => {
 		const totals = done.map((p) => app.stationResult(p.id)!.total);
