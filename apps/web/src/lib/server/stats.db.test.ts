@@ -62,7 +62,7 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 			const what = { competitionId: comp.id, patrolId: patrols[p].id, itemId: items[i].id, raw: { value, style: null } };
 			return origin === 'device'
 				? submitReport({ ...what, deviceId: phone.id, at: when ? at(when) : null })
-				: correctScore({ ...what, userId: user.id, baseVersion });
+				: correctScore({ ...what, by: { kind: 'hq', userId: user.id }, baseVersion });
 		};
 
 		// Patrol 1: three phone reports. Patrol 2: two phone reports, then HQ corrects one. Patrol 3: paper only.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { generateDeviceKey, signCommand, signJws, uuidv7, type CommandBody, type CommandResult } from './protocol.ts';
-import { processBatch, verifyCommandJws, type BatchContext, type BatchDeps } from './verify.ts';
+import { generateDeviceKey, signCommand, signJws, signLeadRequest, uuidv7, type CommandBody, type CommandResult, type LeadRequest } from './protocol.ts';
+import { processBatch, verifyCommandJws, verifyLeadJws, type BatchContext, type BatchDeps } from './verify.ts';
 
 const DEVICE = uuidv7();
 const PATROL = uuidv7();
@@ -217,5 +217,27 @@ describe('processBatch', () => {
 		const f = fakeDeps();
 		const out = await processBatch([await signCommand(other.privateKey, cmd()), await signCommand(key.privateKey, cmd())], ctx, f.deps);
 		expect(out.results.map((r) => r.result)).toEqual(['rejected', 'accepted']);
+	});
+});
+
+describe('a station lead’s request', () => {
+	const request: LeadRequest = {
+		requestId: uuidv7(),
+		deviceId: DEVICE,
+		competitionId: uuidv7(),
+		clientNow: new Date().toISOString(),
+		type: 'Decide',
+		conflictId: uuidv7(),
+		seen: 'abc',
+		choice: { use: 'report', deviceId: uuidv7(), rest: 'keep' }
+	};
+	it('is read when the phone signed it, and is never taken for a command, nor a command for one', async () => {
+		const { privateKey, publicJwk } = await generateDeviceKey();
+		const jws = await signLeadRequest(privateKey, request);
+		expect(await verifyLeadJws(jws, publicJwk, DEVICE)).toEqual(request);
+		await expect(verifyCommandJws(jws, publicJwk, DEVICE)).rejects.toThrow('Fel signaturtyp');
+		await expect(verifyLeadJws(await signCommand(privateKey, cmd()), publicJwk, DEVICE)).rejects.toThrow('Fel signaturtyp');
+		await expect(verifyLeadJws(jws, publicJwk, uuidv7())).rejects.toThrow('annan enhet');
+		await expect(verifyLeadJws(jws, (await generateDeviceKey()).publicJwk, DEVICE)).rejects.toThrow('Ogiltig signatur');
 	});
 });

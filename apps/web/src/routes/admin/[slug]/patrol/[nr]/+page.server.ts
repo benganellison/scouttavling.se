@@ -3,9 +3,9 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { itemDef } from '#lib/server/scores.ts';
-import { correctScore, decisionsAbout } from '#lib/server/reports.ts';
+import { correctScore, decisionsAbout, leadDeed } from '#lib/server/reports.ts';
 import { PATROL_STATUS_LABEL } from '#lib/ui/patrols/labels.ts';
-import { firstName } from '#lib/names.ts';
+import { asLead, firstName } from '#lib/names.ts';
 import { formatTime } from '#lib/time.ts';
 import { getResults } from '#lib/server/results.ts';
 import { loadStations, stationAppliesTo, tracksOf } from '#lib/server/queries.ts';
@@ -81,13 +81,15 @@ export async function load(event) {
 	const events: Ev[] = [];
 	const prevByScore = new Map<string, (typeof revisions)[number]['r']>();
 	for (const { r, deviceName, userName } of revisions) {
-		const who = deviceName ?? (userName ? firstName(userName) : r.origin === 'paper' ? 'papper' : 'okänd');
+		const deed = leadDeed(r);
+		const name = deviceName ?? (userName ? firstName(userName) : r.origin === 'paper' ? 'papper' : 'okänd');
+		const who = deed ? asLead(name) : name;
 		const code = label.get(itemOfScore.get(r.scoreId) ?? '') ?? '?';
 		const prev = prevByScore.get(r.scoreId);
 		let text: string;
 		let kind: Ev['kind'];
 		if (r.state === 'void') {
-			text = `${code} ångrad av ${who} · var ${pts(r.points, r.stylePoints)}`;
+			text = `${code} ${deed ? 'borttagen' : 'ångrad'} av ${who} · var ${pts(r.points, r.stylePoints)}`;
 			kind = 'void';
 		} else if (!prev) {
 			text = `${code} rapporterad av ${who} · ${pts(r.points, r.stylePoints)}`;
@@ -95,11 +97,15 @@ export async function load(event) {
 		} else if (prev.state === 'void') {
 			text = `${code} återställd av ${who} · ${pts(r.points, r.stylePoints)}`;
 			kind = 'edit';
+		} else if (r.points === prev.points && r.stylePoints === prev.stylePoints) {
+			// HQ took over a score that a station lead had decided.
+			text = `${code} bekräftad av ${who} · ${pts(r.points, r.stylePoints)}`;
+			kind = 'edit';
 		} else {
-			text = `${code} ändrad av ${who} · var ${pts(prev.points, prev.stylePoints)} → ${pts(r.points, r.stylePoints)}`;
+			text = `${code} ${deed === 'corrected' ? 'rättad' : 'ändrad'} av ${who} · var ${pts(prev.points, prev.stylePoints)} → ${pts(r.points, r.stylePoints)}`;
 			kind = 'edit';
 		}
-		events.push({ at: r.at, time: formatTime(r.at), text, kind, reason: r.reason && r.reason !== 'seed' ? r.reason : null });
+		events.push({ at: r.at, time: formatTime(r.at), text, kind, reason: r.reason && r.reason !== 'seed' && !deed ? r.reason : null });
 		prevByScore.set(r.scoreId, r);
 	}
 	for (const { e, deviceName, userName } of statusEvents) {
@@ -108,11 +114,10 @@ export async function load(event) {
 	}
 	const stationCode = new Map(stations.map((st) => [st.id, st.code]));
 	for (const d of await decisionsAbout(p.id)) {
-		const at = d.at!;
 		events.push({
-			at,
-			time: formatTime(at),
-			text: `${stationCode.get(d.stationId) ?? '?'} konflikt avgjord av ${firstName(d.by)}`,
+			at: d.at,
+			time: formatTime(d.at),
+			text: `${stationCode.get(d.stationId) ?? '?'} konflikt avgjord av ${d.asLead ? asLead(d.by) : firstName(d.by)}`,
 			kind: 'edit',
 			reason: null
 		});
@@ -191,7 +196,7 @@ export const actions = {
 			itemId,
 			raw: { value, style },
 			baseVersion,
-			userId: user.id,
+			by: { kind: 'hq', userId: user.id },
 			reason: reason || null
 		});
 		if (res.result === 'rejected') return fail(400, { itemId, message: res.reason });

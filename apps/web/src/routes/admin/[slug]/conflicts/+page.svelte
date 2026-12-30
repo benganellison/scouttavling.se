@@ -1,19 +1,33 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
-	import { competitionLive, LiveStream } from '#lib/ui/live/liveStore.svelte.ts';
+	import { competitionLive, keepFresh, LiveStream } from '#lib/ui/live/liveStore.svelte.ts';
 
 	let { data, form } = $props();
 
 	new LiveStream(() => competitionLive(data.comp.slug));
+	keepFresh(
+		() => data.comp.slug,
+		() => data.nextCheck
+	);
 
 	const val = (s: { points: number; stylePoints: number } | null, none = '–') => (!s ? none : s.stylePoints ? `${s.points} + ${s.stylePoints}` : `${s.points}`);
 	const count = $derived(data.conflicts.length + data.parked.length);
+	let heading = $state<HTMLElement>();
+	type Conflict = (typeof data.conflicts)[number];
+	/** The scores that make a conflict HQ's. Not all of them need be shown: one may have been removed. */
+	const byUs = (c: Conflict) =>
+		c.items
+			.filter((it) => it.decidedBy === 'hq')
+			.map((it) => it.name)
+			.join(', ');
 	/** A refused decision means the conflict changed: show how it is now. */
 	const decide = () => {
 		return async ({ update, result }: { update: () => Promise<void>; result: { type: string } }) => {
 			await update();
 			if (result.type === 'failure') await invalidateAll();
+			// The buttons went with the conflict; the result is read out by itself.
+			else heading?.focus();
 		};
 	};
 </script>
@@ -27,10 +41,10 @@
 
 <div class="page stack">
 	<header class="stack tight">
-		<h1>Konflikter</h1>
+		<h1 tabindex="-1" bind:this={heading}>Konflikter</h1>
 		<p class="muted">
 			När rapporter för samma patrull och kontroll skiljer sig åt skriver vi aldrig över tyst. Ofta gäller en av dem en annan patrull: jämför tiderna, och välj
-			vilken rapport som gäller.
+			vilken rapport som gäller. Den som är kontrollansvarig kan avgöra konflikter på sin egen kontroll, men ni kan avgöra alla, när som helst.
 		</p>
 	</header>
 
@@ -50,8 +64,22 @@
 							<strong class="title"><a href="/admin/{data.comp.slug}/patrol/{c.patrolNumber}">{c.patrol}</a> · {c.where}</strong>
 							<span class="muted small">{c.time}{c.decidedBefore ? ' · Poängen var redan avgjord, men en rapport har ändrats efteråt' : ''}</span>
 						</div>
-						<span class="pill pill-warn">Konflikt</span>
+						<div class="marks">
+							{#if c.wait === 'waiting' || c.wait === 'late'}<span class="pill">Väntar på kontrollansvarig</span>{/if}
+							{#if c.wait !== 'waiting'}<span class="pill pill-warn">Konflikt</span>{/if}
+						</div>
 					</div>
+					<p class="wait small" data-testid="wait">
+						{#if c.wait === 'hq'}
+							Bara ledningen kan avgöra den här konflikten, för ni har redan bestämt poäng här{byUs(c) ? `: ${byUs(c)}` : ''}.
+						{:else if c.wait === 'waiting'}
+							Kontrollansvarig på kontrollen kan avgöra den. Ledningscentralen larmar {c.alarmTime} om den fortfarande är öppen.
+						{:else if c.wait === 'late'}
+							Den har varit öppen i mer än 15 minuter. Den som är kontrollansvarig kan fortfarande avgöra den, och det kan ni också.
+						{:else}
+							Ingen kontrollansvarig på kontrollen har kontakt just nu, så ni behöver avgöra den.
+						{/if}
+					</p>
 					<div class="reports">
 						{#if c.decidedBefore || c.items.some((it) => it.apart)}
 							<section class="report" aria-label="Nuvarande poäng" data-testid="current-score">
@@ -60,7 +88,10 @@
 									{#each c.items.filter((it) => c.decidedBefore || it.apart) as it, n (n)}
 										<div class:differs={it.open}>
 											<dt>
-												{it.name}{#if it.byHq}<span class="muted small by">Satt av ledningen</span>{/if}
+												{it.name}{#if it.byHq}<span class="muted small by">Satt av ledningen</span>
+												{:else if it.decidedBy}<span class="muted small by"
+														>{it.decidedBy === 'lead' ? 'Bestämd av kontrollansvarig' : 'Bestämd av ledningen'}</span
+													>{/if}
 											</dt>
 											<dd>
 												{#if it.apart}<span class="pill pill-ok">Gäller nu</span>{/if}
@@ -189,6 +220,15 @@
 		justify-content: space-between;
 		gap: 12px;
 		align-items: flex-start;
+	}
+	.marks {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 6px;
+	}
+	.wait {
+		margin: 0;
 	}
 	.title a {
 		color: var(--ink);

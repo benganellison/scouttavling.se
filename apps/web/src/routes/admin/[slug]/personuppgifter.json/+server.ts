@@ -45,6 +45,7 @@ export async function GET(event) {
 		volunteers: devices.map((d) => ({
 			name: d.displayName,
 			stations: d.stationIds.map((id) => stationName.get(id) ?? id),
+			stationLead: d.isLead,
 			joinedAt: d.createdAt,
 			lastSeenAt: d.lastSeenAt,
 			disconnectedAt: d.revokedAt

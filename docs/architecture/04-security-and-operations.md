@@ -199,6 +199,8 @@ inviteSecret = base64url(16 random bytes)  // 128 bits, rendered as a QR code
 
 The sync endpoint `POST /api/v1/competitions/{cid}/sync/commands` (01 C1) takes `{commands:[jws...]}` (batch, ordered by `seq`). The device sends the grant as `Authorization: Grant <jws>`, but the grant alone is not enough because every command must also be signed by the bound key.
 
+**(d) A station lead's request** (as built): a decision or correction goes to `POST /api/v1/field/{slug}/lead` as a JWS signed by the same device key, but with its own `typ` (`st-lead+jwt`) and shape. Neither address accepts the other's kind, so a decision can never be queued and sent as a report. The phone must be connected, not expired or replaced, a lead **now** (`device.is_lead`, never a claim in the grant) and at the station in question, both in its grant and in its row. This is checked in the same transaction as the write. The request has an id: sent again, it gets the same answer and is not carried out twice, and the same id with other content is refused. A phone has one request at a time (503 for more). A refused request leaves nothing behind.
+
 ### 3.3 Server verification on sync
 
 For each command, in order:
@@ -252,26 +254,28 @@ Roles are granted **per competition** (`competition_role(competition_id, princip
 
 **Permission matrix** (✔ allowed, ◐ restricted, as footnoted, – denied)
 
-| Action | Owner | Organiser | HQ | Start/Finish | Station vol. | Patrol leader | Follow link | Public |
-|---|---|---|---|---|---|---|---|---|
-| Create competition (any logged-in ScoutID user) | – (global) | – | – | – | – | – | – | – |
-| Delete / transfer ownership | ✔ | – | – | – | – | – | – | – |
-| Edit settings, stations, scoring rules | ✔ | ✔ | – | – | – | – | – | – |
-| Invite / remove organisers & HQ | ✔ | ◐¹ | – | – | – | – | – | – |
-| Create/rotate station & tablet invites, revoke devices | ✔ | ✔ | ✔ | – | – | – | – | – |
-| Import patrols / view all contact data | ✔ | ✔ | ◐² | – | – | – | – | – |
-| Register / edit own patrol | ✔ | ✔ | – | – | – | ◐³ | – | ◐⁴ |
-| Record start / finish times | ✔ | ✔ | ✔ | ✔ | – | – | – | – |
-| Record / correct station scores | ✔ | ✔ | ✔ | – | ◐⁵ | – | – | – |
-| Review quarantine, override scores | ✔ | ✔ | ✔ | – | – | – | – | – |
-| Upload protocol photo | ✔ | ✔ | ✔ | ✔ | ◐⁵ | – | – | – |
-| View all scores (unpublished) | ✔ | ✔ | ✔ | ◐⁶ | ◐⁵ | – | – | – |
-| View own patrol progress | ✔ | ✔ | ✔ | ✔ | – | ✔ | ✔ | – |
-| View live results (if toggle on) / ceremony | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
-| Send SMS/email to participants | ✔ | ✔ | ◐⁷ | – | – | – | – | – |
-| Export / erase personal data, close competition | ✔ | ◐⁸ | – | – | – | – | – | – |
+| Action | Owner | Organiser | HQ | Start/Finish | Station vol. | Station lead | Patrol leader | Follow link | Public |
+|---|---|---|---|---|---|---|---|---|---|
+| Create competition (any logged-in ScoutID user) | – (global) | – | – | – | – | – | – | – | – |
+| Delete / transfer ownership | ✔ | – | – | – | – | – | – | – | – |
+| Edit settings, stations, scoring rules | ✔ | ✔ | – | – | – | – | – | – | – |
+| Invite / remove organisers & HQ | ✔ | ◐¹ | – | – | – | – | – | – | – |
+| Create/rotate station & tablet invites, revoke devices | ✔ | ✔ | – | – | – | – | – | – | – |
+| Give / remove the role of station lead | ✔ | ✔ | ✔ | – | – | – | – | – | – |
+| Import patrols / view all contact data | ✔ | ✔ | ◐² | – | – | – | – | – | – |
+| Register / edit own patrol | ✔ | ✔ | – | – | – | – | ◐³ | – | ◐⁴ |
+| Record start / finish times | ✔ | ✔ | ✔ | ✔ | – | – | – | – | – |
+| Record / correct station scores | ✔ | ✔ | ✔ | – | ◐⁵ | ◐⁵ | – | – | – |
+| Decide conflicts, correct others' scores | ✔ | ✔ | ✔ | – | – | ◐⁹ | – | – | – |
+| Review quarantine, override scores | ✔ | ✔ | ✔ | – | – | – | – | – | – |
+| Upload protocol photo | ✔ | ✔ | ✔ | ✔ | ◐⁵ | ◐⁵ | – | – | – |
+| View all scores (unpublished) | ✔ | ✔ | ✔ | ◐⁶ | ◐⁵ | ◐⁵ | – | – | – |
+| View own patrol progress | ✔ | ✔ | ✔ | ✔ | – | – | ✔ | ✔ | – |
+| View live results (if toggle on) / ceremony | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Send SMS/email to participants | ✔ | ✔ | ◐⁷ | – | – | – | – | – | – |
+| Export / erase personal data, close competition | ✔ | ◐⁸ | – | – | – | – | – | – | – |
 
-¹ Organisers can invite HQ and organisers, but cannot remove the owner. ² HQ sees an emergency contact phone number only during the event window. ³ Own patrol only, until registration closes. ⁴ Self-registration only when the competition opens public registration. ⁵ Only for the stations in the grant. ⁶ Start/finish sees timing data and patrol status only. ⁷ Event-day templated messages only, with a quota. ⁸ Export only. Erasure is reserved for the owner.
+¹ Organisers can invite HQ and organisers, but cannot remove the owner. ² HQ sees an emergency contact phone number only during the event window. ³ Own patrol only, until registration closes. ⁴ Self-registration only when the competition opens public registration. ⁵ Only for the stations in the grant. ⁶ Start/finish sees timing data and patrol status only. ⁷ Event-day templated messages only, with a quota. ⁸ Export only. Erasure is reserved for the owner. ⁹ At their own station only, with a connection, and not what HQ has decided (ADR-0008). A station lead joins with an invite of its own, or is given the role.
 
 Every write records `actor` (member_no or device_id plus display name), `via` (session or grant jti) and `received_at` in an append-only audit log. That log is the basis for score tamper investigation.
 

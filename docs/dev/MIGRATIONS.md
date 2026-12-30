@@ -176,6 +176,18 @@ After deploying:
 
 **Option A: redeploy the previous image** (preferred). This works when the migration was backward compatible (rule 4). Set `APP_IMAGE` back to the previous version or digest and run `scripts/deploy.sh` again. The schema stays migrated, which is fine because the old app tolerates it (and step 4 is a no-op). Then fix forward.
 
+**Back to a version without station leads** (before `0004_station_lead`): that version shows and prints the leads' codes as ordinary ones, and whoever scans such a code when the newer version is back becomes a lead. So cut them off first. The phones that joined with them have to join again with the ordinary code:
+
+```sql
+update invite set revoked_at = now() where lead and revoked_at is null;
+```
+
+That version also doesn't record who decides, so what HQ changes meanwhile in a score that a lead had decided still counts as the lead's. When the newer version is back, make all the leads' decisions HQ's:
+
+```sql
+update score set decided_by = null where decided_by = 'lead';
+```
+
 **Option B: restore the pre-migrate dump.** Only when the migration damaged data. **Everything written after the dump is lost**, so use this before an event starts, or reconcile with paper protocols afterwards.
 
 ```sh

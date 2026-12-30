@@ -33,6 +33,12 @@
 			<a class="btn btn-primary" href="{base}/signs">Öppna kontrollskyltar</a>
 		</li>
 		<li class="card pc">
+			<div class="top"><h2>Koder för kontrollansvariga</h2></div>
+			<p class="muted">Ett eget papper per kontroll att ge till den som är kontrollansvarig. Sätt inte upp dem på kontrollerna.</p>
+			<p class="count"><strong>{data.withLeadInvite}</strong> av {data.stations} kontroller har en kod</p>
+			<a class="btn btn-primary" href="{base}/leads">Öppna koderna</a>
+		</li>
+		<li class="card pc">
 			<div class="top">
 				<h2>Reservprotokoll</h2>
 				<span class="tag rec">Rekommenderas</span>

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, tick } from 'svelte';
 	import { useField, hhmm, type PackPatrol } from '#lib/field/app.svelte.ts';
+	import { whoDecides } from '#lib/field/lead.ts';
 	import Icon from '#lib/field/ui/Icon.svelte';
 	import CameraView from '#lib/field/ui/CameraView.svelte';
 
@@ -183,7 +184,7 @@
 						{:else}
 							<strong>Redan rapporterad här</strong>
 							{hhmm(earlier.at)} av {earlier.name}: <strong>{earlierText}</strong>.
-							{checkin ? '' : 'Rapporterar du andra poäng blir det en konflikt, och ledningen avgör vilken rapport som gäller.'}
+							{checkin ? '' : `Rapporterar du andra poäng blir det en konflikt, och ${whoDecides(app.hqDecides(found.id))} avgör vilken rapport som gäller.`}
 						{/if}
 					</span>
 				</div>
@@ -198,6 +199,11 @@
 			<button type="button" class="btn-go" {@attach (el: HTMLButtonElement) => el.focus()} disabled={withdrawing} onclick={report}
 				>{!earlier ? 'Ja, sätt poäng' : earlier.by === 'me' ? 'Ändra poäng' : 'Rapportera ändå'}</button
 			>
+			{#if app.canCorrect(found.id)}
+				<button type="button" class="btn-choice" disabled={withdrawing} onclick={() => goto(`${base}/correct/${found!.number}`)}>
+					Rätta poängen <span class="what">Som kontrollansvarig bestämmer du vilken poäng som gäller.</span>
+				</button>
+			{/if}
 			{#if earlier?.by === 'me'}
 				<button type="button" class="btn-choice" disabled={withdrawing} onclick={wrongNow}>
 					Fel patrull nu <span class="what">Välj en annan. Inget ändras.</span>

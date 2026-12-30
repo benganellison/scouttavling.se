@@ -43,7 +43,7 @@ Series are part of the single `0000_initial.sql` (all migrations before the firs
 **"Skapa <Serie> <år+1>"** is shown on a closed edition's overview and as the main button on the series page (from the newest edition). Access: owner/organiser of the source edition (`requireNextEditionSource`); the source is only read, so an archived edition is a valid source. The confirm form (`/admin/<slug>/next-edition`) proposes the name, address and dates; the organiser can adjust every day's date and the registration window.
 
 - **Dates:** every date moves by the same number of days: one year later on the same weekday, nearest the same calendar date (±3 days; `editionShiftDays`). Sat 15 May 2027 → Sat 13 May 2028. Multi-day editions keep their shape; registration dates shift by the same amount.
-- **Copied:** days (name, prefix), classes with colours, stations (role, startable, class limits, paper code) with all items, score settings (style), registration settings (window, max, texts, follow settings, public results) with **registration closed**, and the invite structure: one new invite per station/start-finish desk that had one, **with new secrets**. New `patrol_code_key`.
+- **Copied:** days (name, prefix), classes with colours, stations (role, startable, class limits, paper code) with all items, score settings (style), registration settings (window, max, texts, follow settings, public results) with **registration closed**, and the invite structure: one new invite per station/start-finish desk that had one, and per station with an invite for its leads, **with new secrets**. New `patrol_code_key`.
 - **Never copied:** patrols, members, scores, devices, messages, contacts (station contacts, HQ phone). Branding is inherited from the series, not copied.
 - A one-off competition gets a series created on the fly (its branding copied to the series).
 
@@ -72,13 +72,13 @@ Implementation: `anonymiseCompetition()` in one transaction, which also writes a
 | `patrol.contact_name / contact_phone / contact_email / contact_member_no` | **Nulled.** |
 | `patrol.manage_token_hash / follow_token_hash / follow_token_enc` | **Nulled**; hashes moved to `retired_link` (hash → edition only). |
 | `patrol.number / name / troop / track_id / status / paid / paid_at / start_station_id` | Kept (results, statistics). Patrol names are team names, not personal names. |
-| `device.display_name` (volunteer name), the device grant | **Deleted** (rows; grants are only valid with the device row and its invite). |
+| `device.display_name` (volunteer name), `is_lead`, the device grant | **Deleted** (rows; grants are only valid with the device row and its invite). |
 | `invite.*` | **Deleted.** |
 | `message.title / body / created_by`, `message_read` | **Deleted.** |
-| `score.note`, `score.user_id`, `score.device_id` | **Nulled.** `points`, `style_points`, `raw`, `state`, `version`, `origin`, `scored_at` (visit time, 06 §2) kept. |
+| `score.note`, `score.user_id`, `score.device_id` | **Nulled.** `points`, `style_points`, `raw`, `state`, `version`, `origin`, `decision`, `decided_by` (HQ or a station lead, not who), `scored_at` (visit time, 06 §2) kept. |
 | `score_revision.reason / user_id / device_id / command_id` | **Nulled.** Points history kept. |
 | `report.*` | **Deleted.** The score that counted is in `score`. |
-| `conflict.resolved_by` | **Nulled.** |
+| `conflict.resolved_by / resolved_by_device` | **Nulled.** |
 | `score_conflict.existing / incoming` | Keys `deviceName, deviceId, userId, reason, note, by, name` **stripped**; `command_id` nulled. |
 | `status_event.device_id / user_id` | **Nulled.** |
 | `command.payload` → `{}`, `result_detail` → null, `device_id` → null | Ledger rows (id, type, result) kept. |

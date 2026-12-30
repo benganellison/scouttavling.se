@@ -1,12 +1,13 @@
 <script lang="ts">
 	/**
-	 * One conflict in the log: both sides, taking the report back, and the comment to HQ. The page owns
+	 * One conflict in the log: both sides, taking the report back, and the comment on it. The page owns
 	 * `draft` (the comment being written, null when the editor is closed), so the text survives a sync, the
 	 * end of the conflict (`conflict` null) and the loss of the report (`reported` false).
 	 */
 	import { tick } from 'svelte';
 	import NoteField from './NoteField.svelte';
 	import { hhmm, useField, type PackPatrol } from '../app.svelte.ts';
+	import { whoDecides } from '../lead.ts';
 	import type { ReportedValue } from '../protocol.ts';
 	import type { OpenConflict } from '../reports.ts';
 
@@ -38,6 +39,8 @@
 	const comment = $derived(conflict?.comment ?? null);
 	const text = (v: { points: number; stylePoints: number }) => (styleOn ? `${v.points} + ${v.stylePoints}` : `${v.points}`);
 	const now = $derived(conflict && app.scoreApart(conflict));
+	/** Whom the comment is for. The station's leads can read it also when only HQ decides, and the help text says so. */
+	const readers = $derived(whoDecides(conflict ? conflict.hqOnly : app.hqDecides(patrol.id)));
 	const canSave = $derived(!!conflict || reported || app.lostAccess);
 
 	async function cancelWithdraw() {
@@ -107,9 +110,10 @@
 			</p>
 		{/if}
 		<p>
-			Var det fel patrull? Ta tillbaka din rapport. Annars avgör ledningen {conflict.others?.length
-				? 'vilken som gäller'
-				: 'vad som gäller'}{#if draft === null && comment && !comment.text}, och en kommentar kan hjälpa dem{/if}.
+			Var det fel patrull? Ta tillbaka din rapport. Annars avgör {app.isLead && !conflict.hqOnly
+				? 'du som är kontrollansvarig, eller ledningen,'
+				: whoDecides(conflict.hqOnly)}
+			{conflict.others?.length ? 'vilken som gäller' : 'vad som gäller'}{#if draft === null && comment && !comment.text}, och en kommentar kan hjälpa dem{/if}.
 		</p>
 		<div class="actions">
 			{#if confirming}
@@ -128,7 +132,7 @@
 
 	{#if draft !== null}
 		<div class="comment">
-			<NoteField bind:value={draft} label="Kommentar till ledningen" help="Bara ledningen ser den." autofocus />
+			<NoteField bind:value={draft} label="Kommentar till {readers}" help="Bara kontrollansvarig och ledningen kan läsa den." autofocus />
 			<div class="actions">
 				{#if canSave}
 					<button type="button" class="act primary" disabled={busy} onclick={() => save(draft ?? '')}>Spara kommentaren</button>
@@ -142,11 +146,11 @@
 	{:else if comment}
 		<div class="comment">
 			{#if comment.state === 'refused'}
-				<p class="refused" role="alert">Kommentaren kom inte fram till ledningen. Försök igen, eller ring dem.</p>
+				<p class="refused" role="alert">Kommentaren kom inte fram. Försök igen, eller ring ledningen.</p>
 			{/if}
 			{#if comment.text}
 				<p class="text" data-testid="own-comment">
-					<strong>Din kommentar till ledningen:</strong>
+					<strong>Din kommentar till {readers}:</strong>
 					{comment.text}
 					{#if comment.state !== 'refused'}<span class="when">· {comment.state === 'waiting' ? 'väntar på att skickas' : 'skickad'}</span>{/if}
 				</p>
@@ -155,7 +159,7 @@
 			{/if}
 			<div class="actions">
 				<button type="button" class="act" bind:this={writeBtn} onclick={() => (draft = comment.text)}>
-					{comment.text ? 'Ändra kommentaren' : 'Skriv en kommentar till ledningen'}
+					{comment.text ? 'Ändra kommentaren' : `Skriv en kommentar till ${readers}`}
 				</button>
 			</div>
 		</div>

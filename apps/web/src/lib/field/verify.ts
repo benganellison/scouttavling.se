@@ -4,19 +4,35 @@
  * The DB-backed implementation lives in #lib/server/field.ts.
  */
 import { compactVerify, decodeProtectedHeader, importJWK, type JWK } from 'jose';
-import { CMD_TYP, MAX_BATCH, parseCommandBody, peekJws, type CommandBody, type CommandResult } from './protocol.ts';
+import {
+	CMD_TYP,
+	LEAD_TYP,
+	MAX_BATCH,
+	parseCommandBody,
+	parseLeadRequest,
+	peekJws,
+	type CommandBody,
+	type CommandResult,
+	type LeadRequest
+} from './protocol.ts';
 
 export class CommandVerifyError extends Error {}
 
-/** Verifies one command JWS against the device's registered public key. */
-export async function verifyCommandJws(jws: string, publicJwk: JsonWebKey, expectedDeviceId: string): Promise<CommandBody> {
+/** Verifies a JWS of one kind (`typ`) against the device's registered public key, and reads its content. */
+async function verifySigned<T extends { deviceId: string }>(
+	jws: string,
+	typ: string,
+	parse: (json: unknown) => { ok: true; body: T } | { ok: false; reason: string },
+	publicJwk: JsonWebKey,
+	expectedDeviceId: string
+): Promise<T> {
 	let header;
 	try {
 		header = decodeProtectedHeader(jws);
 	} catch {
 		throw new CommandVerifyError('Trasig signatur');
 	}
-	if (header.alg !== 'ES256' || header.typ !== CMD_TYP) throw new CommandVerifyError('Fel signaturtyp');
+	if (header.alg !== 'ES256' || header.typ !== typ) throw new CommandVerifyError('Fel signaturtyp');
 	let payload: Uint8Array;
 	try {
 		const key = await importJWK({ kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y } as JWK, 'ES256');
@@ -30,11 +46,18 @@ export async function verifyCommandJws(jws: string, publicJwk: JsonWebKey, expec
 	} catch {
 		throw new CommandVerifyError('Ogiltigt innehåll');
 	}
-	const parsed = parseCommandBody(json);
+	const parsed = parse(json);
 	if (!parsed.ok) throw new CommandVerifyError(parsed.reason);
 	if (parsed.body.deviceId !== expectedDeviceId) throw new CommandVerifyError('Kommandot tillhör en annan enhet');
 	return parsed.body;
 }
+
+export const verifyCommandJws = (jws: string, publicJwk: JsonWebKey, expectedDeviceId: string): Promise<CommandBody> =>
+	verifySigned(jws, CMD_TYP, parseCommandBody, publicJwk, expectedDeviceId);
+
+/** A station lead's decision or correction. Throws CommandVerifyError. */
+export const verifyLeadJws = (jws: string, publicJwk: JsonWebKey, expectedDeviceId: string): Promise<LeadRequest> =>
+	verifySigned(jws, LEAD_TYP, parseLeadRequest, publicJwk, expectedDeviceId);
 
 export interface BatchContext {
 	deviceId: string;

@@ -6,11 +6,12 @@
  * non-extractable P-256 key. WebCrypto's ECDSA output is already the raw r||s
  * form JWS expects, so no DER conversion is needed.
  */
-import { PATROL_STATUSES, type PatrolStatusValue, type ScoreItemDef } from '@scouttavling/domain';
+import { PATROL_STATUSES, type DecidedBy, type PatrolStatusValue, type ScoreItemDef, type ScoreValue } from '@scouttavling/domain';
 import type { Branding } from '#lib/brand/branding.ts';
 import * as v from 'valibot';
 
 export const CMD_TYP = 'st-cmd+jwt';
+export const LEAD_TYP = 'st-lead+jwt';
 export const GRANT_TYP = 'st-grant+jwt';
 export const MAX_BATCH = 100;
 /** Characters in a report's comment. */
@@ -76,6 +77,66 @@ export type CommandResult =
 	| { commandId: string; result: 'quarantined'; reason: string }
 	| { commandId: string; result: 'rejected'; reason: string };
 
+// ---------- a station lead's decisions ----------
+
+const version = v.nullable(v.pipe(int, v.minValue(0), v.maxValue(2_147_483_647)));
+/** Our own fingerprint of a conflict (reports.ts, seenOf). */
+const seen = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{1,64}$/, 'fel värde'));
+const [EARLIEST, LATEST] = [Date.UTC(2000, 0), Date.UTC(2100, 0)];
+const LeadEnvelope = v.object({
+	/** The same id sent again gets the same answer. */
+	requestId: uuid,
+	deviceId: uuid,
+	competitionId: uuid,
+	clientNow: v.pipe(
+		v.string(),
+		v.isoTimestamp(),
+		v.check((s) => Date.parse(s) >= EARLIEST && Date.parse(s) < LATEST, 'telefonens klocka går fel')
+	)
+});
+const Decide = v.object({
+	type: v.literal('Decide'),
+	conflictId: uuid,
+	/** `seen` of the conflict the choice was made on. */
+	seen,
+	choice: v.variant('use', [
+		v.object({ use: v.literal('report'), deviceId: uuid, rest: v.optional(v.picklist(['keep', 'drop'])) }),
+		v.object({ use: v.literal('current') }),
+		v.object({ use: v.literal('none') })
+	])
+});
+/**
+ * `baseVersion`: the version of the score that was shown; null when there was none. `seen`: of the open
+ * conflict about the patrol at the station that was shown with it; null when none was.
+ */
+const shown = { patrolId: uuid, itemId: uuid, baseVersion: version, seen: v.nullable(seen) };
+const Correct = v.object({ type: v.literal('Correct'), ...shown, value: int, style: v.nullable(int) });
+const Remove = v.object({ type: v.literal('Remove'), ...shown });
+
+/**
+ * POST …/lead `{request: <JWS>}`: a station lead decides or corrects, with a connection. Signed like a
+ * command but with its own `typ` and shape, so that it can never be queued and sent as one.
+ */
+export const LeadRequestSchema = v.intersect([LeadEnvelope, v.variant('type', [Decide, Correct, Remove])]);
+export type LeadRequest = v.InferOutput<typeof LeadRequestSchema>;
+
+/**
+ * Why a decision was refused. `changed`: something is new since it was shown. `gone`: the conflict is
+ * over. `hq`: only HQ can change it. `not_lead`: the phone is no lead at that station.
+ */
+export interface LeadRefusal {
+	code: 'changed' | 'gone' | 'hq' | 'not_lead' | 'invalid';
+	message: string;
+}
+/** Answer from POST …/lead. A 401 (grant problem) has only `message`, as from the other addresses. */
+export type LeadAnswer = { ok: true; message: string } | ({ ok: false } & LeadRefusal);
+
+export function parseLeadRequest(json: unknown): { ok: true; body: LeadRequest } | { ok: false; reason: string } {
+	const r = v.safeParse(LeadRequestSchema, json);
+	if (r.success) return { ok: true, body: r.output };
+	return { ok: false, reason: 'Ogiltig begäran: ' + r.issues.map((i) => i.message).join('; ') };
+}
+
 // ---------- encoding helpers ----------
 
 export function b64url(bytes: Uint8Array | ArrayBuffer): string {
@@ -127,6 +188,11 @@ export async function signCommand(privateKey: CryptoKey, body: CommandBody): Pro
 	return signJws(privateKey, { alg: 'ES256', typ: CMD_TYP, kid: body.deviceId }, body);
 }
 
+/** Compact ES256 JWS with `typ: st-lead+jwt`. */
+export async function signLeadRequest(privateKey: CryptoKey, body: LeadRequest): Promise<string> {
+	return signJws(privateKey, { alg: 'ES256', typ: LEAD_TYP, kid: body.deviceId }, body);
+}
+
 export async function signJws(privateKey: CryptoKey, header: Record<string, unknown>, payload: unknown): Promise<string> {
 	const input = `${b64url(enc.encode(JSON.stringify(header)))}.${b64url(enc.encode(JSON.stringify(payload)))}`;
 	const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, enc.encode(input));
@@ -162,6 +228,8 @@ export interface JoinResponse {
 	displayName: string;
 	exp: number;
 	publicKeys: JsonWebKey[];
+	/** Joined as station lead. Only what to say at the join: the snapshot tells whether the phone is one now. */
+	lead?: true;
 }
 
 /** A phone's own active report on one item. */
@@ -179,13 +247,52 @@ export interface ReportedValue {
 	stylePoints: number;
 }
 
-/** An open conflict, as shown to a volunteer with a report in it. Others' comments are for HQ only. */
+/** An open conflict, as shown to a volunteer with a report in it. Others' comments are for HQ and the station's leads only. */
 export interface PackConflict {
 	patrolId: string;
 	stationId: string;
 	/** `at`: when the report was made on the phone. */
 	own: { at: string; note: string | null; values: ReportedValue[] };
 	others: { by: string; at: string; values: ReportedValue[] }[];
+	/** Only HQ can decide it, no station lead. */
+	hqOnly?: true;
+}
+
+/** An open conflict at a lead's station, as HQ sees it. Arrays with one value per item follow `items`. */
+export interface LeadConflict {
+	id: string;
+	patrolId: string;
+	stationId: string;
+	/** When it opened. */
+	at: string;
+	hqOnly: boolean;
+	/** Somebody has decided before: the score can also be kept (`current`) or removed (`none`). */
+	decidedBefore: boolean;
+	/** Sent back with the decision. */
+	seen: string;
+	/** `apart`: the score comes from none of the reports. `decidedBy`: absent when nobody has decided. */
+	items: { itemId: string; open: boolean; score: ScoreValue | null; apart: boolean; decidedBy?: DecidedBy }[];
+	/** Oldest first. */
+	reports: {
+		/** To choose it. */
+		deviceId: string;
+		by: string;
+		/** On the phone, when the patrol was reported. */
+		at: string;
+		withdrawn: boolean;
+		/** Per item; null = not reported. */
+		values: (ScoreValue | null)[];
+		note: string | null;
+		/** Per item: the score comes from this report. */
+		counts: boolean[];
+		/** Every score here comes from this report. */
+		countsNow: boolean;
+		/** Items with a score that it says nothing about: choosing it needs `rest`. */
+		missing: string[];
+		partlyAgrees: boolean;
+		/** This phone's own. */
+		mine: boolean;
+	}[];
 }
 
 /**
@@ -248,9 +355,15 @@ export interface Snapshot {
 		fromMe?: boolean;
 		/** This phone's report is part of a conflict nobody has decided yet. */
 		contested: boolean;
+		/** Somebody has decided the score, so a volunteer can't change it. Absent when nobody has, and from older servers. */
+		decidedBy?: DecidedBy;
+		/** For leads: another phone has reported the item, so changing the score is a correction. */
+		othersReported?: true;
 	}[];
 	/** Open conflicts this phone has a report in. Absent from older servers. */
 	conflicts?: PackConflict[];
+	/** Present only when this phone is a station lead now: every open conflict at its station, oldest first. */
+	lead?: { conflicts: LeadConflict[] };
 	/** Start & finish desk: per-patrol progress (stations done, points, last seen, times). */
 	progress: Record<
 		string,

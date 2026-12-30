@@ -7,7 +7,7 @@ import { recordChange } from '#lib/server/changes.ts';
 import { setPatrolStatus } from '../patrolStatus.ts';
 import { type CommandBody, type CommandResult } from '#lib/field/protocol.ts';
 import { processBatch, type BatchDeps } from '#lib/field/verify.ts';
-import type { DeviceContext } from './device.ts';
+import { noteContact, type DeviceContext } from './device.ts';
 
 function resultFromRow(id: string, row: { result: string; resultDetail: unknown }): CommandResult {
 	// command.result_detail as written below (the parts of a CommandResult beyond id and result).
@@ -146,6 +146,7 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 
 export async function syncCommands(ctx: DeviceContext, jwsList: string[]) {
 	const { comp, device } = ctx;
+	await noteContact(ctx);
 	const compItems = new Map<string, { stationId: string; mode: string }>();
 	const items = await db
 		.select({ id: schema.scoreItem.id, stationId: schema.scoreItem.stationId, mode: schema.scoreItem.mode })
@@ -174,7 +175,7 @@ export async function syncCommands(ctx: DeviceContext, jwsList: string[]) {
 	);
 	await db
 		.update(schema.device)
-		.set({ lastSeq: sql`greatest(${schema.device.lastSeq}, ${out.lastSeq})`, lastSeenAt: new Date() })
+		.set({ lastSeq: sql`greatest(${schema.device.lastSeq}, ${out.lastSeq})` })
 		.where(eq(schema.device.id, device.id));
 	return { results: out.results, serverTime: new Date().toISOString() };
 }

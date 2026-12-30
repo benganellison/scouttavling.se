@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 	import { useField } from '../app.svelte.ts';
-	let { current }: { current: 'home' | 'log' | 'messages' } = $props();
+	let { current }: { current?: 'home' | 'log' | 'messages' } = $props();
 	const app = useField();
 	const base = $derived(`/f/${app.slug}`);
 	const tel = $derived((app.pack?.competition.hqPhone ?? '').replace(/[^\d+]/g, ''));

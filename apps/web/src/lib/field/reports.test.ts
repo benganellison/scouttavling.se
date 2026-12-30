@@ -651,6 +651,7 @@ describe('a conflict in the pack', () => {
 		expect(view.score(PATROL, PLAIN)).toMatchObject({ points: 12, sync: 'conflict' });
 		expect(view.stationReport(PATROL, ITEMS)).toMatchObject({ sync: 'conflict', mine: true });
 		expect(await conflictOf(p)).toEqual({
+			hqOnly: false,
 			patrolId: PATROL,
 			stationId: STATION,
 			own: { at: Date.parse(T(0)), values: [{ itemId: PLAIN, points: 12, stylePoints: 0 }], waiting: false },

@@ -23,7 +23,7 @@ export async function databaseReady(url = databaseUrl()): Promise<boolean> {
 	if (url) {
 		const probe = postgres(url, { max: 1, connect_timeout: 2, onnotice: () => {} });
 		try {
-			await probe`select 1 from score, audit_log, report limit 0`;
+			await probe`select decided_by from score, audit_log, report limit 0`;
 			ok = true;
 		} catch {
 			ok = false;

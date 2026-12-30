@@ -76,6 +76,7 @@ Rule: **the field UI never waits for the network.** Every read in `(field)` come
 ### 3.1 Service worker
 - Hand-written `src/service-worker.ts` (SvelteKit native), using Workbox **7.4.1** modules (`workbox-precaching`, `workbox-routing`, `workbox-strategies`). We do **not** use `@vite-pwa/sveltekit` 1.1.0 because its peer range is `@sveltejs/kit ^1 || ^2` and it does not support Kit 3. If it adds Kit 3 support, we can reconsider it on top of `vite-plugin-pwa` **2.0.0**.
 - **Precache** (revisioned at build time): the field/leader route shells, their JS/CSS chunks, fonts, the zxing WASM binary (§6), the offline fallback page and icons.
+- **As built:** one saved page opens every address under `/f/` without coverage, so the paths to its files are absolute (`paths.relative: false` in `vite.config.ts`). With relative ones, a page at another depth, such as `/f/<slug>/correct/<nr>`, would look for them in the wrong place.
 - **Runtime caching:**
   - `GET /api/v1/…/sync/snapshot` → network-first with a 4 s timeout, then cache.
   - Public results → stale-while-revalidate.
@@ -121,6 +122,8 @@ type Command = {
 
 - `reports.ts` owns the volunteer's own reports: saving, undoing, withdrawing, commenting and dismissing a refused one (`PhoneReports`), and working out whether a report is waiting, sent, refused, in quarantine or in conflict, and what this phone or somebody else has already reported (`ReportView`). It does the same for the patrol status set at the start & finish desk. `PhoneReports` uses only the phone database, and `ReportView` only the rows it is given.
 - `sync.ts` signs and sends what is waiting, and applies the server's answers.
+- `lead.ts` sends a station lead's decisions and corrections (`LeadDesk`), and has the rules for what the lead's pages and the banner offer. **A decision is never put in the outbox.** It is sent at once, with a connection, and otherwise the page says so and keeps what was chosen. The lead's own unsent report about the patrol goes first. If no answer comes, the same choice again is the same signed request, which the server carries out only once. A server that is busy (503) is tried once more after two seconds.
+- `heldPack.ts` keeps the pack in memory for an open page (`holdPack` below). What only a lead may have leaves it when the role does.
 - `app.svelte.ts` shows the result and decides when to sync. After a write it reads the rows again before it returns, and an older `liveQuery` result can't replace them (`latest.ts`). Otherwise a page opened right after a withdrawal could start from the withdrawn report.
 - Changing a report keeps the time it was made, as the server does. A report after a withdrawal is a new one.
 - A comment (`SetNote`) waits for everything else about the same report, and what is written after it waits for the comment, so the order holds even if the phone's clock steps back.
@@ -142,12 +145,14 @@ type Command = {
   It uses icon, text and colour, never colour alone. The same numbers go to HQ in a device heartbeat (§15).
 
 ### 3.5 Conflicts
-- The server answers `conflict` when the phone's report differs from a score that another phone reported or HQ decided ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)). The report is kept, and HQ decides.
+- The server answers `conflict` when the phone's report differs from a score that another phone reported or somebody has decided ([ADR-0008](../adr/0008-scores-are-never-silently-overwritten.md)). The report is kept, and a station lead or HQ decides. The texts say which: only HQ, when HQ has already decided a score there (`hqOnly`).
 - **Everyone with a report in it is told**, from the next sync. A banner at the top of every page names the patrol, or the number of conflicts, and links to the first conflict in the log. The log links to those at the phone's other stations. It is part of the page's height, so it covers nothing, and it never takes focus. While a score is being entered it neither comes nor goes, so the number pad stays where it is. It goes away by itself when the conflict is over, and at once on a phone that withdraws its report.
 - The **log** shows the conflict first in the list, not as a modal: this phone's report and the others', with points, name and the time each was made. The button is "Ta tillbaka min rapport". A phone cannot replace somebody else's score.
-- The volunteer can write one **comment** to HQ on their own report, also without coverage. Other volunteers do not see it.
+- The volunteer can write one **comment** to the station lead and HQ on their own report, also without coverage. Other volunteers do not see it.
 - The snapshot lists the conflicts (`conflicts`). It also says for each score whether this phone has reported it (`mine`, `own`), whether the score is that report (`fromMe`), and whether that report is in an open conflict (`contested`). When it no longer is, the phone drops the conflict and shows the score that counts. Scores that are no longer in the pack, because HQ deleted the patrol, are dropped with their conflicts, but not what the phone still has to send or was refused. If `conflicts` is missing, the phone shows what the server answered ("Din: 14 · Poäng nu: 16") and offers no comment.
 - **Before reporting a patrol that is already reported:** if this phone did it, the volunteer sees the points and time and chooses "Ändra poäng", "Fel patrull nu" (nothing changes) or "Den förra var fel patrull" (the earlier report is withdrawn, and an empty score page opens). If somebody else did, they can report anyway or cancel. Only this phone's own report is filled in on the score page.
+- **A station lead** sees "Kontrollansvarig" on the station home and has two pages more. `/f/<slug>/conflicts` lists every open conflict at the station, to choose a report in as HQ does. `/f/<slug>/correct/<nr>`, from the log, changes or removes one score. The banner is about every open conflict at the station, also those the lead has no report in, and links to the first one they can decide. What has been chosen or entered is about what was shown then: nothing changes or moves under the lead's finger when something new is fetched, and the server refuses it if it no longer holds. The page then shows how it is now, and why.
+- **The role** comes and goes with the pack (`lead`). When it goes, others' conflicts and comments leave the phone at the next sync, or at once when the server refuses a decision.
 - Unresolved conflicts keep the sync badge red. HQ sees the same conflict on its side.
 - Rejected commands (e.g. "patrol resigned") get the same inline treatment with an explanation.
 
@@ -293,6 +298,7 @@ Implementation:
 | QR stickers | Configurable label grid (mm, cols/rows, margins) | HTML print; settings per organisation (server), not just localStorage |
 | Station signs (control flag + number + name) | A4 landscape | HTML print |
 | Volunteer invite QR sheets | A4, one per station | HTML print. Tokens are minted at print time, and the sheet is marked "Hemlig – ger åtkomst" |
+| Station leads' QR sheets | A4, one per station | HTML print, a page of its own (`/print/leads`) marked "Kontrollansvarig – sätt inte upp på kontrollen". Never on the station signs |
 | Start lists / distribution | A4 | HTML print |
 | Results / diplomas archive | PDF | Browser "Save as PDF" in v1. Later, optionally, the separate `pdf-renderer` container renders the same print route with headless Chromium for email (02 §8). |
 

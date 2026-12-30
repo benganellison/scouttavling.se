@@ -371,6 +371,8 @@ export const invite = pgTable(
 		/** null for start & finish invites. */
 		stationId: uuid('station_id').references(() => station.id, { onDelete: 'cascade' }),
 		role: deviceRole('role').notNull(),
+		/** The station's second invite: phones that join with it are station leads. */
+		lead: boolean('lead').notNull().default(false),
 		/** SHA-256 of the 128-bit secret in the /j/<secret> link. */
 		secretHash: text('secret_hash').notNull().unique(),
 		generation: integer('generation').notNull().default(1),
@@ -395,6 +397,8 @@ export const device = pgTable(
 		role: deviceRole('role').notNull(),
 		stationIds: uuid('station_ids').array().notNull().default([]),
 		displayName: text('display_name').notNull(),
+		/** Station lead (kontrollansvarig) now. Given by the invite or by HQ (#lib/server/leads.ts); never taken from the phone. */
+		isLead: boolean('is_lead').notNull().default(false),
 		/** Public ECDSA P-256 JWK; commands are signed with the matching non-extractable key. */
 		publicJwk: jsonb('public_jwk').$type<JsonWebKey>().notNull(),
 		lastSeq: integer('last_seq').notNull().default(0),
@@ -461,6 +465,8 @@ export const score = pgTable(
 		 * a report, `hand`: typed, kept or removed it), and a volunteer can no longer change it (ADR-0008).
 		 */
 		decision: text('decision', { enum: ['report', 'hand'] }),
+		/** Who made the decision. Null with a decision: from before station leads, so HQ. */
+		decidedBy: text('decided_by', { enum: ['hq', 'lead'] }),
 		updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(t) => [
@@ -561,8 +567,10 @@ export const conflict = pgTable(
 			.default('open'),
 		createdAt: createdAt(),
 		resolvedAt: timestamp('resolved_at', { withTimezone: true }),
-		/** Who decided; null when it closed by itself because the reports left agree. */
-		resolvedBy: uuid('resolved_by').references(() => appUser.id, { onDelete: 'set null' })
+		/** Who at HQ decided. Both this and `resolvedByDevice` are null when it closed by itself because the reports left agree. */
+		resolvedBy: uuid('resolved_by').references(() => appUser.id, { onDelete: 'set null' }),
+		/** The station lead who decided. */
+		resolvedByDevice: uuid('resolved_by_device').references(() => device.id, { onDelete: 'set null' })
 	},
 	(t) => [
 		uniqueIndex('conflict_open_unique')

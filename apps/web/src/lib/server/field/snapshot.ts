@@ -1,25 +1,29 @@
 /** The station pack a phone downloads and keeps offline: its station, patrols, scores, messages (C1 pull). */
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
-import { itemDef } from '#lib/server/scores.ts';
-import { reportsOfPhone } from '#lib/server/reports.ts';
+import { itemDef, typedByLead } from '#lib/server/scores.ts';
+import { conflictsForLead, reportedByOthers, reportsOfPhone, scoreDecidedBy } from '#lib/server/reports.ts';
 import { classColorTemplate, loadBranding } from '#lib/server/assets.ts';
 import { trackColors } from '#lib/brand/colors.ts';
 import { type PatrolStatus, type Snapshot, type SnapshotUnchanged } from '#lib/field/protocol.ts';
 import { tracksOf } from '../queries.ts';
-import type { DeviceContext } from './device.ts';
+import { noteContact, type DeviceContext } from './device.ts';
 import { latestSeq } from '../changes.ts';
 import { stationCodeMap } from '../queries.ts';
 
 export async function buildSnapshot(ctx: DeviceContext, since: number | null): Promise<Snapshot | SnapshotUnchanged> {
 	const { comp, device } = ctx;
+	await noteContact(ctx);
 	const cursor = await latestSeq(comp.id);
+	// Read after the cursor: a role given or removed in between is in this pack, or in the next one.
+	const [now] = await db.select({ isLead: schema.device.isLead }).from(schema.device).where(eq(schema.device.id, device.id));
+	const isLead = !!now?.isLead && device.role === 'station_volunteer';
 	const serverTime = new Date().toISOString();
 	if (since !== null && since >= cursor) return { unchanged: true as const, cursor, serverTime };
 
 	const isDesk = device.role === 'startfinish';
 	// A station phone needs a new pack only for changes that concern it: the competition, stations,
-	// patrols, messages, or scores and conflicts at its own stations. Most changes during a competition are scores
+	// patrols, messages, its own role, or scores and conflicts at its own stations. Most changes during a competition are scores
 	// elsewhere; those answer "unchanged" (with the new cursor) instead of ~200 KB per phone and pull.
 	// The start & finish desk shows every patrol's progress, so any change counts there.
 	if (since !== null && !isDesk) {
@@ -28,19 +32,19 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 			mine.map((id) => sql`${id}`),
 			sql`, `
 		);
-		// A conflict can open, change or end without any score changing. (Changes without a conflict's id,
-		// such as a comment for HQ, are not for the phones.)
+		// A conflict can open, change or end without any score changing. Comments are for the station's leads
+		// (and HQ) only.
 		const atMine = mine.length
 			? sql`(c.kind = 'score' and exists (
 					select 1 from score s join score_item i on i.id = s.item_id
 					where s.id = c.entity_id and i.station_id in (${mineSql})))
-				or (c.kind = 'conflict' and exists (
+				or (c.kind ${isLead ? sql`in ('conflict', 'comment')` : sql`= 'conflict'`} and exists (
 					select 1 from conflict k where k.id = c.entity_id and k.station_id in (${mineSql})))`
 			: sql`false`;
 		const relevant = await db.execute(sql`
 			select 1 from change_log c
 			where c.competition_id = ${comp.id} and c.seq > ${since}
-				and (c.kind in ('competition', 'station', 'patrol', 'message') or ${atMine})
+				and (c.kind in ('competition', 'station', 'patrol', 'message') or (c.kind = 'device' and c.entity_id = ${device.id}) or ${atMine})
 			limit 1`);
 		if ((relevant as unknown as unknown[]).length === 0) return { unchanged: true as const, cursor, serverTime };
 	}
@@ -86,6 +90,10 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 		: [];
 
 	const { mine, contested, conflicts } = await reportsOfPhone(device.id, isDesk ? [] : myStationIds);
+	const others = await reportedByOthers(
+		device.id,
+		myItems.map((i) => i.id)
+	);
 
 	// Desk: per-patrol progress (kontroller x/y, poäng, senast sedd, tid ute).
 	let progress: Record<
@@ -218,23 +226,30 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 			startStationId: p.startStationId,
 			...(isDesk ? { phone: p.contactPhone } : {})
 		})),
-		scores: scores.map(({ s, by }) => ({
-			patrolId: s.patrolId,
-			itemId: s.itemId,
-			points: s.points,
-			stylePoints: s.stylePoints,
-			raw: s.raw,
-			state: s.state,
-			version: s.version,
-			at: s.updatedAt.toISOString(),
-			...(s.origin === 'device' && s.state === 'active' && s.scoredAt ? { madeAt: s.scoredAt.toISOString() } : {}),
-			by: s.origin === 'device' ? (by ?? 'Funktionär') : s.origin === 'paper' ? 'Pappersprotokoll' : 'Tävlingsledningen',
-			mine: mine.has(`${s.patrolId}|${s.itemId}`),
-			own: mine.get(`${s.patrolId}|${s.itemId}`),
-			fromMe: s.origin === 'device' && s.deviceId === device.id,
-			contested: contested.has(`${s.patrolId}|${s.itemId}`)
-		})),
+		scores: scores.map(({ s, by }) => {
+			const key = `${s.patrolId}|${s.itemId}`;
+			const decidedBy = scoreDecidedBy(s, others.has(key));
+			return {
+				patrolId: s.patrolId,
+				itemId: s.itemId,
+				points: s.points,
+				stylePoints: s.stylePoints,
+				raw: s.raw,
+				state: s.state,
+				version: s.version,
+				at: s.updatedAt.toISOString(),
+				...(s.origin === 'device' && s.state === 'active' && s.scoredAt ? { madeAt: s.scoredAt.toISOString() } : {}),
+				by: s.origin === 'device' || typedByLead(s) ? (by ?? 'Funktionär') : s.origin === 'paper' ? 'Pappersprotokoll' : 'Tävlingsledningen',
+				mine: mine.has(key),
+				own: mine.get(key),
+				fromMe: s.origin === 'device' && s.deviceId === device.id,
+				contested: contested.has(key),
+				...(decidedBy ? { decidedBy } : {}),
+				...(isLead && others.get(key) ? { othersReported: true as const } : {})
+			};
+		}),
 		conflicts,
+		...(isLead ? { lead: { conflicts: await conflictsForLead(comp.id, myStationIds, device.id) } } : {}),
 		progress,
 		messages
 	};

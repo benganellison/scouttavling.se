@@ -5,12 +5,13 @@ import { db, schema } from '#lib/server/db/index.ts';
 import { decideConflict, decideParked, listConflicts, listParked, type Choice, type DecideResult } from '#lib/server/reports.ts';
 import { loadStations } from '#lib/server/queries.ts';
 import { formatTime } from '#lib/time.ts';
-import { liveKey } from '#lib/live.ts';
+import { conflictWaitState, liveKey, nextCheck } from '#lib/live.ts';
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
 	event.depends(liveKey(comp.slug));
-	const [conflicts, parked, stations] = await Promise.all([listConflicts(comp.id), listParked(comp.id), loadStations(comp.id)]);
+	const now = Date.now();
+	const [conflicts, parked, stations] = await Promise.all([listConflicts(comp.id, new Date(now)), listParked(comp.id), loadStations(comp.id)]);
 	const patrolIds = [...new Set([...conflicts, ...parked].map((c) => c.patrolId))];
 	const patrols = patrolIds.length
 		? await db
@@ -25,8 +26,15 @@ export async function load(event) {
 	);
 	return {
 		comp: { slug: comp.slug, name: comp.name },
-		conflicts: conflicts.map(({ createdAt, patrolId, stationId, reports, ...c }) => ({
+		/** When `wait` below changes by itself. */
+		nextCheck: nextCheck(
+			conflicts.map((c) => c.checkAt),
+			now
+		),
+		conflicts: conflicts.map(({ createdAt, patrolId, stationId, reports, waitsForLead, hqOnly, alarmAt, checkAt: _, ...c }) => ({
 			...c,
+			wait: conflictWaitState({ hqOnly, waitsForLead, alarmAt }, now),
+			alarmTime: formatTime(alarmAt),
 			...patrolOf.get(patrolId)!,
 			where: stationName.get(stationId) ?? 'Okänd kontroll',
 			time: formatTime(createdAt),
@@ -55,7 +63,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 async function decide(event: Event, choiceOf: (get: (k: string) => string) => Choice) {
 	const f = await read(event);
 	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig konflikt' });
-	return answer(await decideConflict(f.compId, f.id, choiceOf(f.get), f.seen, f.userId));
+	return answer(await decideConflict(f.compId, f.id, choiceOf(f.get), f.seen, { kind: 'hq', userId: f.userId }));
 }
 
 async function park(event: Event, choice: 'use' | 'discard') {

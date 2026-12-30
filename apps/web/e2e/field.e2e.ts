@@ -4,6 +4,7 @@
  */
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { SLUG, clearScores, createInvite, patrolId, scoresFor, setStatus, sql, statusOf } from './field-db.ts';
+import { join, packOf, pickByNumber, scoreK6 } from './field-phone.ts';
 import { login } from './support.ts';
 
 test.describe.configure({ mode: 'serial' });
@@ -13,42 +14,6 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `e2e/screensh
 let ctx: BrowserContext;
 let page: Page;
 let k6Secret: string;
-
-async function join(p: Page, secret: string, name: string) {
-	await p.goto(`/j/${secret}`);
-	await p.getByLabel('Vad heter du?').fill(name);
-	await p.getByRole('button', { name: 'Öppna min kontroll' }).click();
-}
-
-async function pickByNumber(p: Page, nr: number) {
-	await p.getByRole('link', { name: /Skanna patrull/ }).click();
-	await p.getByRole('tab', { name: 'Nummer' }).click();
-	for (const d of String(nr)) await p.getByRole('button', { name: d, exact: true }).click();
-	await p.getByRole('button', { name: new RegExp(`^${nr}`) }).click();
-}
-
-async function scoreK6(p: Page, nr: number, points: number, style: number) {
-	await pickByNumber(p, nr);
-	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng|Rapportera ändå/ }).click();
-	await p.getByRole('button', { name: String(points), exact: true }).click();
-	await p.getByRole('button', { name: `Stil ${style}` }).click();
-	await p.getByRole('button', { name: `Spara ${points} + ${style} = ${points + style} p` }).click();
-	await expect(p.getByText('Sparat!')).toBeVisible();
-}
-
-/** The pack the phone holds: what the server has sent it. */
-const packOf = (p: Page) =>
-	p.evaluate(
-		(slug) =>
-			new Promise<{ cursor: number; conflicts?: unknown[]; scores: { by: string }[] }>((resolve) => {
-				const req = indexedDB.open('st-field');
-				req.onsuccess = () => {
-					const get = req.result.transaction('packs').objectStore('packs').get(slug);
-					get.onsuccess = () => resolve(get.result.pack);
-				};
-			}),
-		SLUG
-	);
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
 	await clearScores([127, 128, 133], 'Första hjälpen');
@@ -432,8 +397,10 @@ test.describe('a conflict between two phones', () => {
 		await expect(report('Erik Sedan').getByText('Gäller nu')).toHaveCount(0);
 
 		// Written without coverage; a sync does not touch the open editor.
-		await panel(anna, 136).getByRole('button', { name: 'Skriv en kommentar till ledningen' }).click();
-		const field = panel(anna, 136).getByLabel('Kommentar till ledningen');
+		await panel(anna, 136)
+			.getByRole('button', { name: /^Skriv en kommentar till / })
+			.click();
+		const field = panel(anna, 136).getByLabel(/^Kommentar till /);
 		await expect(field).toBeFocused();
 		await field.fill('Jag såg numret på västen');
 		const { cursor } = await packOf(anna);
@@ -490,23 +457,25 @@ test.describe('a conflict between two phones', () => {
 		await old.goto(`/admin/${SLUG}/conflicts`);
 		await expect(card(141, old)).toBeVisible();
 		await banner(erik).getByRole('link').click();
-		await panel(erik, 141).getByRole('button', { name: 'Skriv en kommentar till ledningen' }).click();
-		await erik.getByLabel('Kommentar till ledningen').fill('Säker på siffrorna');
+		await panel(erik, 141)
+			.getByRole('button', { name: /^Skriv en kommentar till / })
+			.click();
+		await erik.getByLabel(/^Kommentar till /).fill('Säker på siffrorna');
 		await erik.getByRole('button', { name: 'Spara kommentaren' }).click();
 		await expect.poll(async () => (await reports(141, 'Erik Sedan'))[0].note, { timeout: 20_000 }).toBe('Säker på siffrorna');
 		await expect(card(141, old)).not.toContainText('Säker på siffrorna');
 
 		// Erik is changing his comment when HQ decides: what he has written stays.
 		await panel(erik, 141).getByRole('button', { name: 'Ändra kommentaren' }).click();
-		await erik.getByLabel('Kommentar till ledningen').fill('Säker på siffrorna, tror jag');
+		await erik.getByLabel(/^Kommentar till /).fill('Säker på siffrorna, tror jag');
 		await card(141, old).getByTestId('report').filter({ hasText: 'Erik Sedan' }).getByRole('button', { name: 'Använd den här rapporten' }).click();
 		await expect(old.getByText('Rapporten används.')).toBeVisible();
 		await expect(card(141, old)).toHaveCount(0);
 		expect(await points(141)).toEqual([7]);
 		for (const p of [anna, erik]) await expect(banner(p)).toBeEmpty({ timeout: 30_000 });
 		await expect(erik.getByText('Konflikten är över.')).toBeVisible();
-		await expect(erik.getByLabel('Kommentar till ledningen')).toHaveValue('Säker på siffrorna, tror jag');
-		await expect(erik.getByLabel('Kommentar till ledningen')).toBeFocused();
+		await expect(erik.getByLabel(/^Kommentar till /)).toHaveValue('Säker på siffrorna, tror jag');
+		await expect(erik.getByLabel(/^Kommentar till /)).toBeFocused();
 		await erik.getByRole('button', { name: 'Spara kommentaren' }).click();
 		await expect.poll(async () => (await reports(141, 'Erik Sedan'))[0].note, { timeout: 20_000 }).toBe('Säker på siffrorna, tror jag');
 		expect(await points(141)).toEqual([7]);
@@ -520,7 +489,7 @@ test.describe('a conflict between two phones', () => {
 		await pickByNumber(cia, 136);
 		const theirs = cia.getByRole('dialog');
 		await expect(theirs).toContainText('av Anna Först: 12 + 2 p');
-		await expect(theirs).toContainText('ledningen avgör');
+		await expect(theirs).toContainText('kontrollansvarig eller ledningen avgör');
 		await expect(theirs.getByRole('button')).toHaveText(['Rapportera ändå', 'Avbryt']);
 		await shot(cia, 'already-other');
 		await theirs.getByRole('button', { name: 'Rapportera ändå' }).click();
@@ -634,7 +603,7 @@ test.describe('a conflict between two phones', () => {
 
 		// The sheet covers the banner: its link can't be reached, but the region it is announced in is still live.
 		await banner(anna).getByRole('link').click();
-		await expect(panel(anna, 136)).toContainText('Annars avgör ledningen vilken som gäller, och en kommentar kan hjälpa dem.');
+		await expect(panel(anna, 136)).toContainText('Annars avgör kontrollansvarig eller ledningen vilken som gäller, och en kommentar kan hjälpa dem.');
 		await home(anna);
 		await pickByNumber(anna, 141);
 		await expect(banner(anna).locator('a')).toHaveAttribute('inert', '');
@@ -657,15 +626,17 @@ test.describe('a conflict between two phones', () => {
 
 		// Anna withdraws in the middle of a comment: the comment goes too, and she is told where she is.
 		await banner(anna).getByRole('link').click();
-		await panel(anna, 136).getByRole('button', { name: 'Skriv en kommentar till ledningen' }).click();
+		await panel(anna, 136)
+			.getByRole('button', { name: /^Skriv en kommentar till / })
+			.click();
 		await expect(panel(anna, 136)).not.toContainText('en kommentar kan hjälpa dem');
-		await anna.getByLabel('Kommentar till ledningen').fill('Kanske fel');
+		await anna.getByLabel(/^Kommentar till /).fill('Kanske fel');
 		await panel(anna, 136).getByRole('button', { name: 'Ta tillbaka min rapport' }).click();
 		await expect(anna.getByTestId('log-said')).toBeEmpty();
 		await panel(anna, 136).getByRole('button', { name: 'Ja, ta tillbaka' }).click();
 		await expect(anna.getByTestId('log-said')).toHaveText('Rapporten är tillbakatagen.');
 		await expect(anna.getByRole('button', { name: / 136 / })).toBeFocused();
-		await expect(anna.getByLabel('Kommentar till ledningen')).toHaveCount(0);
+		await expect(anna.getByLabel(/^Kommentar till /)).toHaveCount(0);
 		await expect(anna.getByText('Konflikten är över')).toHaveCount(0);
 		await expect(now('Erik Sedan')).toHaveCount(1, { timeout: 20_000 });
 		await expect(now('Anna Först')).toHaveCount(0);
@@ -697,8 +668,10 @@ test.describe('a conflict between two phones', () => {
 		await shot(cia, 'conflict-hq-score');
 
 		// HQ keeps its score while Cia is writing; she saves the comment without coverage.
-		await panel(cia, 136).getByRole('button', { name: 'Skriv en kommentar till ledningen' }).click();
-		await cia.getByLabel('Kommentar till ledningen').fill('Jag stod närmast');
+		await panel(cia, 136)
+			.getByRole('button', { name: /^Skriv en kommentar till / })
+			.click();
+		await cia.getByLabel(/^Kommentar till /).fill('Jag stod närmast');
 		await hq.goto(`/admin/${SLUG}/conflicts`);
 		await card(136).getByRole('button', { name: 'Behåll' }).click();
 		await expect(banner(cia)).toBeEmpty({ timeout: 30_000 });
@@ -817,8 +790,8 @@ test.describe('a conflict between two phones', () => {
 		await done(writing);
 		await expect(banner(writing)).toContainText('Konflikt om 119 ', { timeout: 30_000 });
 		await banner(writing).getByRole('link').click();
-		await writing.getByRole('button', { name: 'Skriv en kommentar till ledningen' }).click();
-		await writing.getByLabel('Kommentar till ledningen').fill('Det var rätt patrull');
+		await writing.getByRole('button', { name: /^Skriv en kommentar till / }).click();
+		await writing.getByLabel(/^Kommentar till /).fill('Det var rätt patrull');
 		for (const p of [half, empty]) {
 			await pickByNumber(p, 141);
 			await p.getByRole('button', { name: /Rapportera ändå|sätt poäng/ }).click();
@@ -856,10 +829,10 @@ test.describe('a conflict between two phones', () => {
 		await expect(saved.getByText('INTE sparad')).toHaveCount(0);
 
 		await expect(writing.getByTestId('save-failed')).toContainText('Kommentaren är INTE sparad.', { timeout: 30_000 });
-		await expect(writing.getByLabel('Kommentar till ledningen')).toHaveValue('Det var rätt patrull');
+		await expect(writing.getByLabel(/^Kommentar till /)).toHaveValue('Det var rätt patrull');
 		await writing.getByRole('button', { name: 'Spara kommentaren' }).click();
 		await expect(writing.getByTestId('save-failed')).toBeVisible();
-		await expect(writing.getByLabel('Kommentar till ledningen')).toHaveValue('Det var rätt patrull');
+		await expect(writing.getByLabel(/^Kommentar till /)).toHaveValue('Det var rätt patrull');
 		await expect(writing.getByText(/01:00|Konflikten är över|ingen rapport kvar/)).toHaveCount(0);
 		await expect(writing.getByTestId('sync-119')).toHaveCount(0); // no tick for a report that is not there
 		await shot(writing, 'comment-failed-revoked');

@@ -1,11 +1,12 @@
 /* Ledningscentralen: key figures, station tiles, alarms and the report feed. */
+import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull, max } from 'drizzle-orm';
 import { db, schema, type CompRow } from './db/index.ts';
 import { latestSeq } from './changes.ts';
-import { openDecisions, quietWithdrawals } from './reports.ts';
+import { leadDeed, openDecisions, quietWithdrawals } from './reports.ts';
 import { loadStations, stationAppliesTo } from './queries.ts';
 import { formatDuration, formatTime } from '#lib/time.ts';
-import { firstName } from '#lib/names.ts';
+import { asLead, firstName } from '#lib/names.ts';
 
 const ONLINE_MS = 10 * 60_000;
 const OFFLINE_ALARM_MS = 20 * 60_000;
@@ -55,9 +56,8 @@ export function unseenAlarms(
 	return out;
 }
 
-export async function loadDashboard(comp: CompRow) {
-	const now = Date.now();
-	const [stations, patrols, scores, devices, statusEvents, conflicts, feed] = await Promise.all([
+export async function loadDashboard(comp: CompRow, now = Date.now()) {
+	const [stations, patrols, scores, devices, statusEvents, decisions, feed] = await Promise.all([
 		loadStations(comp.id),
 		db
 			.select({ id: schema.patrol.id, number: schema.patrol.number, name: schema.patrol.name, status: schema.patrol.status, trackId: schema.patrol.trackId })
@@ -77,7 +77,7 @@ export async function loadDashboard(comp: CompRow) {
 			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.statusEvent.patrolId))
 			.where(eq(schema.patrol.competitionId, comp.id))
 			.groupBy(schema.statusEvent.patrolId),
-		openDecisions(comp.id),
+		openDecisions(comp.id, new Date(now)),
 		loadFeed(comp.id, 12)
 	]);
 
@@ -144,9 +144,12 @@ export async function loadDashboard(comp: CompRow) {
 			href: null
 		});
 	}
+	const conflicts = decisions.due;
 	if (conflicts.length > 0) {
+		// Of what alarms now: one that becomes due later alarms again, whenever it was opened.
+		const ids = conflicts.map((c) => c.id).sort();
 		alarms.push({
-			key: `conflict:${conflicts[0].id}:${conflicts.length}`,
+			key: `conflict:${createHash('sha256').update(ids.join()).digest('base64url').slice(0, 22)}`,
 			kind: 'conflict',
 			title: conflicts.length === 1 ? '1 öppen poängkonflikt' : `${conflicts.length} öppna poängkonflikter`,
 			detail: 'Rapporter skiljer sig åt eller väntar på granskning',
@@ -160,6 +163,10 @@ export async function loadDashboard(comp: CompRow) {
 		alarms: alarms.filter((a) => !ack.has(a.key)),
 		acknowledged: alarms.filter((a) => ack.has(a.key)).length,
 		feed,
+		/** Open conflicts that still wait for a station lead: no alarm. */
+		waitingForLead: decisions.waiting,
+		/** Load again then, also if nothing changes: a conflict that waits for a station lead alarms. */
+		nextCheckAt: decisions.nextCheckAt,
 		seq: await latestSeq(comp.id)
 	};
 }
@@ -179,6 +186,7 @@ export async function loadFeed(competitionId: string, limit: number) {
 			stylePoints: schema.scoreRevision.stylePoints,
 			state: schema.scoreRevision.state,
 			origin: schema.scoreRevision.origin,
+			reason: schema.scoreRevision.reason,
 			itemId: schema.score.itemId,
 			patrolNumber: schema.patrol.number,
 			patrolName: schema.patrol.name,
@@ -199,12 +207,15 @@ export async function loadFeed(competitionId: string, limit: number) {
 		version: 1,
 		state: 'withdrawn' as const,
 		origin: 'device' as const,
+		reason: null,
 		deviceName: r.by,
 		userName: null
 	}));
 	const latest = [...rows, ...withdrawn].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, limit);
 	return latest.map((r) => {
 		const c = codeOf.get(r.itemId);
+		const deed = leadDeed(r);
+		const by = r.deviceName ?? (r.userName ? firstName(r.userName) : r.origin === 'paper' ? 'papper' : 'okänd');
 		return {
 			id: r.id,
 			at: r.at,
@@ -215,10 +226,10 @@ export async function loadFeed(competitionId: string, limit: number) {
 			patrolNumber: r.patrolNumber,
 			points: r.points,
 			stylePoints: r.stylePoints,
-			state: r.state,
+			state: r.state === 'void' && deed ? ('removed' as const) : r.state,
 			edited: r.version > 1,
 			origin: r.origin,
-			by: r.deviceName ?? (r.userName ? firstName(r.userName) : r.origin === 'paper' ? 'papper' : 'okänd')
+			by: deed ? asLead(by) : by
 		};
 	});
 }

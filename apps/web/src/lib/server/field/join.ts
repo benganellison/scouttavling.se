@@ -7,6 +7,7 @@ import { db, schema, type CompRow } from '#lib/server/db/index.ts';
 import { sha256 } from '#lib/server/auth.ts';
 import { itemDef } from '#lib/server/scores.ts';
 import { recordChange } from '#lib/server/changes.ts';
+import { withoutLeadMark } from '#lib/names.ts';
 import { fromWallClock } from '@scouttavling/domain';
 import { GRANT_TYP, uuidv7, type JoinResponse } from '#lib/field/protocol.ts';
 import { signingKey, GRANT_ISSUER } from './keys.ts';
@@ -43,6 +44,7 @@ export async function inviteInfo(secret: string) {
 	}
 	return {
 		role: invite.role,
+		...(invite.lead ? { lead: true as const } : {}),
 		closed: comp.status === 'closed',
 		competition: { slug: comp.slug, name: comp.name },
 		inviter: (row.inviter ?? 'Tävlingsledningen').split(' ')[0],
@@ -71,7 +73,7 @@ function cleanJwk(input: unknown): JWK | null {
 
 export async function redeemInvite(input: { secret: unknown; displayName: unknown; publicJwk: unknown }): Promise<JoinResponse> {
 	const secret = typeof input.secret === 'string' ? input.secret : '';
-	const displayName = typeof input.displayName === 'string' ? input.displayName.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+	const displayName = typeof input.displayName === 'string' ? withoutLeadMark(input.displayName.trim().replace(/\s+/g, ' ').slice(0, 60).trim()) : '';
 	if (!displayName) error(400, 'Skriv ditt namn');
 	const jwk = cleanJwk(input.publicJwk);
 	if (!jwk) error(400, 'Ogiltig enhetsnyckel');
@@ -107,7 +109,7 @@ export async function redeemInvite(input: { secret: unknown; displayName: unknow
 	const device = await db.transaction(async (tx) => {
 		const [d] = await tx
 			.insert(schema.device)
-			.values({ competitionId: comp.id, inviteId: invite.id, role: invite.role, stationIds, displayName, publicJwk: jwk as JsonWebKey })
+			.values({ competitionId: comp.id, inviteId: invite.id, role: invite.role, stationIds, displayName, isLead: invite.lead, publicJwk: jwk as JsonWebKey })
 			.returning();
 		await recordChange(tx, comp.id, 'device', d.id);
 		return d;
@@ -123,5 +125,15 @@ export async function redeemInvite(input: { secret: unknown; displayName: unknow
 		.setNotBefore('0s')
 		.setExpirationTime(exp)
 		.sign(key.privateKey);
-	return { grant, deviceId: device.id, slug: comp.slug, role: invite.role, stations: stationIds, displayName, exp, publicKeys: [key.publicJwk] };
+	return {
+		grant,
+		deviceId: device.id,
+		slug: comp.slug,
+		role: invite.role,
+		stations: stationIds,
+		displayName,
+		exp,
+		publicKeys: [key.publicJwk],
+		...(invite.lead ? { lead: true as const } : {})
+	};
 }

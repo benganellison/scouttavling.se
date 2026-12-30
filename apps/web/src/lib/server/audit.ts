@@ -38,6 +38,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'member.leave': 'Lämnade',
 	'owner.transfer': 'Överlät ägarskapet',
 	'owner.replace': 'Ersatte ägaren',
+	'lead.give': 'Gjorde till kontrollansvarig',
+	'lead.remove': 'Tog bort rollen kontrollansvarig',
 	'competition.suspend': 'Stängde av tävlingen',
 	'competition.unsuspend': 'Öppnade tävlingen igen',
 	'competition.anonymise': 'Tog bort personuppgifter',
@@ -102,7 +104,7 @@ export interface AuditRow {
 	series: { slug: string; name: string } | null;
 	reason: string | null;
 	details: Record<string, unknown>;
-	/** details.userId / role, resolved to a name. */
+	/** details.userId / role, or details.deviceId (a volunteer's phone), resolved to a name. */
 	subjectName: string | null;
 	/** details.replaced (the previous owner in owner.replace), resolved to a name. */
 	replacedName: string | null;
@@ -137,14 +139,16 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 	const userIds = new Set<string>();
 	const compIds = new Set<string>();
 	const seriesIds = new Set<string>();
+	const deviceIds = new Set<string>();
 	for (const r of rows) {
 		if (r.actorUserId) userIds.add(r.actorUserId);
 		if ((r.targetType === 'user' || r.targetType === 'site_admin') && r.targetId) userIds.add(r.targetId);
 		for (const k of ['userId', 'replaced']) if (typeof r.details?.[k] === 'string') userIds.add(r.details[k] as string);
+		if (typeof r.details?.deviceId === 'string') deviceIds.add(r.details.deviceId);
 		if (r.competitionId) compIds.add(r.competitionId);
 		if (r.seriesId) seriesIds.add(r.seriesId);
 	}
-	const [users, comps, sers] = await Promise.all([
+	const [users, comps, sers, devices] = await Promise.all([
 		userIds.size
 			? db
 					.select({ id: schema.appUser.id, name: schema.appUser.name })
@@ -162,16 +166,28 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 					.select({ id: schema.series.id, slug: schema.series.slug, name: schema.series.name })
 					.from(schema.series)
 					.where(inArray(schema.series.id, [...seriesIds]))
+			: [],
+		deviceIds.size
+			? db
+					.select({ id: schema.device.id, name: schema.device.displayName })
+					.from(schema.device)
+					.where(inArray(schema.device.id, [...deviceIds]))
 			: []
 	]);
 	const uName = new Map(users.map((u) => [u.id, u.name]));
 	const cMap = new Map(comps.map((c) => [c.id, c]));
 	const sMap = new Map(sers.map((s) => [s.id, s]));
+	const dName = new Map(devices.map((d) => [d.id, d.name]));
 	const gone = 'Borttagen användare';
 	return rows.map((r) => {
 		const comp = r.competitionId ? cMap.get(r.competitionId) : undefined;
 		const ser = r.seriesId ? sMap.get(r.seriesId) : undefined;
-		const sub = typeof r.details?.userId === 'string' ? (uName.get(r.details.userId as string) ?? gone) : null;
+		const sub =
+			typeof r.details?.userId === 'string'
+				? (uName.get(r.details.userId as string) ?? gone)
+				: typeof r.details?.deviceId === 'string'
+					? (dName.get(r.details.deviceId) ?? 'Borttagen funktionär')
+					: null;
 		const actorName =
 			r.actorKind === 'cli'
 				? `Kommandoraden${typeof r.details?.by === 'string' ? ` (${r.details.by})` : ''}`

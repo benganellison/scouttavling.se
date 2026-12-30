@@ -100,7 +100,9 @@
 					<li>{p.counts.tracks} klasser med färger</li>
 					<li>{p.counts.stations} kontroller med roller och {p.counts.items} poängregler</li>
 					<li>Dagar, stilpoäng och inställningar för resultat och anmälan</li>
-					{#if p.counts.invites}<li>{p.counts.invites} funktionärsinbjudningar, med nya QR-koder</li>{/if}
+					{#if p.counts.invites}<li>
+							{p.counts.invites} funktionärsinbjudningar{p.counts.leadInvites ? ` (varav ${p.counts.leadInvites} för kontrollansvariga)` : ''}, med nya QR-koder
+						</li>{/if}
 					<li>Seriens utseende (logga, färg och bild)</li>
 				</ul>
 				<ul class="no">

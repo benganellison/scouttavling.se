@@ -4,32 +4,40 @@ import { requireCompetition } from '#lib/server/auth.ts';
 import { recordChange } from '#lib/server/changes.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { loadStations } from '#lib/server/prep.ts';
+import { asLead } from '#lib/names.ts';
+import { setLead } from '#lib/server/leads.ts';
 import { activeInvites, decryptSecret, inviteUrl, publicOrigin, qrSvg, rotateInvite } from '#lib/server/invites.ts';
 
 const SF = 'startfinish';
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function load(event) {
-	const { comp } = await requireCompetition(event, event.params.slug);
+	const { comp, roles } = await requireCompetition(event, event.params.slug);
 	const { stations } = await loadStations(comp.id);
-	const active = await activeInvites(comp.id);
-	const inviteIds = [...active.values()].map((i) => i.id);
+	const [active, activeLeads] = await Promise.all([activeInvites(comp.id), activeInvites(comp.id, { lead: true })]);
+	const inviteIds = [...active.values(), ...activeLeads.values()].map((i) => i.id);
 	const devices = inviteIds.length
 		? await db
-				.select({ inviteId: schema.device.inviteId, displayName: schema.device.displayName })
+				.select({ inviteId: schema.device.inviteId, displayName: schema.device.displayName, lead: schema.device.isLead })
 				.from(schema.device)
 				.where(and(inArray(schema.device.inviteId, inviteIds), isNull(schema.device.revokedAt)))
 		: [];
 	const status = (key: string) => {
 		const inv = active.get(key);
-		const names = inv ? devices.filter((d) => d.inviteId === inv.id).map((d) => d.displayName) : [];
-		return { status: !inv ? 'missing' : names.length ? 'joined' : 'invited', devices: names, generation: inv?.generation ?? 0 };
+		const joined = devices.filter((d) => d.inviteId === inv?.id || d.inviteId === activeLeads.get(key)?.id);
+		return {
+			status: joined.length ? 'joined' : inv ? 'invited' : 'missing',
+			devices: joined.map((d) => (d.lead ? asLead(d.displayName) : d.displayName))
+		};
 	};
 	const rows = stations.map((s) => ({ id: s.id, code: s.code, name: s.name, ...status(s.id) }));
 	const sf = { id: SF, code: 'S/M', name: 'Start & mål', ...status('') };
 
 	const sel = event.url.searchParams.get('s') ?? (event.url.searchParams.get('role') === SF ? SF : (rows[0]?.id ?? SF));
 	const target = sel === SF ? sf : (rows.find((r) => r.id === sel) ?? rows[0] ?? sf);
-	const inv = active.get(target.id === SF ? '' : target.id);
+	// One code at a time on the page: with two, a camera could pick the wrong one.
+	const lead = target.id !== SF && event.url.searchParams.get('kod') === 'lead';
+	const inv = (lead ? activeLeads : active).get(target.id === SF ? '' : target.id);
 	let link: string | null = null;
 	let qr: string | null = null;
 	if (inv) {
@@ -47,6 +55,9 @@ export async function load(event) {
 			name: schema.device.displayName,
 			joinedAt: schema.device.createdAt,
 			lastSeenAt: schema.device.lastSeenAt,
+			isLead: schema.device.isLead,
+			/** Joined with the leads' code. */
+			leadCode: schema.invite.lead,
 			oldCode: schema.invite.revokedAt
 		})
 		.from(schema.device)
@@ -63,7 +74,9 @@ export async function load(event) {
 		competition: { slug: comp.slug, name: comp.name },
 		rows,
 		startFinish: sf,
-		selected: { ...target, hasInvite: !!inv, link, qr },
+		/** Replacing codes and disconnecting phones. HQ may only give and remove the role. */
+		canManage: roles.includes('owner') || roles.includes('organiser'),
+		selected: { ...target, lead, generation: inv?.generation ?? 0, hasInvite: !!inv, link, qr },
 		phones: phones.map((p) => ({ ...p, oldCode: !!p.oldCode }))
 	};
 }
@@ -83,27 +96,56 @@ export const actions = {
 	rotate: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const form = await event.request.formData();
-		if (!/^[0-9a-f-]{36}$|^startfinish$/.test(String(form.get('target') ?? ''))) return fail(400, { message: 'Okänd kontroll' });
+		const target = String(form.get('target') ?? '');
+		if (target !== SF && !UUID.test(target)) return fail(400, { message: 'Okänd kontroll' });
 		const stationId = await targetStation(comp.id, form);
 		if (stationId === undefined) return fail(400, { message: 'Okänd kontroll' });
-		await db.transaction((tx) => rotateInvite(tx, comp, stationId));
-		return { rotated: true };
+		const lead = form.get('lead') === '1';
+		if (lead && !stationId) return fail(400, { message: 'Start & mål har ingen kontrollansvarig.' });
+		await db.transaction((tx) => rotateInvite(tx, comp, stationId, { lead }));
+		return { rotated: true, message: lead ? 'Den nya koden för kontrollansvariga är klar.' : 'Den nya koden är klar.' };
 	},
 
 	/** Disconnects one phone: no more patrol list or messages, and its reports go to HQ's review. */
 	disconnect: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const id = String((await event.request.formData()).get('device') ?? '');
-		if (!/^[0-9a-f-]{36}$/.test(id)) return fail(400, { message: 'Okänd telefon' });
+		if (!UUID.test(id)) return fail(400, { phoneMessage: 'Okänd telefon' });
 		const done = await db.transaction(async (tx) => {
 			const [d] = await tx
 				.update(schema.device)
 				.set({ revokedAt: new Date() })
 				.where(and(eq(schema.device.id, id), eq(schema.device.competitionId, comp.id), isNull(schema.device.revokedAt)))
-				.returning({ id: schema.device.id });
+				.returning({ id: schema.device.id, name: schema.device.displayName });
 			if (d) await recordChange(tx, comp.id, 'device', d.id);
-			return !!d;
+			return d;
 		});
-		return done ? { disconnected: true } : fail(404, { message: 'Telefonen finns inte eller är redan frånkopplad' });
+		return done
+			? { disconnected: true, phoneMessage: `${done.name} är frånkopplad.` }
+			: fail(404, { phoneMessage: 'Telefonen finns inte eller är redan frånkopplad' });
+	},
+
+	/** Gives a phone the role of station lead, or removes it. */
+	lead: async (event) => {
+		const { comp, user, access } = await requireCompetition(event, event.params.slug);
+		const form = await event.request.formData();
+		const id = String(form.get('device') ?? '');
+		const give = form.get('lead') === '1';
+		if (!UUID.test(id)) return fail(400, { phoneMessage: 'Okänd telefon' });
+		const actor = access ? { kind: 'site_admin' as const, userId: user.id, reason: access.reason } : { kind: 'user' as const, userId: user.id };
+		const r = await setLead(comp.id, id, give, actor);
+		if (!r.ok) return fail(r.status, { phoneMessage: r.message });
+		const [d] = await db
+			.select({ name: schema.device.displayName, leadCode: schema.invite.lead, replaced: schema.invite.revokedAt })
+			.from(schema.device)
+			.innerJoin(schema.invite, eq(schema.invite.id, schema.device.inviteId))
+			.where(eq(schema.device.id, id));
+		return {
+			phoneMessage: give
+				? `${d.name} är nu kontrollansvarig. Det syns i telefonen nästa gång den har kontakt.`
+				: `${d.name} är inte längre kontrollansvarig, men är kvar som funktionär.`,
+			/** They can still join again as a lead. */
+			codeStillWorks: !give && d.leadCode && !d.replaced
+		};
 	}
 };

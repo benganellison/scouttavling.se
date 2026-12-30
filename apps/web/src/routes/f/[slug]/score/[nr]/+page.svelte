@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { evaluate, isCheckpointOnly, scorableItems } from '@scouttavling/domain';
 	import { useField, hhmm, shortTroop, UNDO_MS, type PackItem } from '#lib/field/app.svelte.ts';
+	import { whoDecides } from '#lib/field/lead.ts';
 	import TrackChip from '#lib/ui/brand/TrackChip.svelte';
 	import Icon from '#lib/field/ui/Icon.svelte';
 
@@ -162,7 +163,7 @@
 					{:else}
 						Redan rapporterad {hhmm(earlier.at)} av {earlier.name}{checkin
 							? '.'
-							: `: ${anyStyle ? `${earlier.points} + ${earlier.stylePoints}` : earlier.points} p. Om dina poäng är andra avgör ledningen vilka som gäller.`}
+							: `: ${anyStyle ? `${earlier.points} + ${earlier.stylePoints}` : earlier.points} p. Om dina poäng är andra avgör ${whoDecides(app.hqDecides(patrol.id))} vilka som gäller.`}
 					{/if}
 				</p>
 			{/if}
@@ -205,7 +206,7 @@
 			{/each}
 
 			{#if showNote}
-				<NoteField bind:value={note} label="Anteckning" help="Bara om poängen behöver förklaras." />
+				<NoteField bind:value={note} label="Anteckning" help="Bara om poängen behöver förklaras. Kontrollansvarig och ledningen kan läsa den." />
 			{/if}
 		</main>
 

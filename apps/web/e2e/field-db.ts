@@ -18,12 +18,12 @@ export async function compId() {
 }
 
 /** Creates an invite like the organiser UI does and returns the plaintext secret. */
-export async function createInvite(stationName: string | null) {
+export async function createInvite(stationName: string | null, lead = false) {
 	const cid = await compId();
 	const secret = randomBytes(16).toString('base64url');
 	const hash = createHash('sha256').update(secret).digest('base64url');
 	const stationId = stationName ? (await sql`select id from station where competition_id = ${cid} and name = ${stationName}`)[0].id : null;
-	await sql`insert into invite (competition_id, station_id, role, secret_hash) values (${cid}, ${stationId}, ${stationName ? 'station_volunteer' : 'startfinish'}, ${hash})`;
+	await sql`insert into invite (competition_id, station_id, role, lead, secret_hash) values (${cid}, ${stationId}, ${stationName ? 'station_volunteer' : 'startfinish'}, ${lead}, ${hash})`;
 	return secret;
 }
 

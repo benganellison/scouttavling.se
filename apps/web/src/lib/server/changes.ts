@@ -1,7 +1,11 @@
 import { eq, max, sql } from 'drizzle-orm';
 import { db, schema, type Tx } from './db/index.ts';
 
-export type ChangeKind = 'score' | 'patrol' | 'station' | 'competition' | 'message' | 'conflict' | 'device';
+/**
+ * `device`: with the phone's id when it joined, was disconnected or got or lost the role of station lead.
+ * `comment`: with the conflict's id; for HQ and the station's leads only.
+ */
+export type ChangeKind = 'score' | 'patrol' | 'station' | 'competition' | 'message' | 'conflict' | 'device' | 'comment';
 
 /**
  * Appends to the per-competition change feed and wakes SSE listeners on every
