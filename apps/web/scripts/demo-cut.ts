@@ -4,6 +4,7 @@
  * the screen (never covering the UI), encoded as small H.264 MP4s.
  *
  *   node scripts/demo-cut.ts          (from apps/web; needs Docker)
+ *   ONLY=06,07 node scripts/demo-cut.ts    only these clips
  *
  * Output: e2e/demo-results/final/*.mp4. Each clip is re-encoded with stronger
  * compression until it fits its byte budget, so the README videos never grow.
@@ -44,8 +45,13 @@ const clips = [
 	{ out: '02-ledningscentral-live.mp4', budget: 572_420 },
 	{ out: '03-mal-alla-delar.mp4', budget: 178_204 },
 	{ out: '04-prisutdelning.mp4', budget: 164_480 },
-	{ out: '05-tavlingssida-varumarke.mp4', budget: 450_000 }
+	{ out: '05-tavlingssida-varumarke.mp4', budget: 450_000 },
+	{ out: '06-olika-rapporter.mp4', budget: 700_000 },
+	{ out: '07-kontrollansvarig.mp4', budget: 700_000 },
+	{ out: '08-rollen-och-larmet.mp4', budget: 700_000 }
 ];
+const ONLY = process.env.ONLY?.split(',');
+const wanted = (n: number) => !ONLY || ONLY.includes(clips[n - 1].out.slice(0, 2));
 
 /** Title cards: the clip's Swedish name and a one-line subtitle. */
 const titles = [
@@ -53,7 +59,10 @@ const titles = [
 	['Ledningscentralen live', 'Rapporter, rättningar och meddelanden i realtid'],
 	['Målet med flera delar', 'En skanning, alla delar på samma skärm'],
 	['Prisutdelningen', 'Placeringarna avslöjas en i taget på storbild'],
-	['Tävlingens eget utseende', 'Logga, färg och omslagsbild, med Scouterna som avsändare']
+	['Tävlingens eget utseende', 'Logga, färg och omslagsbild, med Scouterna som avsändare'],
+	['När två rapporter skiljer sig', 'Båda får veta det, och inget skrivs över'],
+	['Kontrollansvarig avgör', 'Konflikten löses på plats, och ledningen ser det'],
+	['Rollen och larmet', 'Ledningen larmas bara när det behövs']
 ];
 const CARD_SECONDS = 1.5;
 
@@ -101,6 +110,9 @@ const sizes: [number, number][] = [
 	[1350 + 390, PHONE_H],
 	[390, PHONE_H],
 	[1280, 810],
+	[1280, 810],
+	[2 * 390, PHONE_H],
+	[1350 + 390, PHONE_H],
 	[1280, 810]
 ];
 {
@@ -218,45 +230,50 @@ for (const [name, clip] of [
 	['demo-01-funktionar', clips[0]],
 	['demo-03-mal', clips[2]]
 ] as const) {
+	if (!wanted(clips.indexOf(clip) + 1)) continue;
 	const f = [trim(name), `fps=15`, `pad=390:${844 + PHONE_BAND}:0:0:color=${BG}`, ...phoneCaps(name)].join(',');
 	encode([rawVideo(name)], `[0:v]${f}[body]`, clip.out, clip.budget);
 }
 
-// 2: HQ (scaled to phone height) and phone side by side, each with its own caption band
-{
+// 2 and 7: HQ (scaled to phone height) and phone side by side, each with its own caption band
+for (const [hqName, phName, clip] of [
+	['demo-02-hq', 'demo-02-phone', clips[1]],
+	['demo-07-hq', 'demo-07-lea', clips[6]]
+] as const) {
+	if (!wanted(clips.indexOf(clip) + 1)) continue;
 	const hqW = 1350;
 	const hq = [
-		trim('demo-02-hq'),
+		trim(hqName),
 		`fps=15`,
 		`scale=${hqW}:844`,
 		`pad=${hqW}:${844 + PHONE_BAND}:0:0:color=${BG}`,
-		...captionFilters('demo-02-hq', { y0: 844, band: PHONE_BAND, size: 26, maxChars: 80 })
+		...captionFilters(hqName, { y0: 844, band: PHONE_BAND, size: 26, maxChars: 80 })
 	].join(',');
-	const ph = [trim('demo-02-phone'), `fps=15`, `pad=390:${844 + PHONE_BAND}:0:0:color=${BG}`, ...phoneCaps('demo-02-phone')].join(',');
-	encode(
-		[rawVideo('demo-02-hq'), rawVideo('demo-02-phone')],
-		`[0:v]${hq}[a];[1:v]${ph}[b];[a][b]hstack=inputs=2:shortest=1[body]`,
-		clips[1].out,
-		clips[1].budget
-	);
+	const ph = [trim(phName), `fps=15`, `pad=390:${844 + PHONE_BAND}:0:0:color=${BG}`, ...phoneCaps(phName)].join(',');
+	encode([rawVideo(hqName), rawVideo(phName)], `[0:v]${hq}[a];[1:v]${ph}[b];[a][b]hstack=inputs=2:shortest=1[body]`, clip.out, clip.budget);
 }
 
-// 4: ceremony on the big screen
-{
+// 4 and 8: one desktop recording
+for (const [name, clip] of [
+	['demo-04-prisutdelning', clips[3]],
+	['demo-08-hq', clips[7]]
+] as const) {
+	if (!wanted(clips.indexOf(clip) + 1)) continue;
 	const band = 90;
+	const wide = name === 'demo-08-hq' ? 1152 : 1280; // 1280×800 recordings keep their shape
 	const f = [
-		trim('demo-04-prisutdelning'),
+		trim(name),
 		`fps=15`,
-		`scale=1280:720`,
-		`pad=1280:${720 + band}:0:0:color=${BG}`,
-		...captionFilters('demo-04-prisutdelning', { y0: 720, band, size: 26, maxChars: 80 })
+		`scale=${wide}:720`,
+		`pad=1280:${720 + band}:(ow-iw)/2:0:color=${BG}`,
+		...captionFilters(name, { y0: 720, band, size: 26, maxChars: 80 })
 	].join(',');
-	encode([rawVideo('demo-04-prisutdelning')], `[0:v]${f}[body]`, clips[3].out, clips[3].budget);
+	encode([rawVideo(name)], `[0:v]${f}[body]`, clip.out, clip.budget);
 }
 
 // 5: event branding. Desktop (settings + public page), phone (public pages), desktop (scorecards),
 // each on the same 1280×810 canvas with captions below, played one after the other.
-{
+if (wanted(5)) {
 	const band = 90;
 	const caps = (name: string) => captionFilters(name, { y0: 720, band, size: 26, maxChars: 80 });
 	const desk = (name: string) =>
@@ -268,6 +285,17 @@ for (const [name, clip] of [
 		`[0:v]${desk('demo-05-utseende')}[a];[1:v]${phone('demo-05-telefon')}[b];[2:v]${desk('demo-05-utskrift')}[c];[a][b][c]concat=n=3:v=1:a=0[body]`,
 		clips[4].out,
 		clips[4].budget
+	);
+}
+
+// 6: two phones side by side, each with its own caption band
+if (wanted(6)) {
+	const phone = (name: string) => [trim(name), `fps=15`, `pad=390:${844 + PHONE_BAND}:0:0:color=${BG}`, ...phoneCaps(name)].join(',');
+	encode(
+		[rawVideo('demo-06-anna'), rawVideo('demo-06-erik')],
+		`[0:v]${phone('demo-06-anna')}[a];[1:v]${phone('demo-06-erik')}[b];[a][b]hstack=inputs=2:shortest=1[body]`,
+		clips[5].out,
+		clips[5].budget
 	);
 }
 

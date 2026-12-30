@@ -35,6 +35,8 @@ The videos are GitHub user-attachments (not stored in git). To refresh them afte
 re-cut the clips and upload them as described in docs/media/README.md, then swap the URLs above.
 -->
 
+**Fler funktioner, med videor och bilder: [docs/FEATURES.md](docs/FEATURES.md).** Conflicts between reports, station leads, registration, import, printouts, statistics and more.
+
 ## About
 
 scouttavling.se stands on **Erik Rydberg**'s work. His [gokapp](https://github.com/erydberg/gokapp), "a new version of the classic gokopen", is what this is a rebuild of. It worked out how a scout patrol competition is run in practice, and that shaped the design here:
