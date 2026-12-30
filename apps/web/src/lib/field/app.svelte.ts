@@ -11,7 +11,9 @@ import { liveQuery } from 'dexie';
 import { parsePatrolCode, verifyPatrolCode } from '@scouttavling/domain';
 import { fieldDb, type GrantRow, type LocalScore, type LocalStatus, type OutboxRow, type Pack, type PackRow } from './db.ts';
 import { forgetCompetition, forgetLeftovers } from './forget.ts';
+import { HeldPack } from './heldPack.ts';
 import { Latest } from './latest.ts';
+import { bannerFor, correction, leadConflicts, LeadDesk, type LeadDeed, type LeadResult } from './lead.ts';
 import type { PatrolStatus } from './protocol.ts';
 import { PhoneReports, ReportView, type OpenConflict, type SaveEntry } from './reports.ts';
 import { AuthError, SyncEngine } from './sync.ts';
@@ -20,6 +22,8 @@ export const UNDO_MS = 10_000;
 const FLUSH_DELAY_MS = 3_000;
 const TICK_MS = 10_000;
 const MAX_BACKOFF_MS = 120_000;
+/** How long a station lead's decision waits for a sync that is under way. */
+const LEAD_LOCK_MS = 10_000;
 
 export type PackItem = Pack['items'][number];
 export type PackPatrol = Pack['patrols'][number];
@@ -43,7 +47,7 @@ export class FieldApp {
 
 	/** See holdPack. Only in memory. */
 	private keptPack = $state.raw<Pack | null>(null);
-	private holds = new Set<symbol>();
+	private held = new HeldPack((pack) => (this.keptPack = pack));
 	/** Held since a write that failed, until the page is left (dropKeptPack). */
 	private afterFailure: (() => void)[] = [];
 	/** Something covers the page and must be answered first: what is outside it can't be used. */
@@ -75,6 +79,12 @@ export class FieldApp {
 	/** Open conflicts this phone has a report in, at any of its stations. */
 	conflicts = $derived(this.view.conflicts);
 	conflictCount = $derived(this.view.conflictCount);
+	/** Every open conflict at the station, when this phone is a station lead (kontrollansvarig); else null. */
+	leadConflicts = $derived(leadConflicts(this.pack));
+	isLead = $derived(this.leadConflicts !== null);
+	banner = $derived(bannerFor(this.conflicts, this.leadConflicts));
+	/** A decision is on its way. */
+	deciding = $state(false);
 	rejectedCount = $derived(this.view.rejectedCount);
 	/** The phone is disconnected, or its permission has expired: nothing more can be saved. */
 	lostAccess = $derived(!!this.authProblem || !this.packRow);
@@ -89,6 +99,7 @@ export class FieldApp {
 	private db = fieldDb();
 	private engine: SyncEngine;
 	private reports: PhoneReports;
+	private lead: LeadDesk;
 	private scoreRows = new Latest(
 		() => this.db.scores.where('slug').equals(this.slug).toArray(),
 		(v) => (this.scores = v)
@@ -97,11 +108,20 @@ export class FieldApp {
 		() => this.db.outbox.where('slug').equals(this.slug).sortBy('createdAt'),
 		(v) => (this.outbox = v)
 	);
+	private storedPack = new Latest(
+		() => this.db.packs.get(this.slug),
+		(v) => {
+			this.held.stored(v?.pack ?? null);
+			this.packRow = v ?? null;
+			if (!v?.pack.lead) this.lead.forget();
+		}
+	);
 
 	constructor(slug: string) {
 		this.slug = slug;
 		this.engine = new SyncEngine(this.db, slug);
 		this.reports = new PhoneReports(this.db, slug);
+		this.lead = new LeadDesk(this.db, slug, this.engine);
 	}
 
 	// ---------- lifecycle ----------
@@ -119,10 +139,7 @@ export class FieldApp {
 			liveQuery(this.scoreRows.read).subscribe(this.scoreRows.apply),
 			liveQuery(this.outboxRows.read).subscribe(this.outboxRows.apply),
 			liveQuery(() => db.statuses.where('slug').equals(slug).toArray()).subscribe((v) => (this.statuses = v)),
-			liveQuery(() => db.packs.get(slug)).subscribe((v) => {
-				if (v && this.holds.size) this.keptPack = v.pack;
-				this.packRow = v ?? null;
-			}),
+			liveQuery(this.storedPack.read).subscribe(this.storedPack.apply),
 			liveQuery(() => db.grants.get(slug)).subscribe((v) => (this.grant = v ?? null))
 		);
 		// Personal data must not stay on volunteers' phones after the competition: a week after the
@@ -204,6 +221,33 @@ export class FieldApp {
 		return this.view.scoreApart(conflict, this.itemIds());
 	}
 
+	/** Only HQ can decide what is reported about the patrol here (ReportView.hqDecides). */
+	hqDecides(patrolId: string) {
+		return this.view.hqDecides(patrolId, this.itemIds());
+	}
+
+	/** This phone has something about the patrol at the station that is not sent yet. */
+	waiting(patrolId: string, stationId: string) {
+		return this.view.waiting(
+			patrolId,
+			(this.pack?.items ?? []).filter((i) => i.stationId === stationId).map((i) => i.id)
+		);
+	}
+
+	/** For a lead: the scores at this station, and what can be done about each (lead.ts, correction). */
+	leadScores(patrolId: string) {
+		const conflict = this.leadConflicts?.find((c) => c.patrolId === patrolId && c.stationId === this.stationId);
+		return this.items.map((item) => {
+			const row = this.view.row(patrolId, item.id);
+			return { item, server: row?.server ?? null, can: this.isLead ? correction(row, conflict) : ('none' as const) };
+		});
+	}
+
+	/** "Rätta poängen" is offered. */
+	canCorrect(patrolId: string) {
+		return this.isLead && this.leadScores(patrolId).some((s) => s.can === 'correct');
+	}
+
 	/** Conflicts to look at on the phone's other stations. */
 	conflictsElsewhere = $derived(this.view.conflictsElsewhere(this.stationId));
 
@@ -249,17 +293,7 @@ export class FieldApp {
 	 * entered there. A page that holds the pack must let go of it when it is left.
 	 */
 	holdPack(): () => void {
-		const hold = Symbol('hold');
-		this.holds.add(hold);
-		this.keptPack = this.pack;
-		return () => {
-			this.holds.delete(hold);
-			// Not at once: a page lets go while Svelte is taking it down, and the layout around it must not lose
-			// the pack in the middle of that. The next page may also have taken hold of it by then.
-			queueMicrotask(() => {
-				if (!this.holds.size) this.keptPack = null;
-			});
-		};
+		return this.held.hold(this.pack);
 	}
 
 	/** Holds the pack from just before a write until it has succeeded or, if not, the page is left (dropKeptPack). */
@@ -334,6 +368,56 @@ export class FieldApp {
 		this.grant = (await this.db.grants.get(this.slug)) ?? null;
 	}
 
+	// ---------- a station lead's decisions ----------
+
+	/**
+	 * Decides or corrects, with a connection or not at all: nothing is queued. When this returns, the
+	 * screens show what the phone has fetched since. Null: the phone has lost its access.
+	 */
+	async decide(deed: LeadDeed): Promise<LeadResult | null> {
+		this.deciding = true;
+		// While another sync holds the lock, which a poor connection can make long.
+		let result: LeadResult | null = { state: 'unreached', sent: false, fresh: false };
+		const waited = new AbortController();
+		const timer = setTimeout(() => waited.abort(), LEAD_LOCK_MS);
+		const run = async () => {
+			clearTimeout(timer);
+			result = await this.lead.send(deed);
+		};
+		try {
+			const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+			if (locks?.request) await locks.request(`st-sync-${this.slug}`, { signal: waited.signal }, run);
+			else await run();
+		} catch (e) {
+			if (e instanceof AuthError) {
+				await this.loseAccess(e);
+				result = null;
+			} else if (!waited.signal.aborted) {
+				console.error(e);
+				result = { state: 'unreached', sent: true, fresh: false };
+			}
+		} finally {
+			clearTimeout(timer);
+			await Promise.all([this.refresh(), this.storedPack.refresh().catch(() => {})]);
+			this.deciding = false;
+		}
+		if (result?.fresh) {
+			this.online = true;
+			this.lastSyncAt = Date.now();
+			this.lastFailedAt = null;
+		}
+		return result;
+	}
+
+	/**
+	 * No longer connected (expired, disconnected, new code): drop the patrol list, contact phones,
+	 * messages and sent reports. Unsent reports stay for a re-join.
+	 */
+	private async loseAccess(e: AuthError) {
+		this.authProblem = e.message;
+		await forgetCompetition(this.db, this.slug, { keepUnsent: true });
+	}
+
 	// ---------- sync loop ----------
 
 	flushSoon(delay = FLUSH_DELAY_MS) {
@@ -366,10 +450,7 @@ export class FieldApp {
 				this.online = true;
 			} catch (e) {
 				if (e instanceof AuthError) {
-					this.authProblem = e.message;
-					// No longer connected (expired, disconnected, new code): drop the patrol list, contact
-					// phones, messages and sent reports. Unsent reports stay for a re-join.
-					await forgetCompetition(this.db, this.slug, { keepUnsent: true });
+					await this.loseAccess(e);
 				} else {
 					this.failures++;
 					this.lastFailedAt = Date.now();

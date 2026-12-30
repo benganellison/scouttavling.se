@@ -26,7 +26,7 @@ export interface SaveEntry {
  * - `pending`: waiting to be sent, or for the server's answer
  * - `review`: in quarantine, HQ decides
  * - `problem`: refused by the server (e.g. competition closed)
- * - `conflict`: it differs from somebody else's report or from what HQ decided, and nobody has decided
+ * - `conflict`: it differs from somebody else's report or from a decision, and nobody has decided
  *   between them yet. The pack tells every phone involved; the one that reported last also gets it as
  *   the server's answer
  */
@@ -65,7 +65,8 @@ function inOrder(rows: OutboxRow[]): OutboxRow[] {
 	return [...out];
 }
 
-const concerns = (row: OutboxRow, patrolId: string, itemIds: string[]) =>
+/** Is the command about a report on one of these items? */
+export const concerns = (row: OutboxRow, patrolId: string, itemIds: string[]) =>
 	row.type !== 'SetStatus' && row.payload.patrolId === patrolId && itemIds.includes(row.payload.itemId as string);
 
 /** This phone's active report as the server has it. Rows from before `own` was stored: the score, if it is this phone's. */
@@ -358,7 +359,7 @@ function serverAsLocal(s: LocalScore | undefined): LocalValue | null {
 
 // ---------- reads ----------
 
-/** The volunteer's comment to HQ. `refused`: it did not get through, and `text` is what was written. */
+/** The volunteer's comment, for the station's leads and HQ. `refused`: it did not get through, and `text` is what was written. */
 export interface Comment {
 	text: string;
 	state: 'none' | 'waiting' | 'saved' | 'refused';
@@ -375,6 +376,8 @@ export interface OpenConflict {
 	others: { by: string; at: number; values: ReportedValue[] }[] | null;
 	/** Null when the server may not know about comments. */
 	comment: Comment | null;
+	/** Only HQ can decide it, no station lead. */
+	hqOnly: boolean;
 }
 
 /** What is already reported, for the volunteer about to report the same patrol. */
@@ -542,6 +545,16 @@ export class ReportView {
 		};
 	}
 
+	/** HQ has decided a score here, so only HQ can decide what is reported about the patrol from now on. */
+	hqDecides(patrolId: string, itemIds: string[]): boolean {
+		return itemIds.some((id) => this.row(patrolId, id)?.server?.decidedBy === 'hq');
+	}
+
+	/** Something this phone has done about the patrol here waits to be sent. */
+	waiting(patrolId: string, itemIds: string[]): boolean {
+		return [...this.outboxById.values()].some((o) => o.state === 'pending' && concerns(o, patrolId, itemIds));
+	}
+
 	/** Open conflicts at stations other than the one shown, by station. */
 	conflictsElsewhere(stationId: string | null): { stationId: string; patrolId: string; count: number }[] {
 		const out = new Map<string, { stationId: string; patrolId: string; count: number }>();
@@ -617,7 +630,8 @@ export class ReportView {
 				comment: this.comment(
 					c,
 					outbox.filter((o) => concerns(o, c.patrolId, itemIds))
-				)
+				),
+				hqOnly: !!c.hqOnly || this.hqDecides(c.patrolId, itemIds)
 			});
 		}
 		for (const s of scores) {
@@ -636,7 +650,11 @@ export class ReportView {
 					stationId: this.stationOf.get(s.itemId) ?? null,
 					own: { at: l.at, values: [value], waiting: false },
 					others: null,
-					comment: null
+					comment: null,
+					hqOnly: this.hqDecides(
+						s.patrolId,
+						[...this.stationOf.keys()].filter((id) => this.stationOf.get(id) === this.stationOf.get(s.itemId))
+					)
 				});
 		}
 		return out;
@@ -663,7 +681,8 @@ export class ReportView {
 		return [...others, ...(s.server?.state === 'active' ? [s.server] : [])].some((v) => !sameScore(v, own));
 	}
 
-	private row(patrolId: string, itemId: string): LocalScore | undefined {
+	/** As stored: what the server has, and what this phone has reported since. */
+	row(patrolId: string, itemId: string): LocalScore | undefined {
 		return this.scoreByKey.get(scoreKey(this.slug, patrolId, itemId));
 	}
 }

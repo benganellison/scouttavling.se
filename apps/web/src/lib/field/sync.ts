@@ -26,7 +26,15 @@ export class SyncEngine {
 		await this.pruneOutbox();
 	}
 
+	/** Throws on every answer but a good one. */
 	async request(path: string, init?: RequestInit): Promise<Response> {
+		const res = await this.call(path, init);
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		return res;
+	}
+
+	/** With the grant. Throws AuthError when it no longer works; other refusals are the caller's to read. */
+	async call(path: string, init?: RequestInit): Promise<Response> {
 		const grant = await this.db.grants.get(this.slug);
 		if (!grant) throw new AuthError('Telefonen är inte kopplad till kontrollen. Skanna inbjudan igen.');
 		const res = await this.fetch(`/api/v1/field/${this.slug}${path}`, {
@@ -38,12 +46,11 @@ export class SyncEngine {
 			const body = await res.json().catch(() => ({ message: '' }));
 			throw new AuthError(authMessage(String(body.message ?? '')));
 		}
-		if (!res.ok) throw new Error(`HTTP ${res.status}`);
 		return res;
 	}
 
 	/** Signs pending commands in order and sends them, ≤100 per batch. */
-	async push() {
+	async push(signal?: AbortSignal) {
 		const db = this.db;
 		for (let round = 0; round < 20; round++) {
 			const pending = await db.outbox.where('[slug+state]').equals([this.slug, 'pending']).sortBy('createdAt');
@@ -70,7 +77,7 @@ export class SyncEngine {
 				batch.push(row.jws);
 			}
 			if (!batch.length) return;
-			const res = await this.request('/sync/commands', { method: 'POST', body: JSON.stringify({ commands: batch }) });
+			const res = await this.request('/sync/commands', { method: 'POST', body: JSON.stringify({ commands: batch }), signal });
 			const { results } = (await res.json()) as { results: CommandResult[] };
 			await this.applyResults(results);
 		}
@@ -168,6 +175,7 @@ export class SyncEngine {
 							by: displayName,
 							mine: l.state === 'active',
 							fromMe: l.state === 'active',
+							...decided(cur.server),
 							...(l.state === 'active' ? { own: { points: l.points, stylePoints: l.stylePoints, raw, at } } : {})
 						},
 						local: null,
@@ -218,13 +226,13 @@ export class SyncEngine {
 		}
 	}
 
-	async pull() {
+	async pull(signal?: AbortSignal) {
 		const db = this.db;
 		const grant = (await db.grants.get(this.slug))?.grant;
 		const before = await db.packs.get(this.slug);
 		const since = before?.format === PACK_FORMAT ? before.cursor : undefined;
 		const t0 = Date.now();
-		const res = await this.request(`/snapshot${since !== undefined ? `?since=${since}` : ''}`);
+		const res = await this.request(`/snapshot${since !== undefined ? `?since=${since}` : ''}`, { signal });
 		const snap = (await res.json()) as Pack | { unchanged: true; cursor: number; serverTime: string };
 		const t1 = Date.now();
 		const offsetMs = Date.parse(snap.serverTime) - (t0 + t1) / 2;
@@ -258,7 +266,8 @@ export class SyncEngine {
 					by: s.by,
 					mine: s.mine,
 					...(s.own ? { own: s.own } : {}),
-					...(s.fromMe === undefined ? {} : { fromMe: s.fromMe })
+					...(s.fromMe === undefined ? {} : { fromMe: s.fromMe }),
+					...decided(s)
 				};
 				if (local?.server && !settled && sameRow(local.server, server)) continue;
 				changed.push({
@@ -303,12 +312,20 @@ export class SyncEngine {
 	}
 }
 
+/** The answer to a report says nothing about these: they stay as the last pack had them. */
+const decided = (s: Pick<ServerScore, 'decidedBy' | 'othersReported'> | null) => ({
+	...(s?.decidedBy ? { decidedBy: s.decidedBy } : {}),
+	...(s?.othersReported ? { othersReported: s.othersReported } : {})
+});
+
 const sameRow = (a: ServerScore, b: ServerScore) =>
 	a.version === b.version &&
 	a.state === b.state &&
 	a.by === b.by &&
 	a.mine === b.mine &&
 	a.fromMe === b.fromMe &&
+	a.decidedBy === b.decidedBy &&
+	a.othersReported === b.othersReported &&
 	a.at === b.at &&
 	a.own?.points === b.own?.points &&
 	a.own?.stylePoints === b.own?.stylePoints &&

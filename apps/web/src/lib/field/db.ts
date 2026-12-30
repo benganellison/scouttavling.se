@@ -3,6 +3,7 @@
  * field UI shows is read from here; every write goes to the outbox first.
  */
 import Dexie, { type EntityTable } from 'dexie';
+import type { DecidedBy } from '@scouttavling/domain';
 import type { CommandResult, CommandType, OwnReport, PatrolStatus, Snapshot } from './protocol.ts';
 
 export type Pack = Snapshot;
@@ -40,9 +41,10 @@ export interface PackRow {
 
 /**
  * Raise when the app starts to use something new in the pack: a pack fetched by an older version is
- * then fetched once in full, instead of only when something changes. 2: conflicts, own reports.
+ * then fetched once in full, instead of only when something changes. 2: conflicts, own reports. 3: station
+ * leads, and who decided a score.
  */
-export const PACK_FORMAT = 2;
+export const PACK_FORMAT = 3;
 
 export type OutboxState = 'pending' | 'accepted' | 'duplicate' | 'conflict' | 'rejected' | 'quarantined';
 
@@ -95,6 +97,10 @@ export interface ServerScore {
 	own?: OwnReport;
 	/** The score is this phone's report. Missing in rows from an older app or server. */
 	fromMe?: boolean;
+	/** Who decided the score. Missing when nobody has, and in rows from an older app or server. */
+	decidedBy?: DecidedBy;
+	/** For leads: another phone has reported the item. */
+	othersReported?: true;
 }
 
 export interface LocalScore {
