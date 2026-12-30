@@ -39,9 +39,12 @@ Running several dev servers (e.g. one for e2e): `PORT=5204 scripts/dev-server.sh
 | Database tests (`*.db.test.ts`) | `npm test` with the dev DB running; skipped without one (`REQUIRE_DB=1` makes that an error) | every PR |
 | e2e against a dev server | `npm run e2e` (all suites, fresh seed each) or `apps/web/scripts/e2e-dev.sh field stats` | nightly |
 | UAT on a production build | start commands in the header of `apps/web/e2e/uat.e2e.ts` | every PR |
-| Lifecycle UAT, README demo videos | headers of `e2e/lifecycle.e2e.ts`, `e2e/demo.e2e.ts` | by hand |
+| Recorded UAT of each feature (videos) | header of `apps/web/e2e/demo.e2e.ts` | by hand |
+| Lifecycle UAT | header of `apps/web/e2e/lifecycle.e2e.ts` | by hand |
 
 **Form actions** validate with Valibot through `#lib/server/forms.ts` (`parseForm(Schema, formInput(formData))`), with error messages keyed by field name; rules that need the database come after. **Queries** many pages need (classes, stations, items in display order) are in `#lib/server/queries.ts`.
+
+**A new feature that users can see also gets a recorded UAT** in the same pull request, shown in [docs/FEATURES.md](docs/FEATURES.md) ([ADR-0015](docs/adr/0015-new-features-get-a-recorded-uat.md)).
 
 Put unit tests next to the code as `*.test.ts`. A database test uses `#lib/server/testing/dbTestEnv.ts` and removes the rows it creates. e2e specs are `apps/web/e2e/<area>.e2e.ts` with a `<area>.config.ts`; shared helpers (login, browser) are in `e2e/support.ts`, and the address comes from `E2E_BASE_URL`. Use a phone viewport (390×844) for field screens.
 

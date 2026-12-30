@@ -1,7 +1,7 @@
 /**
- * DEMO recordings for the README: the same journeys as the UAT, but at human
- * pace, with Swedish captions and a visible tap marker. Not a test suite
- * (assertions only guard that the demo shows what the caption says).
+ * Recorded UAT of the features (ADR-0015), for the README and docs/FEATURES.md: human pace, Swedish
+ * captions and a visible tap marker. Every new feature gets one. Run on demand; the assertions check
+ * that the screen shows what the caption says, and the ordinary tests check the rules.
  *
  *   cd apps/web && npm run db:reset && ORIGIN=http://localhost:5210 npx vite build
  *   PORT=5210 ORIGIN=http://localhost:5210 DEV_LOGIN=1 GRANT_SIGNING_KEY="$(cat .dev-grant-key.pem)" \
@@ -18,7 +18,7 @@
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { SLUG, clearScores, compId, createInvite, setStatus, sql } from './field-db.ts';
+import { SLUG, clearScores, compId, createInvite, scoresFor, setStatus, sql } from './field-db.ts';
 
 const BASE = 'http://localhost:5210';
 const OUT = 'e2e/demo-results';
@@ -408,4 +408,178 @@ test('05 tävlingens eget utseende', async ({ browser }) => {
 	await say(pr, 'Poängkorten skrivs ut med tävlingens logga och klassens färg.', 1200);
 	await hush(pr);
 	await pause(pr, 600);
+});
+
+// ---------- conflicts and station leads ----------
+
+const CONFLICT_STATION = 'Första hjälpen';
+/** Several recordings shown side by side start at the same moment. */
+async function together(...pages: Page[]) {
+	for (const p of pages) await shown(p);
+	const at = Date.now() + 250;
+	for (const p of pages) ready[actorOf.get(p)!] = at;
+}
+/** Joins without captions, before the clip starts. */
+async function joined(p: Page, name: string, lead = false, link?: string) {
+	await p.goto(link ?? `/j/${await createInvite(CONFLICT_STATION, lead)}`);
+	await p.getByLabel('Vad heter du?').fill(name);
+	await p.getByRole('button', { name: 'Öppna min kontroll' }).click();
+	await expect(p.getByTestId('sync-pill')).toContainText('Synkad', { timeout: 20_000 });
+}
+async function enter(p: Page, nr: number, points: number, style: number) {
+	await tap(p, p.getByRole('link', { name: /Skanna patrull/ }), 250);
+	await tap(p, p.getByRole('tab', { name: 'Nummer' }), 350);
+	for (const d of String(nr)) await tap(p, p.getByRole('button', { name: d, exact: true }), 280);
+	await tap(p, p.getByRole('button', { name: new RegExp(`^${nr}`) }), 900);
+	await tap(p, p.getByRole('button', { name: /sätt poäng|Rapportera ändå/ }), 600);
+	await tap(p, p.getByRole('button', { name: String(points), exact: true }), 450);
+	await tap(p, p.getByRole('button', { name: `Stil ${style}` }), 450);
+	await tap(p, p.locator('button.save'), 500);
+	await expect(p.getByText('Sparat!')).toBeVisible();
+	await home(p);
+}
+async function noConflicts(nrs: number[]) {
+	await clearScores(nrs, CONFLICT_STATION);
+	await sql`delete from conflict where competition_id = ${await compId()}`;
+	// Phones from earlier clips must not count as this station's leads.
+	await sql`update device set revoked_at = now() where competition_id = ${await compId()} and revoked_at is null`;
+	await sql`update invite set revoked_at = now() where competition_id = ${await compId()} and revoked_at is null`;
+}
+async function loginHq(p: Page, path: string) {
+	await p.goto('/login');
+	await p.getByRole('button', { name: /Logga in som Bengt/ }).click();
+	await p.waitForURL(/\/admin$/);
+	await p.goto(`/admin/${SLUG}/${path}`);
+	await p.waitForLoadState('networkidle').catch(() => undefined);
+}
+const conflictBanner = (p: Page) => p.getByTestId('conflict-banner').getByRole('link');
+
+test('06 när två rapporter skiljer sig', async ({ browser }) => {
+	await noConflicts([128, 136]);
+	const { page: anna } = await actor(browser, 'demo-06-anna', PHONE, true);
+	const { page: erik } = await actor(browser, 'demo-06-erik', PHONE, true);
+	await joined(anna, 'Anna');
+	await joined(erik, 'Erik');
+	await together(anna, erik);
+
+	await say(anna, 'Anna och Erik är på samma kontroll. Anna rapporterar patrull 136.');
+	await enter(anna, 136, 12, 2);
+	await expect.poll(async () => (await scoresFor(136, CONFLICT_STATION)).length, { timeout: 20_000 }).toBe(1);
+	await say(erik, 'Erik läser fel nummer och rapporterar också 136.');
+	await enter(erik, 136, 7, 3);
+	await expect(conflictBanner(erik)).toBeVisible({ timeout: 30_000 });
+	await expect(conflictBanner(anna)).toBeVisible({ timeout: 30_000 });
+	await say(erik, 'Rapporterna är olika. Inget skrivs över.');
+	await say(anna, 'Båda får veta det, på alla sidor i appen.');
+	await tap(anna, conflictBanner(anna), 900);
+	await say(anna, 'Anna ser båda rapporterna och när de gjordes…');
+	await tap(anna, anna.getByRole('button', { name: /^Skriv en kommentar/ }), 700);
+	await anna.getByLabel(/^Kommentar till/).pressSequentially('Såg numret på västen', { delay: 60 });
+	await tap(anna, anna.getByRole('button', { name: 'Spara kommentaren' }), 700);
+	await say(anna, '…och skriver en kommentar till dem som avgör.');
+	await tap(erik, conflictBanner(erik), 900);
+	await say(erik, 'Erik ser att det var fel patrull och tar tillbaka sin rapport.');
+	await tap(erik, erik.getByRole('button', { name: 'Ta tillbaka min rapport' }), 800);
+	await tap(erik, erik.getByRole('button', { name: 'Ja, ta tillbaka' }), 700);
+	await expect(conflictBanner(anna)).toHaveCount(0, { timeout: 30_000 });
+	await say(anna, 'Konflikten är löst. Ingen annan behövde göra något.', 1000);
+	await hush(anna);
+	await hush(erik);
+	await pause(anna, 500);
+});
+
+test('07 kontrollansvarig avgör', async ({ browser }) => {
+	await noConflicts([128, 136]);
+	const { page: hq } = await actor(browser, 'demo-07-hq', DESKTOP);
+	const { page: lea } = await actor(browser, 'demo-07-lea', PHONE, true);
+	const crew = await Promise.all([0, 1].map(async () => (await browser.newContext({ viewport: PHONE, baseURL: BASE, locale: 'sv-SE' })).newPage()));
+	open.push(...crew.map((p) => p.context()));
+	await loginHq(hq, 'conflicts');
+	await joined(lea, 'Lea', true);
+	await joined(crew[0], 'Anna');
+	await joined(crew[1], 'Erik');
+	await together(hq, lea);
+
+	await say(lea, 'Lea är kontrollansvarig och gick med via en egen QR-kod.');
+	const quick = async (p: Page, points: number) => {
+		await p.goto(`/f/${SLUG}/score/136`);
+		await p.getByRole('button', { name: String(points), exact: true }).click();
+		await p.getByRole('button', { name: 'Stil 2' }).click();
+		await p.locator('button.save').click();
+		await expect(p.getByText('Sparat!')).toBeVisible();
+	};
+	await quick(crew[0], 12);
+	await expect.poll(async () => (await scoresFor(136, CONFLICT_STATION)).length, { timeout: 20_000 }).toBe(1);
+	await quick(crew[1], 7);
+	const card = hq.getByTestId('conflict').filter({ hasText: '136' });
+	await expect(card).toContainText('Väntar på kontrollansvarig', { timeout: 30_000 });
+	await expect(conflictBanner(lea)).toBeVisible({ timeout: 30_000 });
+	await say(hq, 'Två rapporter skiljer sig. Ledningen ser konflikten, men den väntar på kontrollansvarig.');
+	await say(lea, 'Lea får veta det direkt, även om ingen av rapporterna är Leas.');
+	await tap(lea, conflictBanner(lea), 1000);
+	await say(lea, 'Lea jämför rapporterna och frågar de två.');
+	await tap(lea, lea.getByRole('radio', { name: /^Anna/ }), 900);
+	await tap(lea, lea.getByRole('button', { name: 'Använd den här rapporten' }), 700);
+	await expect(lea.getByTestId('lead-result')).toContainText('Rapporten används.');
+	await say(lea, 'Avgjort på plats.');
+	await expect(card).toHaveCount(0, { timeout: 20_000 });
+	await say(hq, 'Konflikten försvinner hos ledningen, som aldrig behövde göra något.', 600);
+
+	await hq.goto(`/admin/${SLUG}/patrol/136`);
+	await expect(hq.getByTestId('timeline')).toContainText('kontrollansvarig', { ignoreCase: true });
+	await hq.getByTestId('timeline').scrollIntoViewIfNeeded();
+	await say(hq, 'Historiken visar vem som avgjorde. Ledningen kan alltid ändra beslutet.', 1200);
+	await hush(hq);
+	await hush(lea);
+	await pause(hq, 500);
+});
+
+test('08 rollen och larmet', async ({ browser }) => {
+	await noConflicts([128, 136]);
+	const { page: hq } = await actor(browser, 'demo-08-hq', DESK5);
+	const crew = await Promise.all([0, 1].map(async () => (await browser.newContext({ viewport: PHONE, baseURL: BASE, locale: 'sv-SE' })).newPage()));
+	open.push(...crew.map((p) => p.context()));
+	const [st] = await sql`select id from station where competition_id = ${await compId()} and name = ${CONFLICT_STATION}`;
+	await loginHq(hq, `invites?s=${st.id}`);
+	await hq.getByRole('button', { name: 'Skapa inbjudan' }).click();
+	const link = await hq.locator('#invlink').inputValue();
+	await joined(crew[0], 'Anna', false, link);
+	await joined(crew[1], 'Erik', false, link);
+	await hq.goto(`/admin/${SLUG}/live`);
+	await hq.waitForLoadState('networkidle').catch(() => undefined);
+	await together(hq);
+	await say(hq, 'Ledningscentralen. Kontrollen Första hjälpen har ingen kontrollansvarig.');
+	for (const [p, points] of [
+		[crew[0], 12],
+		[crew[1], 7]
+	] as const) {
+		await p.goto(`/f/${SLUG}/score/136`);
+		await p.getByRole('button', { name: String(points), exact: true }).click();
+		await p.getByRole('button', { name: 'Stil 2' }).click();
+		await p.locator('button.save').click();
+		await expect
+			.poll(async () => (await sql`select 1 from report r join device d on d.id = r.device_id where d.revoked_at is null`).length, { timeout: 20_000 })
+			.toBeGreaterThan(p === crew[0] ? 0 : 1);
+	}
+	const alarm = hq.locator('.alarm.conflict');
+	await expect(alarm).toHaveCount(1, { timeout: 30_000 });
+	await alarm.scrollIntoViewIfNeeded();
+	await say(hq, 'Två rapporter skiljer sig, och ingen på plats kan avgöra: larmet kommer direkt.', 600);
+	await hq.goto(`/admin/${SLUG}/invites?s=${st.id}`);
+	const give = hq.getByRole('button', { name: 'Gör till kontrollansvarig: Anna' });
+	await give.scrollIntoViewIfNeeded();
+	await say(hq, 'Ledningen ger rollen till en telefon som redan är med. Ingen ny kod behövs.');
+	await tap(hq, give, 900);
+	await expect(hq.getByRole('button', { name: 'Ta bort rollen kontrollansvarig från Anna' })).toBeVisible();
+	await say(hq, 'Rollen gäller direkt, och kan tas bort lika snabbt.');
+	await hq.goto(`/admin/${SLUG}/conflicts`);
+	await expect(hq.getByTestId('conflict')).toContainText('Väntar på kontrollansvarig');
+	await say(hq, 'Nu väntar konflikten på Anna. Larmet kommer om den är öppen i 15 minuter.', 600);
+	await hq.goto(`/admin/${SLUG}/invites?s=${st.id}&kod=lead`);
+	await say(hq, 'Den som ska vara kontrollansvarig från början får en egen kod.');
+	await tap(hq, hq.getByRole('button', { name: 'Skapa kod för kontrollansvarig' }), 900);
+	await expect(hq.locator('#invlink')).toBeVisible();
+	await say(hq, 'Den skrivs ut på ett eget papper, skilt från den vanliga.', 1200);
+	await hush(hq);
+	await pause(hq, 500);
 });
