@@ -53,8 +53,8 @@ export const actions = {
 				comp.id,
 				rows.map((r, i) => {
 					const { patrolName, trackText, paid, ...rest } = r;
-					// An update never erases what the file does not say: no payment column keeps "Betald",
-					// an empty or unknown class keeps the patrol's class.
+					// An update never erases what the file does not say: without a column the field is absent
+					// (null for "Betald"), and an empty or unknown class keeps the patrol's class.
 					return { id: hits[i]?.id ?? null, values: { ...rest, name: patrolName, trackId: byName.get(trackText.toLowerCase()), paid: paid ?? undefined } };
 				})
 			);

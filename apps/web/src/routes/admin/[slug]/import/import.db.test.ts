@@ -5,7 +5,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildImport, guessColumns, parseCsv } from '@scouttavling/domain';
 import { databaseReady, databaseUrl } from '#lib/server/testing/dbTestEnv.ts';
-import { payloadRow } from './validate.ts';
+import { fieldsInFile, payloadRow } from './validate.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -49,7 +49,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 	async function importCsv(csv: string) {
 		const table = parseCsv(csv);
 		const columns = guessColumns(table);
-		const rows = buildImport(table, columns, ['Spårare']).rows.map((r) => payloadRow(r));
+		const rows = buildImport(table, columns, ['Spårare']).rows.map((r) => payloadRow(r, fieldsInFile(columns)));
 		const url = `http://localhost/admin/${comp.slug}/import`;
 		const res = await actions.commit({
 			params: { slug: comp.slug },
@@ -105,5 +105,29 @@ describe.skipIf(!ok)('import (database)', async () => {
 			paidAt: null
 		});
 		expect((await members()).map((m) => m.firstName)).toEqual(['Cleo']);
+	});
+
+	it('a file without a column for something leaves that as it is on patrols that exist', async () => {
+		await importCsv(FILE);
+		const [before, scouts] = [await patrols(), await members()];
+		expect(await importCsv('Patrullnamn\nEkorrarna\nVargarna')).toMatchObject({ created: 0, updated: 2, members: 3 });
+		expect(await patrols()).toEqual(before);
+		expect(await members()).toEqual(scouts);
+	});
+
+	it('and changes only what it has columns for', async () => {
+		await importCsv(FILE);
+		const [before, scouts] = [await patrols(), await members()];
+		await importCsv('Patrullnamn;Mobil\nEkorrarna;070-999 88 77');
+		expect(await patrols()).toEqual([{ ...before[0], contactPhone: '070-999 88 77' }, before[1]]);
+		await importCsv('Patrullnamn;Medlemmar\nVargarna;"Cleo Påhittad\nDan Påhittad"');
+		expect(await patrols()).toEqual([{ ...before[0], contactPhone: '070-999 88 77' }, before[1]]);
+		expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Bo', 'Cleo', 'Dan']);
+		expect((await members()).slice(0, 3)).toEqual(scouts);
+	});
+
+	it('a new patrol from a file with only names gets the usual empty values', async () => {
+		expect(await importCsv('Patrullnamn\nNykomlingarna')).toEqual({ imported: 1, created: 1, updated: 0, linked: 0, members: 0 });
+		expect((await patrols())[0]).toMatchObject({ number: 101, troop: '', trackId: null, contactName: null, contactPhone: null, paid: false });
 	});
 });

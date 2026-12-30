@@ -1,4 +1,4 @@
-import type { ImportRow } from '@scouttavling/domain';
+import type { ColumnGuess, ImportRow, TargetField } from '@scouttavling/domain';
 import * as v from 'valibot';
 
 /**
@@ -24,13 +24,14 @@ export const ImportMemberSchema = v.strictObject({
 export const ImportRowSchema = v.strictObject({
 	patrolName: v.pipe(text(80), v.minLength(1, 'Patrullnamn saknas')),
 	trackText: text(80),
-	troop: text(120),
-	contactName: text(120),
+	// Left out = the file has no such column: an update then keeps what the patrol has.
+	troop: v.optional(text(120)),
+	contactName: v.optional(text(120)),
 	// Phones are checked by shape instead (10 digits look like a short personnummer).
-	contactPhone: v.pipe(v.string(), v.trim(), v.maxLength(40), v.regex(/^[\d +()-]*$/, 'Ogiltigt telefonnummer')),
-	contactEmail: v.union([v.literal(''), v.pipe(v.string(), v.trim(), v.maxLength(160), v.email())]),
-	contactMemberNo: v.pipe(v.string(), v.regex(/^\d{0,10}$/, 'Ogiltigt medlemsnummer')),
-	members: v.pipe(v.array(ImportMemberSchema), v.maxLength(30)),
+	contactPhone: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(40), v.regex(/^[\d +()-]*$/, 'Ogiltigt telefonnummer'))),
+	contactEmail: v.optional(v.union([v.literal(''), v.pipe(v.string(), v.trim(), v.maxLength(160), v.email())])),
+	contactMemberNo: v.optional(v.pipe(v.string(), v.regex(/^\d{0,10}$/, 'Ogiltigt medlemsnummer'))),
+	members: v.optional(v.pipe(v.array(ImportMemberSchema), v.maxLength(30))),
 	paid: v.nullable(v.boolean())
 });
 
@@ -46,17 +47,27 @@ export type ImportPayloadRow = v.InferOutput<typeof ImportRowSchema>;
 const PHONE_OK = /^[\d +()-]*$/;
 const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** One reviewed row as the browser sends it: allow-listed fields only. */
-export function payloadRow(r: ImportRow): v.InferInput<typeof ImportRowSchema> {
+/** The fields the file has a column for, as mapped by the organiser. */
+export const fieldsInFile = (columns: ColumnGuess[]): Set<TargetField> => new Set(columns.filter((c) => !c.sensitive).map((c) => c.field));
+
+/**
+ * One reviewed row as the browser sends it: allow-listed fields only. Fields the file has no column
+ * for are left out, so that importing again doesn't erase them.
+ */
+export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): v.InferInput<typeof ImportRowSchema> {
+	const ifInFile = <T>(field: TargetField, value: T) => (inFile.has(field) ? value : undefined);
 	return {
 		patrolName: r.patrolName.trim(),
 		trackText: r.trackText.trim(),
-		troop: r.troop.trim(),
-		contactName: r.contactName.trim(),
-		contactPhone: PHONE_OK.test(r.contactPhone) ? r.contactPhone : '',
-		contactEmail: EMAIL_OK.test(r.contactEmail) ? r.contactEmail : '',
-		contactMemberNo: r.contactMemberNo.slice(0, 10),
-		members: r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText })),
+		troop: ifInFile('troop', r.troop.trim()),
+		contactName: ifInFile('contactName', r.contactName.trim()),
+		contactPhone: ifInFile('contactPhone', PHONE_OK.test(r.contactPhone) ? r.contactPhone : ''),
+		contactEmail: ifInFile('contactEmail', EMAIL_OK.test(r.contactEmail) ? r.contactEmail : ''),
+		contactMemberNo: ifInFile('contactMemberNo', r.contactMemberNo.slice(0, 10)),
+		members: ifInFile(
+			'members',
+			r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText }))
+		),
 		paid: r.paid
 	};
 }
@@ -100,7 +111,7 @@ export function matchExisting<E extends { id: string; name: string; troop: strin
 		const both = same.find((e) => e.contactMemberNo === row.contactMemberNo);
 		if (both) return both;
 	}
-	const troop = norm(row.troop);
+	const troop = norm(row.troop ?? '');
 	const withTroop = same.filter((e) => norm(e.troop) === troop);
 	if (withTroop.length === 1) return withTroop[0];
 	if (same.length === 1 && (!troop || !norm(same[0].troop))) return same[0];
