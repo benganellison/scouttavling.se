@@ -591,7 +591,7 @@ test.describe('a conflict between two phones', () => {
 			});
 		}, SLUG);
 
-	test('a banner that comes while a score is entered takes neither focus nor entries; three phones, and what HQ sees when the first withdraws', async () => {
+	test('a conflict that comes while a score is entered moves nothing, and the banner is there afterwards; three phones, and what HQ sees when the first withdraws', async () => {
 		test.setTimeout(180_000);
 		await clearScores([136], STATION);
 		await cia.goto(`/f/${SLUG}`);
@@ -605,13 +605,24 @@ test.describe('a conflict between two phones', () => {
 		const note = anna.getByLabel('Anteckning');
 		await note.fill('Halvvägs');
 		await expect(banner(anna)).toBeEmpty();
+		const pad = anna.getByRole('button', { name: '17', exact: true });
+		const before = await pad.boundingBox();
+		const told = anna.waitForResponse(async (res) => res.url().includes('/snapshot') && !!(await res.json().catch(() => null))?.conflicts?.length, {
+			timeout: 40_000
+		});
 		await scoreK6(erik, 136, 7, 2);
 		await done(erik);
-		await expect(banner(anna)).toContainText('Konflikt om 136 ', { timeout: 30_000 });
+		await told;
+		await anna.waitForTimeout(1000); // the phone knows now: time to store and show it
+		await expect(banner(anna)).toBeEmpty();
+		expect(await pad.boundingBox()).toEqual(before);
 		await expect(note).toBeFocused();
 		await expect(note).toHaveValue('Halvvägs');
 		await expect(anna.getByRole('button', { name: '17', exact: true })).toHaveAttribute('aria-pressed', 'true');
 		await expect(anna).toHaveURL(/\/score\/128$/);
+		await anna.getByRole('link', { name: 'Tillbaka' }).click();
+		await expect(banner(anna)).toContainText('Konflikt om 136 ');
+		await anna.getByRole('link', { name: 'Stäng' }).click();
 
 		await scoreK6(cia, 136, 5, 2);
 		await done(cia);
