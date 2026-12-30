@@ -13,7 +13,8 @@ export default defineConfig({
 			// adapter-node 6 no longer reads ORIGIN at runtime: without this, the request origin is derived
 			// from the Host header with protocol "https", so plain-http deployments fail Kit's CSRF check.
 			// Set ORIGIN at BUILD time (e.g. `ORIGIN=http://localhost:5210 npx vite build`) when not behind TLS.
-			paths: { origin: process.env.ORIGIN || undefined },
+			// Not relative: the service worker opens any /f/** page offline with one saved page, whatever its depth.
+			paths: { origin: process.env.ORIGIN || undefined, relative: false },
 			// Registered only by the field app and the join page (#lib/field/registerSw.ts), not on public pages.
 			serviceWorker: { register: false },
 			// Content-Security-Policy on every page (docs/architecture/04 §5). SvelteKit adds a nonce or hash
