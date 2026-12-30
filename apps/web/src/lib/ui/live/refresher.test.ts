@@ -62,6 +62,49 @@ describe('refresher', () => {
 		expect(load).toHaveBeenCalledTimes(1);
 	});
 
+	it('tries again after a few seconds without contact at the time the server gave, until it succeeds', async () => {
+		reachable = false;
+		r.checkIn(1000);
+		await pass(12_000);
+		expect(load).not.toHaveBeenCalled();
+		reachable = true;
+		await pass(5000);
+		expect(load).toHaveBeenCalledTimes(1);
+		await pass(30_000);
+		expect(load).toHaveBeenCalledTimes(1);
+		// The same when the page is shown again without contact.
+		visible = reachable = false;
+		await pass(60_000);
+		visible = true;
+		r.shown();
+		await pass(1000);
+		reachable = true;
+		await pass(5000);
+		expect(load).toHaveBeenCalledTimes(2);
+	});
+
+	it('a new time from the server ends the tries for the old one', async () => {
+		reachable = false;
+		r.checkIn(1000);
+		await pass(3000);
+		r.checkIn(null);
+		reachable = true;
+		await pass(30_000);
+		expect(load).not.toHaveBeenCalled();
+		// Also when it comes while the answer about the contact is awaited.
+		let answer = (_: boolean) => {};
+		let asked = 0;
+		const slow = refresher({ load, visible: () => true, reachable: () => (asked++, new Promise((done) => (answer = done))) });
+		slow.start();
+		slow.checkIn(0);
+		await pass(1000);
+		slow.checkIn(null);
+		answer(false);
+		await pass(30_000);
+		slow.stop();
+		expect(asked).toBe(1);
+	});
+
 	it('is quiet after stop, also when it was waiting for an answer', async () => {
 		const late = vi.fn();
 		let answer = (_: boolean) => {};

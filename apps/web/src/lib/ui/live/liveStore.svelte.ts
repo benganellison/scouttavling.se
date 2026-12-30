@@ -36,7 +36,7 @@ export function keepFresh(slug: () => string, next: () => NextCheck | null) {
 		visible: () => document.visibilityState === 'visible',
 		// A load that fails replaces the whole page with an error: ask first.
 		reachable: () =>
-			fetch('/healthz', { cache: 'no-store' }).then(
+			fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(5000) }).then(
 				(res) => res.ok,
 				() => false
 			)
