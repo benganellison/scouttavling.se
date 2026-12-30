@@ -8,6 +8,7 @@ const GROUPS: Record<string, string> = {
 	'': 'Alla händelser',
 	'member.': 'Ägare och arrangörer',
 	'owner.': 'Ägarbyten (överlåtet, ersatt)',
+	'lead.': 'Kontrollansvariga (roll given eller borttagen)',
 	'competition.': 'Tävlingar (avstängning, personuppgifter)',
 	'user.': 'Användare (avstängning)',
 	'access.': 'Tillfällig åtkomst',

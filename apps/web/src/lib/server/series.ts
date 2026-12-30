@@ -173,8 +173,8 @@ export interface NextPlan {
 	days: { sort: number; name: string; from: string; date: string }[];
 	registrationOpensOn: string | null;
 	registrationClosesOn: string | null;
-	/** `invites`: with the leads' own. */
-	counts: { stations: number; items: number; tracks: number; invites: number };
+	/** `invites`: with the leads' own, which are `leadInvites`. */
+	counts: { stations: number; items: number; tracks: number; invites: number; leadInvites: number };
 	/** An edition of that year already exists. */
 	existing: { slug: string; name: string } | null;
 }
@@ -234,7 +234,7 @@ export async function planNextEdition(source: CompRow): Promise<NextPlan> {
 			: [{ sort: 1, name: '', from: source.startDate, date: addDays(source.startDate, shift) }],
 		registrationOpensOn: shiftDate(source.registrationOpensOn, shift),
 		registrationClosesOn: shiftDate(source.registrationClosesOn, shift),
-		counts: { stations, items, tracks, invites: invites.size + leadInvites.size },
+		counts: { stations, items, tracks, invites: invites.size + leadInvites.size, leadInvites: leadInvites.size },
 		existing
 	};
 }

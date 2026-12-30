@@ -12,7 +12,7 @@
 
 <div class="print-root">
 	<PrintBar back="/admin/{data.competition.slug}/print" title="Kontrollskyltar" meta="{data.signs.length} sidor · A4 stående" />
-	{#if data.missing}
+	{#if data.missing && data.canManage}
 		<form method="POST" action="?/createMissing" class="print-empty no-print stack" use:enhance>
 			<strong>{data.missing} kontroller saknar QR-kod för funktionärer.</strong>
 			<span class="muted">Skapa inbjudningar för dem så kommer QR-koden med på skylten.</span>

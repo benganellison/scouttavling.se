@@ -49,8 +49,8 @@ export async function rotateInvite(tx: Tx, comp: { id: string; patrolCodeKey: st
 		.update(schema.invite)
 		.set({ revokedAt: new Date() })
 		.where(and(eq(schema.invite.competitionId, comp.id), target, isNull(schema.invite.revokedAt)));
-	// Its phones are no leads any more: a conflict may alarm HQ now.
-	if (lead && prev) await recordChange(tx, comp.id, 'device', null);
+	// Its phones are out, and leads among them no leads any more: a conflict may alarm HQ now.
+	if (stationId && prev) await recordChange(tx, comp.id, 'device', null);
 	const secret = randomToken(16);
 	const [row] = await tx
 		.insert(schema.invite)

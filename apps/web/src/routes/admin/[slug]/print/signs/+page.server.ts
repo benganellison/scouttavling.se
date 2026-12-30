@@ -5,7 +5,7 @@ import { loadStations } from '#lib/server/prep.ts';
 import { activeInvites, decryptSecret, inviteUrl, publicOrigin, qrSvg, rotateInvite } from '#lib/server/invites.ts';
 
 export async function load(event) {
-	const { comp } = await requireCompetition(event, event.params.slug);
+	const { comp, roles } = await requireCompetition(event, event.params.slug);
 	const { stations } = await loadStations(comp.id);
 	const invites = await activeInvites(comp.id);
 	const origin = publicOrigin(event.url);
@@ -16,7 +16,13 @@ export async function load(event) {
 			return { id: s.id, code: s.code, name: s.name, qr: secret ? await qrSvg(inviteUrl(origin, secret), { margin: 0 }) : null };
 		})
 	);
-	return { competition: { slug: comp.slug, name: comp.name }, branding: await loadBranding(comp), signs, missing: signs.filter((s) => !s.qr).length };
+	return {
+		competition: { slug: comp.slug, name: comp.name },
+		branding: await loadBranding(comp),
+		signs,
+		missing: signs.filter((s) => !s.qr).length,
+		canManage: roles.includes('owner') || roles.includes('organiser')
+	};
 }
 
 export const actions = {

@@ -293,6 +293,7 @@ Implementation:
 | QR stickers | Configurable label grid (mm, cols/rows, margins) | HTML print; settings per organisation (server), not just localStorage |
 | Station signs (control flag + number + name) | A4 landscape | HTML print |
 | Volunteer invite QR sheets | A4, one per station | HTML print. Tokens are minted at print time, and the sheet is marked "Hemlig – ger åtkomst" |
+| Station leads' QR sheets | A4, one per station | HTML print, a page of its own (`/print/leads`) marked "Kontrollansvarig – sätt inte upp på kontrollen". Never on the station signs |
 | Start lists / distribution | A4 | HTML print |
 | Results / diplomas archive | PDF | Browser "Save as PDF" in v1. Later, optionally, the separate `pdf-renderer` container renders the same print route with headless Chromium for email (02 §8). |
 

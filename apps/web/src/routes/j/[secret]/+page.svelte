@@ -64,6 +64,11 @@
 			<h1>
 				{#if inv.station}{inv.station.code} · {inv.station.name}{:else}Start &amp; mål{/if}
 			</h1>
+			{#if inv.lead}
+				<p class="lead">
+					<strong>Du går med som kontrollansvarig.</strong> Du rapporterar som alla andra, och kan också avgöra konflikter och rätta poäng på kontrollen.
+				</p>
+			{/if}
 		</div>
 
 		{#if inv.station}
@@ -133,6 +138,15 @@
 		font-size: 36px;
 		font-weight: 800;
 		line-height: 1.05;
+	}
+	.lead {
+		margin: 6px 0 0;
+		padding: 12px 16px;
+		border-left: 5px solid var(--brand);
+		border-radius: var(--r-sm);
+		background: var(--ok-tint);
+		font-size: 16px;
+		line-height: 1.4;
 	}
 	.rules {
 		background: var(--surface);

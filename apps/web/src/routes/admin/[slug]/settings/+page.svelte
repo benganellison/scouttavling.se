@@ -381,7 +381,8 @@
 	<section class="card sec" id="logg" aria-labelledby="h-audit">
 		<h2 id="h-audit">Händelselogg</h2>
 		<p class="muted lead">
-			Ändringar av ägare och arrangörer, borttagning av personuppgifter och allt plattformsadministratören gör med tävlingen. Loggen kan inte ändras.
+			Ändringar av ägare, arrangörer och kontrollansvariga, borttagning av personuppgifter och allt plattformsadministratören gör med tävlingen. Loggen kan inte
+			ändras.
 		</p>
 		{#if data.notices.length}
 			<div class="notices" data-testid="access-notices">
