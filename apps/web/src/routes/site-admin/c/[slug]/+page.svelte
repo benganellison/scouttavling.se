@@ -49,7 +49,13 @@
 		</div>
 		<div>
 			<dt>Personuppgifter kvar</dt>
-			<dd>{c.anonymised ? 'Nej' : `${data.personalDataLeft} patruller`}</dd>
+			<dd>
+				{c.anonymised
+					? 'Nej'
+					: !data.personalDataLeft.patrols && data.personalDataLeft.other
+						? 'Bara om funktionärer eller arrangörer'
+						: `${data.personalDataLeft.patrols} patruller`}
+			</dd>
 		</div>
 	</dl>
 </header>

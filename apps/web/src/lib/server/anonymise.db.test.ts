@@ -1,6 +1,7 @@
 /**
  * Integration test against the real dev/CI database: rank → "Ta bort personuppgifter" → rank,
- * the results must be deep-equal, and no personal data may remain in any affected table.
+ * the results must be deep-equal, and no personal data may remain in any affected table. The check, the
+ * site admin's overdue list and the export are held to the same data, as a whole and one item at a time.
  * Skipped when no database is reachable (the plain unit-test CI job has none; the UAT job runs it).
  * All data is invented and removed afterwards.
  */
@@ -16,9 +17,11 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { anonymiseCompetition, personalDataLeft, archivedLinkTarget } = await import('./anonymise.ts');
+	const { personalDataExport } = await import('./personalDataExport.ts');
+	const { personalDataOverdue } = await import('./siteAdmin.ts');
 	const { setNote } = await import('./reports.ts');
 	const { computeResults, loadResultsInput } = await import('./results.ts');
-	const { eq, inArray } = await import('drizzle-orm');
+	const { and, eq, inArray } = await import('drizzle-orm');
 	const { createHash, randomBytes } = await import('node:crypto');
 	const sha = (t: string) => createHash('sha256').update(t).digest('base64url');
 	const slug = `anon-test-${randomBytes(4).toString('hex')}`;
@@ -26,9 +29,17 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	const followToken = randomBytes(16).toString('base64url');
 	let compId = '';
 	const userIds: string[] = [];
+	const compIds: string[] = [];
+	const overdue = async (of: string) => (await personalDataOverdue()).find((r) => r.slug === of);
+	const logged = (competitionId: string) =>
+		db
+			.select()
+			.from(schema.auditLog)
+			.where(and(eq(schema.auditLog.competitionId, competitionId), eq(schema.auditLog.action, 'competition.anonymise')));
 
 	afterAll(async () => {
-		if (compId) await db.delete(schema.competition).where(eq(schema.competition.id, compId));
+		if (compId) compIds.push(compId);
+		if (compIds.length) await db.delete(schema.competition).where(inArray(schema.competition.id, compIds));
 		if (userIds.length) await db.delete(schema.appUser).where(inArray(schema.appUser.id, userIds));
 	});
 
@@ -252,15 +263,34 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			uploadedBy: helper.id
 		});
 
-		expect(await personalDataLeft(comp.id)).toBe(6);
+		expect(await personalDataLeft(comp.id)).toEqual({ patrols: 6, other: true });
+		expect(await overdue(slug)).toMatchObject({ patrols: 6, owners: 'Ägare Påhittad' });
+		const file = JSON.stringify(await personalDataExport(comp.id));
+		for (const said of [
+			'Scout',
+			'p@example.org',
+			'070-1',
+			'070-2',
+			'070-3',
+			'Volontär Påhittad',
+			'Hjälpare Påhittad',
+			comment,
+			'Ångrat av',
+			'Poängen är rättad.'
+		])
+			expect(file).toContain(said);
+		for (const hidden of [manageToken, followToken, sha(manageToken), sha(followToken), sha(slug), '"enc"', 'publicJwk', 'kty'])
+			expect(file).not.toContain(hidden);
 		const before = computeResults(await loadResultsInput(comp));
 		expect(before.flatMap((t) => t.rows).some((r) => r.tied)).toBe(true);
 
-		await anonymiseCompetition(comp.id);
+		await anonymiseCompetition(comp.id, { kind: 'user', userId: owner.id });
 
 		const after = computeResults(await loadResultsInput(comp));
 		expect(after).toEqual(before);
-		expect(await personalDataLeft(comp.id)).toBe(0);
+		expect(await personalDataLeft(comp.id)).toEqual({ patrols: 0, other: false });
+		expect(await overdue(slug)).toBeUndefined();
+		expect(await logged(comp.id)).toMatchObject([{ actorUserId: owner.id, details: { patrols: 6 } }]);
 
 		// Every affected table, queried directly.
 		const pids = patrols.map((p) => p.id);
@@ -322,6 +352,10 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		// No text column of the edition still holds an invented name.
 		const dump = JSON.stringify({ ps, scores, revs, conflict, cmd, sts, events });
 		expect(dump).not.toMatch(/Påhittad|example\.org/);
+		// The export has only the owner left, who keeps the account.
+		const { organisers, ...rest } = await personalDataExport(comp.id);
+		expect(organisers).toMatchObject([{ name: 'Ägare Påhittad', role: 'owner' }]);
+		expect(JSON.stringify(rest)).not.toMatch(/Påhittad|example\.org|070-/);
 		// Old links now point to the archived page.
 		expect(await archivedLinkTarget(manageToken)).toBe(`/arkiverad/${slug}`);
 		expect(await archivedLinkTarget(followToken)).toBe(`/arkiverad/${slug}`);
@@ -329,6 +363,245 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 
 	it('refuses an edition that is not closed', async () => {
 		await db.update(schema.competition).set({ status: 'live' }).where(eq(schema.competition.id, compId));
-		await expect(anonymiseCompetition(compId)).rejects.toThrow(/avslutad/);
+		await expect(anonymiseCompetition(compId, { kind: 'user', userId: userIds[0] })).rejects.toThrow(/avslutad/);
+	});
+
+	// ---------- one item at a time ----------
+
+	/** A competition that ended long ago with a station, an item, a patrol and a score, and nothing personal but its owner. */
+	async function bare() {
+		const mark = randomBytes(4).toString('hex');
+		const [comp] = await db
+			.insert(schema.competition)
+			.values({ slug: `anon-bare-${mark}`, name: 'Bar tävling', startDate: '2026-05-16', endDate: '2026-05-16', status: 'closed', patrolCodeKey: `key-${mark}` })
+			.returning();
+		compIds.push(comp.id);
+		const [owner, helper] = await db
+			.insert(schema.appUser)
+			.values([
+				{ memberNo: `t-${mark}-1`, name: 'Ägare Påhittad' },
+				{ memberNo: `t-${mark}-2`, name: 'Hjälpare Påhittad' }
+			])
+			.returning();
+		userIds.push(owner.id, helper.id);
+		await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: owner.id, role: 'owner' });
+		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 1, name: 'Knopar' }).returning();
+		const [item] = await db.insert(schema.scoreItem).values({ stationId: station.id, sort: 1, name: 'Råbandsknop', mode: 'RANGE' }).returning();
+		const [patrol] = await db.insert(schema.patrol).values({ competitionId: comp.id, number: 101, name: 'Lommarna' }).returning();
+		const [score] = await db
+			.insert(schema.score)
+			.values({ competitionId: comp.id, patrolId: patrol.id, itemId: item.id, points: 7, raw: { value: 7, style: null }, origin: 'admin' })
+			.returning();
+		const invite = async () =>
+			(
+				await db
+					.insert(schema.invite)
+					.values({ competitionId: comp.id, role: 'station_volunteer', stationId: station.id, secretHash: `hash-${mark}`, secretEnc: `enc-${mark}` })
+					.returning()
+			)[0];
+		return { comp, owner, helper, station, item, patrol, score, invite, mark, actor: { kind: 'user' as const, userId: owner.id } };
+	}
+	type Bare = Awaited<ReturnType<typeof bare>>;
+	const device = async (b: Bare) =>
+		(
+			await db
+				.insert(schema.device)
+				.values({
+					competitionId: b.comp.id,
+					inviteId: (await b.invite()).id,
+					role: 'station_volunteer',
+					stationIds: [b.station.id],
+					displayName: 'Volontär Påhittad',
+					publicJwk: { kty: 'EC', x: `jwk-${b.mark}` }
+				})
+				.returning()
+		)[0];
+
+	/** What the spec says the check covers: how to add it, how many patrols it counts for, and what the export then says. */
+	const ITEMS: Record<string, { add: (b: Bare) => Promise<unknown>; patrols?: number; exported: unknown }> = {
+		"a contact's name": {
+			add: (b) => db.update(schema.patrol).set({ contactName: 'Förälder Påhittad' }).where(eq(schema.patrol.id, b.patrol.id)),
+			patrols: 1,
+			exported: { patrols: [{ number: 101, contact: { name: 'Förälder Påhittad' } }] }
+		},
+		"a contact's member number": {
+			add: (b) => db.update(schema.patrol).set({ contactMemberNo: '4711' }).where(eq(schema.patrol.id, b.patrol.id)),
+			patrols: 1,
+			exported: { patrols: [{ contact: { memberNo: '4711' } }] }
+		},
+		'an encrypted follow link': {
+			add: (b) =>
+				db
+					.update(schema.patrol)
+					.set({ followTokenEnc: `enc-${b.mark}` })
+					.where(eq(schema.patrol.id, b.patrol.id)),
+			patrols: 1,
+			exported: {}
+		},
+		'a member': {
+			add: (b) => db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad' }),
+			patrols: 1,
+			exported: { patrols: [{ members: [{ firstName: 'Scout', lastName: 'Påhittad', troop: '' }] }] }
+		},
+		"a volunteer's phone": { add: device, exported: { volunteers: [{ name: 'Volontär Påhittad', stations: ['Knopar'], stationLead: false }] } },
+		"a volunteer's report with a comment": {
+			add: async (b) =>
+				db.insert(schema.report).values({
+					competitionId: b.comp.id,
+					patrolId: b.patrol.id,
+					itemId: b.item.id,
+					deviceId: (await device(b)).id,
+					points: 7,
+					raw: { value: 7, style: null },
+					note: 'Hanna Påhittad mådde dåligt',
+					reportedAt: new Date()
+				}),
+			exported: {
+				reports: [{ patrol: 101, station: 'Knopar', item: 'Råbandsknop', volunteer: 'Volontär Påhittad', points: 7, comment: 'Hanna Påhittad mådde dåligt' }]
+			}
+		},
+		'a message': {
+			add: (b) => db.insert(schema.message).values({ competitionId: b.comp.id, title: 'Hej', body: 'Ring Hjälpare', createdBy: b.helper.id }),
+			exported: { messages: [{ title: 'Hej', body: 'Ring Hjälpare', sentBy: 'Hjälpare Påhittad' }] }
+		},
+		'a message that was read': {
+			add: async (b) => {
+				const [m] = await db.insert(schema.message).values({ competitionId: b.comp.id, title: 'Hej', body: 'Regn' }).returning();
+				await db.insert(schema.messageRead).values({ messageId: m.id, deviceId: (await device(b)).id });
+			},
+			exported: { messageReads: [{ message: 'Hej', volunteer: 'Volontär Påhittad' }] }
+		},
+		'an invite': { add: (b) => b.invite(), exported: {} },
+		'a station contact': {
+			add: (b) => db.update(schema.station).set({ contactPhone: '070-2' }).where(eq(schema.station.id, b.station.id)),
+			exported: { stationContacts: [{ station: 'Knopar', name: null, phone: '070-2' }] }
+		},
+		'the HQ phone': {
+			add: (b) => db.update(schema.competition).set({ hqPhone: '070-1' }).where(eq(schema.competition.id, b.comp.id)),
+			exported: { competition: { hqPhone: '070-1' } }
+		},
+		'a note on a score': {
+			add: (b) => db.update(schema.score).set({ note: 'Rättad av Hjälpare' }).where(eq(schema.score.id, b.score.id)),
+			exported: { scores: [{ patrol: 101, item: 'Råbandsknop', points: 7, comment: 'Rättad av Hjälpare' }] }
+		},
+		'a reason and a name in the history': {
+			add: (b) =>
+				db.insert(schema.scoreRevision).values({
+					scoreId: b.score.id,
+					version: 1,
+					points: 7,
+					stylePoints: 0,
+					state: 'active',
+					origin: 'admin',
+					userId: b.helper.id,
+					reason: 'Enligt Hjälpare'
+				}),
+			exported: { scoreHistory: [{ patrol: 101, station: 'Knopar', by: 'Hjälpare Påhittad', reason: 'Enligt Hjälpare' }] }
+		},
+		'a name in a parked report': {
+			add: (b) =>
+				db.insert(schema.scoreConflict).values({
+					competitionId: b.comp.id,
+					patrolId: b.patrol.id,
+					itemId: b.item.id,
+					existing: {},
+					incoming: { points: 6, deviceName: 'Volontär Påhittad' },
+					kind: 'quarantine'
+				}),
+			exported: { parkedReports: [{ patrol: 101, incoming: { points: 6, deviceName: 'Volontär Påhittad' } }] }
+		},
+		'who decided a conflict': {
+			add: (b) =>
+				db
+					.insert(schema.conflict)
+					.values({ competitionId: b.comp.id, patrolId: b.patrol.id, stationId: b.station.id, status: 'resolved', resolvedBy: b.helper.id }),
+			exported: { conflicts: [{ patrol: 101, station: 'Knopar', decidedBy: 'Hjälpare Påhittad' }] }
+		},
+		'who changed a status': {
+			add: (b) => db.insert(schema.statusEvent).values({ patrolId: b.patrol.id, status: 'active', userId: b.helper.id }),
+			exported: { statusChanges: [{ patrol: 101, status: 'active', by: 'Hjälpare Påhittad' }] }
+		},
+		// Quarantine parks no comment: it is only in what the phone sent.
+		'a comment in quarantine': {
+			add: (b) =>
+				db.insert(schema.command).values({
+					id: crypto.randomUUID(),
+					competitionId: b.comp.id,
+					type: 'SetNote',
+					payload: { type: 'SetNote', prev: `prev-${b.mark}`, payload: { patrolId: b.patrol.id, itemId: b.item.id, note: 'Elsa Påhittad grät' } },
+					result: 'quarantined'
+				}),
+			exported: { commands: [{ type: 'SetNote', result: 'quarantined', sent: { payload: { patrolId: 101, note: 'Elsa Påhittad grät' } } }] }
+		},
+		'another organiser': {
+			add: (b) => db.insert(schema.competitionMember).values({ competitionId: b.comp.id, userId: b.helper.id, role: 'organiser' }),
+			exported: { organisers: expect.arrayContaining([expect.objectContaining({ name: 'Hjälpare Påhittad', role: 'organiser' })]) }
+		},
+		'who uploaded an image': {
+			add: (b) =>
+				db.insert(schema.asset).values({
+					competitionId: b.comp.id,
+					kind: 'cover',
+					mime: 'image/png',
+					size: 1,
+					width: 1,
+					height: 1,
+					sha256: `sha-${b.mark}`,
+					data: new Uint8Array([1]),
+					uploadedBy: b.helper.id
+				}),
+			exported: { images: [{ kind: 'cover', uploadedBy: 'Hjälpare Påhittad' }] }
+		}
+	};
+
+	it.each(Object.entries(ITEMS))('finds, lists, exports and removes %s when nothing else is left', async (_name, { add, patrols = 0, exported }) => {
+		const b = await bare();
+		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
+		expect(await overdue(b.comp.slug)).toBeUndefined();
+
+		await add(b);
+		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols, other: patrols === 0 });
+		expect(await overdue(b.comp.slug)).toMatchObject({ patrols, owners: 'Ägare Påhittad' });
+		const file = JSON.parse(JSON.stringify(await personalDataExport(b.comp.id)));
+		expect(file).toMatchObject(exported as object);
+		// Nothing that opens a link or signs a command.
+		expect(JSON.stringify(file)).not.toMatch(new RegExp(`(key|hash|enc|jwk|prev|sha)-${b.mark}`));
+
+		await anonymiseCompetition(b.comp.id, b.actor);
+		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
+		expect(await overdue(b.comp.slug)).toBeUndefined();
+	});
+
+	it('does not count the owners, and exports them all the same', async () => {
+		const b = await bare();
+		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
+		const { organisers } = await personalDataExport(b.comp.id);
+		expect(organisers).toEqual([{ name: 'Ägare Påhittad', memberNo: `t-${b.mark}-1`, email: null, role: 'owner' }]);
+	});
+
+	it('can be run again: nothing happens when nothing is left, and new data is removed and logged', async () => {
+		const b = await bare();
+		await device(b);
+		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: true });
+		const row = async () => (await db.select().from(schema.competition).where(eq(schema.competition.id, b.comp.id)))[0];
+		const feed = () => db.select().from(schema.changeLog).where(eq(schema.changeLog.competitionId, b.comp.id));
+		const [first, fed] = [await row(), await feed()];
+
+		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: false });
+		expect(await row()).toEqual(first);
+		expect(await feed()).toEqual(fed);
+		expect(await logged(b.comp.id)).toHaveLength(1);
+
+		await db.insert(schema.message).values({ competitionId: b.comp.id, title: 'Hej', body: 'Från en säkerhetskopia' });
+		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: true });
+		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
+		expect(await logged(b.comp.id)).toHaveLength(2);
+	});
+
+	it('marks a competition as done, and logs it, also when there was nothing to remove', async () => {
+		const b = await bare();
+		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: true });
+		expect((await db.select().from(schema.competition).where(eq(schema.competition.id, b.comp.id)))[0].anonymisedAt).toBeInstanceOf(Date);
+		expect(await logged(b.comp.id)).toHaveLength(1);
 	});
 });

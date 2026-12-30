@@ -121,7 +121,7 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 
 		// Close and remove personal data: the same statistics remain, now public.
 		await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, comp.id));
-		await anonymiseCompetition(comp.id);
+		await anonymiseCompetition(comp.id, { kind: 'cli', userId: null, label: 'test' });
 		const closed = (await db.select().from(schema.competition).where(eq(schema.competition.id, comp.id)))[0];
 		const after = await loadStats(closed);
 		expect(after.stationsShown).toBe(true);

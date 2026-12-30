@@ -1,6 +1,6 @@
 # 05 · Competition series, yearly editions and removal of personal data
 
-Status: built in v0.1 (2026-10-25). Decided with the product owner. Code: `apps/web/src/lib/server/series.ts`, `anonymise.ts`, `assets.ts`, `assetStore.ts`, `#lib/brand/branding.ts`, `#lib/series/dates.ts`.
+Status: built in v0.1 (2026-10-25). Decided with the product owner. Code: `apps/web/src/lib/server/series.ts`, `anonymise.ts`, `personalData.ts`, `personalDataExport.ts`, `assets.ts`, `assetStore.ts`, `#lib/brand/branding.ts`, `#lib/series/dates.ts`.
 
 ## 1. Model
 
@@ -51,7 +51,7 @@ Series are part of the single `0000_initial.sql` (all migrations before the firs
 
 > **Manual only in v0.1.** Automatic removal 90 days after closing is decided and must be built before `1.0.0` ([ADR-0011](../adr/0011-personal-data-removed-after-90-days.md)). This section describes what exists today.
 
-Only on a **closed** edition, and only by its **owners** (organisers see who to ask, §1). Its overview shows a persistent reminder ("Personuppgifter finns kvar för N patruller – ta bort när resultaten är klara") until it is done. The confirm page lists what goes and what stays; the owner types the edition's name. **The app cannot take its own backup first** (the app container has no `pg_dump`, and dumps are an infrastructure concern), so the page states that it cannot be undone.
+Only on a **closed** edition, and only by its **owners** (organisers see who to ask, §1). Its overview shows a persistent reminder ("Personuppgifter finns kvar för N patruller – ta bort när resultaten är klara") until it is done; when no patrol has any left but there is other data, it says "Personuppgifter om funktionärer eller arrangörer finns kvar". The confirm page lists what goes and what stays; the owner types the edition's name. **The app cannot take its own backup first** (the app container has no `pg_dump`, and dumps are an infrastructure concern), so the page states that it cannot be undone.
 
 **Backups are part of the deletion routine.** Removal does not touch the scheduled server backups; the data in them disappears only when those backups rotate out. The confirm page says so. Retention today:
 
@@ -62,7 +62,9 @@ Only on a **closed** edition, and only by its **owners** (organisers see who to 
 
 So removed personal data is gone from every copy **at most ~8 weeks** after "Ta bort personuppgifter". A restore from an older backup brings it back: after a restore, run the removal again for every edition with `anonymised_at` set in the live database before the restore. Changing `BACKUP_KEEP`, `BACKUP_INTERVAL` or the restic policy changes this promise; update this table, the confirm page text and the privacy policy together.
 
-Implementation: `anonymiseCompetition()` in one transaction, which also writes an `audit_log` row (who, when, patrol count; ids only, 04 §10.3). A site admin can run it on the owners' behalf from `/site-admin` (closed editions only, typed confirmation and a reason). Integration test: `apps/web/src/lib/server/anonymise.db.test.ts` ranks, removes, ranks again (deep-equal) and queries every affected table. After removal `anonymised_at` is set and `requireCompetition` refuses every non-GET request (409).
+**One list.** What is personal, and how each item is removed, is listed once, in `apps/web/src/lib/server/personalData.ts`. Four things are worked out from it: "is any left?" (`personalDataLeft`), removal, the site admin's overdue list (`personalDataOverdue`) and the export (`personalDataExport.ts`, `/admin/<slug>/personuppgifter.json`). A new personal column is added there and in the table below. `personalData.test.ts` fails while any column in the schema is missing from the list, also in tables that are kept whole. Everything removal clears counts as data left. Owners' memberships and the audit log do not. The export has everything that says something about a person, and the owners; it never has link tokens, their hashes, invite secrets or phones' keys.
+
+Implementation: `anonymiseCompetition()` is the only entry point. It works in one transaction, which also writes an `audit_log` row (who, when, patrol count; ids only, 04 §10.3). Running it again when nothing is left changes nothing and logs nothing; if new data has come, for example from a restored backup, it is removed and logged again. A site admin can run it on the owners' behalf from `/site-admin` (closed editions only, typed confirmation and a reason). Integration test: `apps/web/src/lib/server/anonymise.db.test.ts` ranks, removes, ranks again (deep-equal) and queries every affected table, and takes each item on its own through the check, the overdue list, the export and removal. After removal `anonymised_at` is set and `requireCompetition` refuses every non-GET request (409).
 
 ### Every text/reference column that could identify a person
 
@@ -81,7 +83,7 @@ Implementation: `anonymiseCompetition()` in one transaction, which also writes a
 | `conflict.resolved_by / resolved_by_device` | **Nulled.** |
 | `score_conflict.existing / incoming` | Keys `deviceName, deviceId, userId, reason, note, by, name` **stripped**; `command_id` nulled. |
 | `status_event.device_id / user_id` | **Nulled.** |
-| `command.payload` → `{}`, `result_detail` → null, `device_id` → null | Ledger rows (id, type, result) kept. |
+| `command.payload` → `{}`, `result_detail` → null, `device_id` → null | Ledger rows (id, type, result, sequence number, times) kept. |
 | `competition_member` | **Deleted** except role `owner`. |
 | `station.contact_name / contact_phone` | **Nulled.** |
 | `competition.hq_phone` | **Nulled.** `registration_open` set false. |
@@ -90,6 +92,9 @@ Implementation: `anonymiseCompetition()` in one transaction, which also writes a
 | `change_log` (kind, entity id) | Kept: counts only, no personal data. |
 | `app_user`, `session` | Not per edition (organisers' own accounts); untouched. |
 | `competition.created_by`, `series.created_by` | Kept (the owner). |
+| `series_member` | Kept: the series lives on with its owners and organisers. |
+| `retired_link` | Kept: hash → edition only. |
+| `audit_log`, `site_admin_access`, `site_admin` | Kept: who operated the platform, and why. Ids and a reason that must not name participants (04 §10.3). |
 
 ## 5. Public archive
 
@@ -103,4 +108,4 @@ Implementation: `anonymiseCompetition()` in one transaction, which also writes a
 
 ## 6. Image storage
 
-Uploaded images stay in **Postgres** (`asset.data`, owner decision): a few logos and covers per edition or series, ≤2 MB each, so backups and restores stay one database dump. All reads and writes go through `#lib/server/assetStore.ts` (`saveAsset` / `readAsset` / `deleteAsset`, plus `listAssets`, `copyAssets`, `clearUploader`), so a switch to object storage touches that one file. **Threshold:** move to an S3-compatible bucket only if uploads grow a lot, e.g. user or protocol photos (hundreds of MB per event), or if the dump size starts to slow backups/restores.
+Uploaded images stay in **Postgres** (`asset.data`, owner decision): a few logos and covers per edition or series, ≤2 MB each, so backups and restores stay one database dump. All reads and writes go through `#lib/server/assetStore.ts` (`saveAsset` / `readAsset` / `deleteAsset`, plus `listAssets`, `copyAssets`), so a switch to object storage touches that one file. **Threshold:** move to an S3-compatible bucket only if uploads grow a lot, e.g. user or protocol photos (hundreds of MB per event), or if the dump size starts to slow backups/restores.
