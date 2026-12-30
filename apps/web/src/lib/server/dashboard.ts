@@ -1,6 +1,7 @@
 /* Ledningscentralen: key figures, station tiles, alarms and the report feed. */
 import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull, max } from 'drizzle-orm';
+import { expectedAtStations } from '@scouttavling/domain';
 import { db, schema, type CompRow } from './db/index.ts';
 import { latestSeq } from './changes.ts';
 import { leadDeed, openDecisions, quietWithdrawals } from './reports.ts';
@@ -101,7 +102,7 @@ export async function loadDashboard(comp: CompRow, now = Date.now()) {
 		doneBy.set(st, (doneBy.get(st) ?? new Set()).add(s.patrolId));
 	}
 	const tiles = stations.map((st) => {
-		const expected = patrols.filter((p) => p.status !== 'resigned' && stationAppliesTo(st, p.trackId)).length;
+		const expected = patrols.filter((p) => expectedAtStations(p.status) && stationAppliesTo(st, p.trackId)).length;
 		const done = doneBy.get(st.id)?.size ?? 0;
 		const devs = devices.filter((d) => d.stationIds.includes(st.id));
 		const last = devs.reduce<Date | null>((acc, d) => (d.lastSeenAt && (!acc || d.lastSeenAt > acc) ? d.lastSeenAt : acc), null);

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { deskScanNext, nextPatrolStatus, statusAfterUndo, type StatusFacts } from './index.ts';
+import {
+	deskScanNext,
+	expectedAtStations,
+	isRanked,
+	nextPatrolStatus,
+	owesFee,
+	statusAfterUndo,
+	statusesWhere,
+	takesSpot,
+	tookPart,
+	type PatrolStatusValue,
+	type StatusFacts
+} from './index.ts';
 
 // Two-day hajk: day 0 = Fredag (FS F1 F2 FM), day 1 = Lördag (LS L1 L2 LM).
 const f = (o: Partial<StatusFacts>): StatusFacts => ({ current: 'active', finishTrigger: false, stationDay: 0, dayCount: 2, campDay: null, ...o });
@@ -100,5 +112,22 @@ describe('deskScanNext', () => {
 	it('never changes I mål or Återbud', () => {
 		expect(deskScanNext({ current: 'finished', today: '2027-05-16', campDate: null, ...hajk })).toBeNull();
 		expect(deskScanNext({ current: 'resigned', today: '2027-05-15', campDate: null, ...hajk })).toBeNull();
+	});
+});
+
+describe('the questions about a patrol', () => {
+	const questions = { takesSpot, expectedAtStations, isRanked, owesFee, tookPart };
+	const yes = { takesSpot: true, expectedAtStations: true, isRanked: true, owesFee: true, tookPart: true };
+	const no = { takesSpot: false, expectedAtStations: false, isRanked: false, owesFee: false, tookPart: false };
+	const answers: Record<PatrolStatusValue, typeof yes> = { registered: yes, active: yes, camp: yes, finished: yes, resigned: no };
+
+	for (const [status, expected] of Object.entries(answers) as [PatrolStatusValue, typeof yes][]) {
+		it.each(Object.entries(expected) as [keyof typeof questions, boolean][])(`${status}: %s is %s`, (question, answer) => {
+			expect(questions[question](status)).toBe(answer);
+		});
+	}
+
+	it.each(Object.values(questions))('gives a database filter the statuses that answer yes: $name', (question) => {
+		expect(statusesWhere(question)).toEqual(['registered', 'active', 'camp', 'finished']);
 	});
 });

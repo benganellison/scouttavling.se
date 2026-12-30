@@ -308,6 +308,7 @@ The handler first verifies the grant and each command signature with `jose` (04 
    **Station leads** also get `lead`: every open conflict at their station with all reports and comments, as HQ sees it. It is there only while the phone is a lead, and that is how the phone knows. `scores[].decidedBy` says who decided, and `othersReported` (leads only) that another phone has reported the item. All of it is optional, so older apps and servers keep working.
 5. **Side effects** in the same transaction: a `RecordSighting` is implied by any score; an `AUTO_ON_SCAN` item is created on the first sighting at its station; a `ChangeLog` row is written and `pg_notify` is called (§3); the dashboard queue is updated.
 6. **Status commands** (`SetPatrolStatus`) use `status_version` the same way. The allowed transitions are ANMALD→PA_BANAN→I_MAL, any→ATERBUD and ATERBUD→ANMALD, plus admin-only reverse moves. A start-desk scan of a patrol that is already PA_BANAN is accepted as equivalent. A scan at the finish station sets I_MAL **only** when the competition is configured that way (finish desk vs. Mål station, 01 C10).
+   What a status means for the competition is five separate questions in the domain (`patrolStatus.ts`): `takesSpot`, `expectedAtStations`, `isRanked`, `owesFee` and `tookPart`. Code and database filters (`patrolsWhere`) ask these instead of comparing status values.
 
 A batch of 100 commands is about 100 short transactions, well under a second. Transactions stay short, as serverless databases expect.
 

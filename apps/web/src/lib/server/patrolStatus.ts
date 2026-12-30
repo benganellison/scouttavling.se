@@ -1,13 +1,20 @@
 /**
- * The one way to change a patrol's status (the rules for WHEN are in packages/domain patrolStatus.ts):
- * the patrol row, its status_event history (follow page, timeline) and the change feed. Called with
- * the patrol row already locked (lock order: patrol first, see scores.ts).
+ * Patrol status in the database. What a status means and WHEN it changes is decided in
+ * packages/domain patrolStatus.ts.
  */
-import type { PatrolStatusValue } from '@scouttavling/domain';
-import { eq } from 'drizzle-orm';
+import { statusesWhere, type PatrolStatusValue, type StatusQuestion } from '@scouttavling/domain';
+import { eq, inArray } from 'drizzle-orm';
 import { schema, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
 
+/** Database filter: patrols whose status answers yes to one of the domain's questions, e.g. `patrolsWhere(takesSpot)`. */
+export const patrolsWhere = (question: StatusQuestion) => inArray(schema.patrol.status, statusesWhere(question));
+
+/**
+ * The one way to change a patrol's status: the patrol row, its status_event history (follow page,
+ * timeline) and the change feed. Called with the patrol row already locked (lock order: patrol
+ * first, see scores.ts).
+ */
 export async function setPatrolStatus(
 	tx: Tx,
 	a: {

@@ -1,5 +1,5 @@
 import { loadBranding } from '#lib/server/assets.ts';
-import { selectableValues, styleValues } from '@scouttavling/domain';
+import { expectedAtStations, selectableValues, styleValues } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { itemDef } from '#lib/server/scores.ts';
 import { arrivalOrder, loadPatrols, loadStations, loadTracks, scoredItems, stationDoesTrack } from '#lib/server/prep.ts';
@@ -9,7 +9,7 @@ const ROWS_PER_PAGE = 16;
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
 	const [{ stations }, tracks, all] = await Promise.all([loadStations(comp.id), loadTracks(comp.id), loadPatrols(comp.id)]);
-	const patrols = all.filter((p) => p.status !== 'resigned');
+	const patrols = all.filter((p) => expectedAtStations(p.status));
 	const trackName = new Map(tracks.map((t) => [t.id, t.name]));
 	const distributed = patrols.some((p) => p.startStationId);
 

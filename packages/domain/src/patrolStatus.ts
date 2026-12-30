@@ -1,5 +1,7 @@
 /**
- * Patrol status rules applied when a score is accepted (one place for phone,
+ * What a patrol's status means (the five questions below), and how it changes.
+ *
+ * Status rules applied when a score is accepted (one place for phone,
  * HQ correction and paper entry). Pure: the caller loads the facts.
  *
  *  registered → active   any accepted score ("evidently out on the course")
@@ -17,6 +19,42 @@
 /** Every patrol status, in the order they are shown (lists, filters, the desk). The one definition. */
 export const PATROL_STATUSES = ['registered', 'active', 'camp', 'finished', 'resigned'] as const;
 export type PatrolStatusValue = (typeof PATROL_STATUSES)[number];
+
+/**
+ * What a patrol's status means for the competition. Five separate questions: ask the one you mean
+ * instead of comparing status values, so that one answer can change without the others.
+ */
+interface StatusAnswers {
+	takesSpot: boolean;
+	expectedAtStations: boolean;
+	ranked: boolean;
+	owesFee: boolean;
+	tookPart: boolean;
+}
+
+const ANSWERS: Record<PatrolStatusValue, StatusAnswers> = {
+	registered: { takesSpot: true, expectedAtStations: true, ranked: true, owesFee: true, tookPart: true },
+	active: { takesSpot: true, expectedAtStations: true, ranked: true, owesFee: true, tookPart: true },
+	camp: { takesSpot: true, expectedAtStations: true, ranked: true, owesFee: true, tookPart: true },
+	finished: { takesSpot: true, expectedAtStations: true, ranked: true, owesFee: true, tookPart: true },
+	resigned: { takesSpot: false, expectedAtStations: false, ranked: false, owesFee: false, tookPart: false }
+};
+
+export type StatusQuestion = (status: PatrolStatusValue) => boolean;
+
+/** Does it take one of the competition's spots (max patrols, patrols per class)? */
+export const takesSpot: StatusQuestion = (status) => ANSWERS[status].takesSpot;
+/** Should stations, start lists, score cards and protocols count on it coming? */
+export const expectedAtStations: StatusQuestion = (status) => ANSWERS[status].expectedAtStations;
+/** Is it in the results of its class? */
+export const isRanked: StatusQuestion = (status) => ANSWERS[status].ranked;
+/** Is the fee still due if it has not been paid? */
+export const owesFee: StatusQuestion = (status) => ANSWERS[status].owesFee;
+/** Does it count as one of the patrols that took part in the edition? */
+export const tookPart: StatusQuestion = (status) => ANSWERS[status].tookPart;
+
+/** The statuses that answer yes, for a database filter. */
+export const statusesWhere = (question: StatusQuestion): PatrolStatusValue[] => PATROL_STATUSES.filter(question);
 
 export interface StatusFacts {
 	current: PatrolStatusValue;

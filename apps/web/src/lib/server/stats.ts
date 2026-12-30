@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { histogram, maxPoints, perDate, stationTimes, summarize, type Bucket, type Summary } from '@scouttavling/domain';
+import { histogram, isRanked, maxPoints, owesFee, perDate, stationTimes, summarize, type Bucket, type Summary } from '@scouttavling/domain';
 import { db, schema, type CompRow } from './db/index.ts';
 import { itemDef } from './scores.ts';
 import { loadStations, stationAppliesTo, tracksOf } from './queries.ts';
@@ -118,8 +118,8 @@ export async function loadStats(comp: CompRow, opts: { internal?: boolean } = {}
 		resigned: list.filter((p) => p.status === 'resigned').length
 	});
 
-	// Points per patrol and station (sum over the station's items), withdrawn patrols left out like in the results.
-	const inPlay = new Map(patrols.filter((p) => p.status !== 'resigned').map((p) => [p.id, p]));
+	// Points per patrol and station (sum over the station's items), for the patrols that are ranked in the results.
+	const inPlay = new Map(patrols.filter((p) => isRanked(p.status)).map((p) => [p.id, p]));
 	const perStation = new Map<string, Map<string, { points: number; style: number }>>();
 	for (const s of scores) {
 		const st = stationOfItem.get(s.itemId);
@@ -209,7 +209,7 @@ export async function loadStats(comp: CompRow, opts: { internal?: boolean } = {}
 	if (!opts.internal) return base;
 
 	const paid = patrols.filter((p) => p.paid);
-	const unpaid = patrols.filter((p) => !p.paid && p.status !== 'resigned');
+	const unpaid = patrols.filter((p) => !p.paid && owesFee(p.status));
 	const fee = comp.feePerPatrol;
 	return {
 		...base,

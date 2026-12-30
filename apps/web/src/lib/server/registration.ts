@@ -5,11 +5,13 @@
  * follow token is additionally stored AES-GCM encrypted so the manage page can
  * show the follow link again (same scheme as invite.secret_enc, own key context).
  */
-import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { takesSpot } from '@scouttavling/domain';
 import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { createPatrol, lockForNewPatrols, updatePatrol } from './patrols.ts';
+import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { registrationWindow, type ManageData, type RegistrationData } from '#lib/registration/rules.ts';
 import { todayIso } from '#lib/time.ts';
@@ -53,12 +55,12 @@ export async function isMember(competitionId: string, userId: string | undefined
 
 type Q = Pick<typeof db, 'select'>;
 
-/** Patrols that take a spot (everything except resigned). */
+/** Patrols that take a spot. */
 export async function spotCount(competitionId: string, q: Q = db): Promise<number> {
 	const [r] = await q
 		.select({ n: sql<number>`count(*)::int` })
 		.from(schema.patrol)
-		.where(and(eq(schema.patrol.competitionId, competitionId), ne(schema.patrol.status, 'resigned')));
+		.where(and(eq(schema.patrol.competitionId, competitionId), patrolsWhere(takesSpot)));
 	return r?.n ?? 0;
 }
 
@@ -89,7 +91,7 @@ export async function tracksWithCounts(competitionId: string) {
 		db
 			.select({ trackId: schema.patrol.trackId, n: sql<number>`count(*)::int` })
 			.from(schema.patrol)
-			.where(and(eq(schema.patrol.competitionId, competitionId), ne(schema.patrol.status, 'resigned')))
+			.where(and(eq(schema.patrol.competitionId, competitionId), patrolsWhere(takesSpot)))
 			.groupBy(schema.patrol.trackId)
 	]);
 	const by = new Map(counts.map((c) => [c.trackId, c.n]));
