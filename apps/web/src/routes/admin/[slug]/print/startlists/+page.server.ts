@@ -1,10 +1,11 @@
+import { expectedAtStations } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { loadPatrols, loadStations, loadTracks } from '#lib/server/prep.ts';
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
 	const [{ stations }, tracks, all] = await Promise.all([loadStations(comp.id), loadTracks(comp.id), loadPatrols(comp.id)]);
-	const patrols = all.filter((p) => p.status !== 'resigned');
+	const patrols = all.filter((p) => expectedAtStations(p.status));
 	const trackName = new Map(tracks.map((t) => [t.id, t.name]));
 	const lists = stations
 		.map((s) => ({

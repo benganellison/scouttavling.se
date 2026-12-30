@@ -1,3 +1,4 @@
+import { expectedAtStations } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { loadPatrols, loadStations } from '#lib/server/prep.ts';
 import { activeInvites } from '#lib/server/invites.ts';
@@ -10,7 +11,7 @@ export async function load(event) {
 		activeInvites(comp.id),
 		activeInvites(comp.id, { lead: true })
 	]);
-	const active = patrols.filter((p) => p.status !== 'resigned');
+	const active = patrols.filter((p) => expectedAtStations(p.status));
 	const starts = new Set(active.map((p) => p.startStationId).filter(Boolean));
 	return {
 		competition: { slug: comp.slug, name: comp.name, multiDay: comp.multiDay },
