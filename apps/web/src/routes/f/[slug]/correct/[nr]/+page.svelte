@@ -202,8 +202,9 @@
 										{result.text}
 									</p>{/if}
 								{#if arrived}
+									{@const reported = reportsIn(arrived, it.id)}
 									<a class="conflict" href="{base}/conflicts?konflikt={patrol.id}&kontroll={arrived.stationId}" data-testid="arrived">
-										<Icon name="alert" /><span>Rapporterat: {reportsIn(arrived, it.id).join(', ')}</span>
+										<Icon name="alert" /><span>{reported.length ? `Rapporterat: ${reported.join(', ')}` : 'Det finns en öppen konflikt om patrullen.'}</span>
 										<strong>Visa konflikten</strong>
 									</a>
 								{/if}

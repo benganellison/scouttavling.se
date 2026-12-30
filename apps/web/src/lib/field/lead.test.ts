@@ -129,7 +129,12 @@ async function phone({ online = true, timeoutMs = 1000, busyMs = 10 } = {}) {
 			requests.push({ body: peekJws<LeadRequest>(request), jws: request });
 			return Promise.race([
 				now.reply(),
-				new Promise<never>((_, no) => init!.signal!.addEventListener('abort', () => no(new DOMException('Aborted', 'AbortError'))))
+				new Promise<never>((_, no) => {
+					// As the real fetch: also when time ran out before the request.
+					const stop = () => no(new DOMException('Aborted', 'AbortError'));
+					if (init!.signal!.aborted) stop();
+					else init!.signal!.addEventListener('abort', stop);
+				})
 			]);
 		}
 		if (path === '/sync/commands') {

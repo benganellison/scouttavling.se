@@ -599,6 +599,28 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect(await act(lea, about2)).toMatchObject(accepted);
 		});
 
+		it('not when the conflict that was shown is over, also if the points are the same', async () => {
+			// Another lead picks the report that counted, or types its points.
+			for (const settle of [
+				async (p: Awaited<ReturnType<typeof newPatrol>>) => p.decide(leo, pick(anna)),
+				async (p: Awaited<ReturnType<typeof newPatrol>>) => p.correct(leo, 1, 8)
+			]) {
+				const p = await newPatrol();
+				await p.differ();
+				const old = await p.correctAct(1, 6);
+				expect(await settle(p)).toMatchObject(accepted);
+				expect(await act(lea, old)).toMatchObject(refusal(409, 'changed'));
+				expect(await p.row(1)).toMatchObject({ points: 8, decidedBy: 'lead' });
+				expect(await p.correct(lea, 1, 6)).toMatchObject(accepted);
+			}
+			// A decision and a correction at the same moment.
+			const q = await newPatrol();
+			await q.differ();
+			const [a, b] = [await q.decideAct(pick(anna)), await q.correctAct(1, 6)];
+			const answers = await Promise.all([act(leo, a), act(lea, b)]);
+			expect(answers.filter((r) => r.status === 200)).toHaveLength(1);
+		});
+
 		it('two at the same moment: one correction, one refusal', async () => {
 			const p = await newPatrol();
 			await p.report(anna, 1, 8);

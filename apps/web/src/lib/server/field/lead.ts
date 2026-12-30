@@ -32,9 +32,11 @@ async function carryOut(tx: Tx, ctx: DeviceContext, body: LeadRequest): Promise<
 		case 'stale':
 			return refused(
 				'changed',
-				r.conflict
-					? 'Rapporterna om patrullen skiljer sig åt, och något har ändrats sedan du började. Titta på konflikten innan du rättar.'
-					: 'Poängen har ändrats. Titta igen innan du rättar.'
+				r.conflict === 'over'
+					? 'Konflikten om patrullen har ändrats eller är redan avgjord. Titta igen innan du rättar.'
+					: r.conflict
+						? 'Rapporterna om patrullen skiljer sig åt, och något har ändrats sedan du började. Titta på konflikten innan du rättar.'
+						: 'Poängen har ändrats. Titta igen innan du rättar.'
 			);
 		case 'duplicate':
 			return { ok: true, message: raw ? 'Samma poäng gäller redan.' : 'Det finns redan ingen poäng.' };

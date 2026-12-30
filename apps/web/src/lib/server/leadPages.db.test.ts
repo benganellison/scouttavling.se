@@ -255,6 +255,20 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 		await Promise.all([create(), create()]);
 		expect([(await active()).map((i) => i.stationId).sort(), (await leadCodes()).length]).toEqual([[s1, s2].sort(), before + 2]);
 
+		// Also when the competition has no codes at all.
+		const { createMissingLeadInvites } = await import('./invites.ts');
+		const [bare] = await db
+			.insert(schema.competition)
+			.values({ ...comp, id: undefined, slug: `${comp.slug}-bare` })
+			.returning();
+		try {
+			const [st] = await db.insert(schema.station).values({ competitionId: bare.id, name: 'Knopar', sort: 1 }).returning();
+			await Promise.all([1, 2, 3].map(() => createMissingLeadInvites(bare, [st.id])));
+			expect(await db.select().from(schema.invite).where(eq(schema.invite.competitionId, bare.id))).toHaveLength(1);
+		} finally {
+			await db.delete(schema.competition).where(eq(schema.competition.id, bare.id));
+		}
+
 		// Codes that can't be shown any more are replaced. The lead holds the last one's and then wants change_seq.
 		const { recordChange } = await import('./changes.ts');
 		await db.update(schema.invite).set({ secretEnc: null }).where(eq(schema.invite.competitionId, comp.id));

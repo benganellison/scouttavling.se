@@ -580,8 +580,8 @@ async function refuseLead(tx: Tx, competitionId: string, stationId: string, by: 
 
 export type CorrectResult =
 	| { result: 'accepted' | 'duplicate'; version: number }
-	/** The score changed after the page showed it. `conflict`: the score is part of an open conflict that is not the one shown. */
-	| { result: 'stale'; conflict?: true }
+	/** The score changed after the page showed it. `conflict`: the conflict there is not as it was shown, or it is over. */
+	| { result: 'stale'; conflict?: 'open' | 'over' }
 	| { result: 'rejected'; code: LeadRefusal['code']; reason: string };
 
 /**
@@ -616,8 +616,9 @@ export async function correctScore(
 			if (decidedByHq(i)) return rejected('hq', HQ_DECIDED_SCORE);
 			if (isOpen(i) && hqOnly(at.items)) return rejected('hq', HQ_DECIDES_CONFLICT);
 			if (!i.score && !i.reports.length) return rejected('invalid', 'Det finns ingen poäng att rätta. Rapportera som vanligt.');
-			// A correction closes the conflict about the score, so the lead must have seen every report in it.
-			if (isOpen(i) && seenOf(at.items) !== w.seen) return { result: 'stale', conflict: true };
+			// A correction closes the conflict about the score, so the lead must have seen every report in it. And
+			// if the one shown is over, somebody has decided it, perhaps without changing the score's version.
+			if ((isOpen(i) || w.seen) && seenOf(at.items) !== w.seen) return { result: 'stale', conflict: isOpen(i) ? 'open' : 'over' };
 		}
 		const evaluated = w.raw && (await evaluateFor(tx, w.competitionId, i.item, w.raw));
 		if (evaluated && !evaluated.ok) return rejected('invalid', evaluated.reason);

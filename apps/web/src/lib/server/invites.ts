@@ -88,8 +88,10 @@ export async function activeInvites(competitionId: string, { lead = false }: { l
 /** Creates leads' codes for the stations that have none, or whose code can no longer be shown. */
 export async function createMissingLeadInvites(comp: { id: string; patrolCodeKey: string }, stationIds: string[]) {
 	await db.transaction(async (tx) => {
+		// The competition first: two people who press the button wait for each other, also when there is no invite yet.
+		await tx.select({ id: schema.competition.id }).from(schema.competition).where(eq(schema.competition.id, comp.id)).for('no key update');
 		// Every invite is locked before the first is replaced (which takes change_seq): a lead who is deciding
-		// holds their invite and then wants change_seq. And two people who press the button wait for each other.
+		// holds their invite and then wants change_seq.
 		await tx.select({ id: schema.invite.id }).from(schema.invite).where(eq(schema.invite.competitionId, comp.id)).orderBy(asc(schema.invite.id)).for('update');
 		const invites = await activeInvites(comp.id, { lead: true }, tx);
 		for (const id of stationIds) {
