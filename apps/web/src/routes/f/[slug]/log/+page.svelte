@@ -7,6 +7,7 @@
 	import { forgetCompetition } from '#lib/field/forget.ts';
 	import { useField, hhmm, shortTroop, type PackPatrol } from '#lib/field/app.svelte.ts';
 	import { applyContrast, readContrast } from '#lib/field/contrast.ts';
+	import { whoDecides } from '#lib/field/lead.ts';
 	import ConflictPanel from '#lib/field/ui/ConflictPanel.svelte';
 	import Icon from '#lib/field/ui/Icon.svelte';
 	import SyncPill from '#lib/field/ui/SyncPill.svelte';
@@ -131,14 +132,26 @@
 			conflict: boolean;
 			serverText: string;
 			editing: boolean;
+			/** For a lead: the score is removed, or only part of it is left. */
+			partly: boolean;
+			removed: boolean;
+			/** For a lead: an open conflict here. */
+			toDecide: boolean;
 		};
 		const out: Row[] = [];
 		for (const p of app.patrols) {
 			const r = app.stationReport(p.id);
 			const editing = !!draftFor(p.id);
+			// Without a whole result a volunteer has nothing to do here, but a lead can put it right.
+			const partly = !r?.result && app.canCorrect(p.id);
+			const lead = {
+				partly,
+				removed: partly && app.leadScores(p.id).every((s) => s.server?.state !== 'active'),
+				toDecide: !!app.leadConflicts?.some((c) => c.patrolId === p.id && c.stationId === app.stationId)
+			};
 			if (!r) {
-				// The report went away while a comment was being written: keep the text on the screen.
-				if (editing)
+				// Also when the report went away while a comment was being written: keep the text on the screen.
+				if (editing || partly)
 					out.push({
 						p,
 						res: null,
@@ -151,7 +164,8 @@
 						problem: null,
 						review: false,
 						mine: false,
-						editing
+						editing,
+						...lead
 					});
 				continue;
 			}
@@ -169,12 +183,13 @@
 				problem: r.problem,
 				review: r.review,
 				mine: r.mine,
-				editing
+				editing,
+				...lead
 			});
 		}
 		const needle = q.trim().toLowerCase();
 		// Conflicts first, and above them the one being commented: a row that moves loses the keyboard focus.
-		const rank = (r: Row) => (r.editing ? 2 : r.open || r.conflict ? 1 : 0);
+		const rank = (r: Row) => (r.editing ? 2 : r.open || r.conflict || r.toDecide ? 1 : 0);
 		return out
 			.filter((r) => !needle || r.editing || String(r.p.number).startsWith(needle) || r.p.name.toLowerCase().includes(needle))
 			.sort((a, b) => rank(b) - rank(a) || b.at - a.at);
@@ -207,8 +222,15 @@
 		return parts.length ? `${parts.join(' och ')} är inte ${r + n === 1 ? 'skickad' : 'skickade'} och försvinner.` : null;
 	});
 
+	/** First in a sentence. */
+	const decides = (patrolId: string) => {
+		const who = whoDecides(app.hqDecides(patrolId));
+		return who[0].toUpperCase() + who.slice(1);
+	};
+
 	function pts(r: (typeof rows)[number]) {
 		if (r.voidPending) return 'tas bort';
+		if (r.removed) return 'borttagen';
 		if (!r.res) return '–';
 		if (checkin) return 'incheckad';
 		return styleOn ? `${r.res.points} + ${r.res.style}` : `${r.res.total}`;
@@ -218,7 +240,9 @@
 <div class="screen">
 	<header>
 		<div class="top">
-			<span class="sub">{app.station?.code} · {app.station?.name}</span>
+			<span class="sub"
+				>{app.station?.code} · {app.station?.name}{#if app.isLead}<span class="lead">Kontrollansvarig</span>{/if}</span
+			>
 			<SyncPill />
 		</div>
 		<h1 tabindex="-1" bind:this={heading}>Logg</h1>
@@ -279,7 +303,7 @@
 							<div class="inline-alert">
 								{#if r.mine}
 									<p id="konflikt-{r.p.id}" tabindex="-1">
-										<strong>Konflikt:</strong> Din: {pts(r)} · Poäng nu: {r.serverText}. Ledningen avgör vilken som gäller. Rapporterade du fel patrull?
+										<strong>Konflikt:</strong> Din: {pts(r)} · Poäng nu: {r.serverText}. {decides(r.p.id)} avgör vilken som gäller. Rapporterade du fel patrull?
 									</p>
 									<div class="actions">
 										{#if confirmRemove === r.p.id}
@@ -290,9 +314,16 @@
 										{/if}
 									</div>
 								{:else}
-									<p><strong>Konflikt:</strong> Du har tagit tillbaka din rapport. Poäng nu: {r.serverText}. Ledningen avgör vad som gäller.</p>
+									<p><strong>Konflikt:</strong> Du har tagit tillbaka din rapport. Poäng nu: {r.serverText}. {decides(r.p.id)} avgör vad som gäller.</p>
 								{/if}
 							</div>
+						{/if}
+						{#if r.toDecide}
+							<a class="elsewhere decide" href="{base}/conflicts?konflikt={r.p.id}&kontroll={app.stationId}">
+								<Icon name="alert" size={20} />
+								<span>{r.open || r.conflict ? 'Alla rapporter i konflikten' : 'Konflikt mellan andras rapporter'}</span>
+								<strong>Visa</strong>
+							</a>
 						{/if}
 						{#if r.problem && (r.open || !r.conflict)}
 							<div class="inline-alert">
@@ -302,7 +333,7 @@
 						{:else if r.review}
 							<p class="review">Väntar på granskning av tävlingsledningen.</p>
 						{/if}
-						{#if open === r.p.id && r.res}
+						{#if open === r.p.id && (r.res || r.partly)}
 							<div class="actions expand">
 								{#if confirmRemove === r.p.id && !r.conflict && !r.open}
 									<p class="confirm-q" id="rm-q-{r.p.number}">Ta bort rapporten för {r.p.number} {r.p.name}?</p>
@@ -310,11 +341,18 @@
 									<button type="button" class="act danger" aria-describedby="rm-q-{r.p.number}" autofocus onclick={() => withdraw(r.p.id)}>Ja, ta bort</button>
 									<button type="button" class="act ghost" onclick={() => (confirmRemove = null)}>Avbryt</button>
 								{:else}
-									<button type="button" class="act primary" onclick={() => goto(`${base}/score/${r.p.number}`)}
-										>{r.mine ? 'Ändra poäng' : 'Rapportera ändå'}</button
-									>
+									{#if !r.partly}
+										<button type="button" class="act primary" onclick={() => goto(`${base}/score/${r.p.number}`)}
+											>{r.mine ? 'Ändra poäng' : 'Rapportera ändå'}</button
+										>
+									{/if}
 									{#if r.mine && !r.conflict && !r.open}
 										<button type="button" class="act danger" onclick={() => (confirmRemove = r.p.id)}>Ta bort…</button>
+									{/if}
+									{#if app.canCorrect(r.p.id)}
+										<button type="button" class="act correct" class:primary={r.partly} onclick={() => goto(`${base}/correct/${r.p.number}`)}
+											>Rätta poängen</button
+										>
 									{/if}
 								{/if}
 							</div>
@@ -381,7 +419,12 @@
 		font-weight: 700;
 		color: var(--ink-2);
 	}
+	.lead {
+		display: block;
+		color: var(--brand);
+	}
 	h1 {
+		margin-top: 6px;
 		font-size: 30px;
 		font-weight: 800;
 	}
@@ -659,6 +702,12 @@
 		flex: 0 0 auto;
 		padding: 0 18px;
 		color: var(--danger);
+	}
+	.act.correct {
+		flex-basis: 100%;
+	}
+	.elsewhere.decide {
+		padding: 8px 12px;
 	}
 	.empty {
 		color: var(--ink-2);

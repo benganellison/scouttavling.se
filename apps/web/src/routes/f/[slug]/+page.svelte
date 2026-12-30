@@ -53,6 +53,10 @@
 			<SyncPill />
 		</div>
 		<h1>{app.station ? `${app.station.code} · ${app.station.name}` : 'Välj kontroll'}</h1>
+		<!-- Always there, so that a role given or removed while the page is open is read out. -->
+		<p class="role" role="status" data-testid="lead-mark">
+			{#if app.isLead}<strong>Kontrollansvarig</strong> Du kan avgöra konflikter och rätta poäng här.{/if}
+		</p>
 		{#if multi}
 			<label class="sr-only" for="st">Kontroll</label>
 			<select id="st" value={app.stationId} onchange={(e) => app.selectStation(e.currentTarget.value)}>
@@ -189,6 +193,20 @@
 	.read {
 		font-weight: 800;
 		color: var(--warn-ink);
+	}
+	.role {
+		margin: 0;
+		font-size: 14px;
+		color: var(--ink-2);
+	}
+	.role strong {
+		display: inline-block;
+		margin-right: 4px;
+		padding: 3px 10px;
+		border-radius: 999px;
+		background: var(--brand);
+		color: #fff;
+		font-size: 13px;
 	}
 	.kpis {
 		display: grid;
