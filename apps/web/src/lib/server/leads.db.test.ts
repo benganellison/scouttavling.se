@@ -770,10 +770,11 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 
 		it('waits 15 minutes with one, and the page knows when to look again', async () => {
 			await heard(lead, at(10));
-			expect(await openDecisions(own.comp.id, at(14))).toEqual({ due: [], nextCheckAt: at(15) });
+			expect(await openDecisions(own.comp.id, at(14))).toEqual({ due: [], waiting: 1, nextCheckAt: at(15) });
 			expect(await p.conflict(at(14))).toMatchObject({ waitsForLead: true, alarmAt: at(15), checkAt: at(15) });
 			expect(await alarm(at(14))).toBeUndefined();
-			expect((await loadDashboard(own.comp, at(14).getTime())).nextCheckAt).toEqual(at(15));
+			expect(await loadDashboard(own.comp, at(14).getTime())).toMatchObject({ waitingForLead: 1, nextCheckAt: at(15) });
+			expect(await loadDashboard(own.comp, at(15).getTime())).toMatchObject({ waitingForLead: 0 });
 			expect(await alarm(at(15))).toMatchObject({ title: '1 öppen poängkonflikt' });
 			// The lead can still decide it, until the phone goes quiet.
 			expect(await p.conflict(at(16))).toMatchObject({ waitsForLead: true, checkAt: at(25) });
@@ -781,7 +782,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 
 		it('comes when the last lead’s phone goes quiet', async () => {
 			await heard(lead, at(-10));
-			expect(await openDecisions(own.comp.id, at(4))).toEqual({ due: [], nextCheckAt: at(5) });
+			expect(await openDecisions(own.comp.id, at(4))).toEqual({ due: [], waiting: 1, nextCheckAt: at(5) });
 			expect((await openDecisions(own.comp.id, at(5))).due).toHaveLength(1);
 			const second = await join(own.slug, own.secrets.lead, 'Andra');
 			await heard(second, at(3));
@@ -830,7 +831,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect([second.title, second.key === first.key]).toEqual([first.title, false]);
 			await db.delete(schema.scoreConflict).where(eq(schema.scoreConflict.competitionId, own.comp.id));
 			expect(await decide(q)).toMatchObject(accepted);
-			expect(await openDecisions(own.comp.id, at(60))).toEqual({ due: [], nextCheckAt: null });
+			expect(await openDecisions(own.comp.id, at(60))).toEqual({ due: [], waiting: 0, nextCheckAt: null });
 		});
 	});
 
@@ -946,7 +947,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect([ordinary.size, [...leads.keys()]]).toEqual([3, [own.s1]]);
 			expect([...ordinary.values()].some((i) => i.lead)).toBe(false);
 
-			expect((await planNextEdition(own.comp)).counts.invites).toBe(4);
+			expect((await planNextEdition(own.comp)).counts).toMatchObject({ invites: 4, leadInvites: 1 });
 			const next = await createNextEdition(
 				own.comp,
 				{ name: 'Nästa', slug: `leads-next2-${run}`, dates: ['2100-05-15'], registrationOpensOn: null, registrationClosesOn: null },

@@ -2,15 +2,19 @@
 	import { enhance } from '$app/forms';
 	import Kpi from '#lib/ui/admin/Kpi.svelte';
 	import LiveBadge from '#lib/ui/live/LiveBadge.svelte';
-	import { competitionLive, LiveStream } from '#lib/ui/live/liveStore.svelte.ts';
+	import { competitionLive, keepFresh, LiveStream } from '#lib/ui/live/liveStore.svelte.ts';
 
 	let { data } = $props();
 
 	const live = new LiveStream(() =>
 		competitionLive(data.comp.slug, {
-			refreshMs: 60_000,
 			minIntervalMs: 2000
 		})
+	);
+	// The alarms, and "x min sedan", change also when nothing is written.
+	keepFresh(
+		() => data.comp.slug,
+		() => data.nextCheck
 	);
 
 	const base = $derived(`/admin/${data.comp.slug}`);
@@ -134,6 +138,11 @@
 						{/each}
 					</ul>
 				{/if}
+				{#if data.waitingForLead}
+					<p class="muted small" data-testid="waiting-for-lead">
+						<a href="{base}/conflicts">{data.waitingForLead === 1 ? '1 poängkonflikt' : `${data.waitingForLead} poängkonflikter`}</a> väntar på kontrollansvarig.
+					</p>
+				{/if}
 			</section>
 
 			<section class="card stack" aria-labelledby="feed-h">
@@ -151,7 +160,15 @@
 									<span class="muted small">{f.what} · {f.by}{f.edited ? ' · ändrad' : ''}</span>
 								</span>
 								<span class="fpts">
-									{f.state === 'withdrawn' ? 'återtagen' : f.state === 'void' ? 'ångrad' : f.stylePoints ? `${f.points} + ${f.stylePoints}` : `${f.points}`}
+									{f.state === 'withdrawn'
+										? 'återtagen'
+										: f.state === 'removed'
+											? 'borttagen'
+											: f.state === 'void'
+												? 'ångrad'
+												: f.stylePoints
+													? `${f.points} + ${f.stylePoints}`
+													: `${f.points}`}
 								</span>
 							</li>
 						{/each}

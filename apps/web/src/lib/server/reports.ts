@@ -534,6 +534,20 @@ const actorFor = (by: Decider, reason: { hq: string | null | undefined; lead: st
 		? { origin: 'admin', userId: by.userId, reason: reason.hq }
 		: { origin: 'device', lead: true, deviceId: by.deviceId, commandId: by.commandId, reason: reason.lead };
 
+/** What a lead's writes say in the score's history: the row has no other mark of the role. */
+const LEAD_REASONS = {
+	decided: 'Konflikt avgjord av kontrollansvarig',
+	corrected: 'Rättad av kontrollansvarig',
+	removed: 'Borttagen av kontrollansvarig'
+};
+export type LeadDeed = keyof typeof LEAD_REASONS;
+
+/** What somebody did as station lead in this revision; null when it is HQ's or a volunteer's own. Phones can't choose the reason. */
+export function leadDeed(r: { origin: string; reason: string | null }): LeadDeed | null {
+	if (r.origin !== 'device') return null;
+	return (Object.keys(LEAD_REASONS) as LeadDeed[]).find((k) => LEAD_REASONS[k] === r.reason) ?? null;
+}
+
 const HQ_DECIDED_SCORE = 'Tävlingsledningen har bestämt poängen, så bara de kan ändra den.';
 const HQ_DECIDES_CONFLICT = 'Bara tävlingsledningen kan avgöra den här konflikten, för de har redan bestämt poäng här.';
 
@@ -604,7 +618,7 @@ export async function correctScore(
 		if (evaluated && !evaluated.ok) return rejected('invalid', evaluated.reason);
 		if (sameScore(activeScore(i.score), evaluated?.value ?? null) && !isOpen(i)) return { result: 'duplicate', version: i.score?.version ?? 0 };
 		if ((i.score?.version ?? null) !== w.baseVersion && !(i.score?.state === 'void' && w.baseVersion === null)) return { result: 'stale' };
-		const by = actorFor(w.by, { hq: w.reason, lead: w.raw ? 'Rättad av kontrollansvarig' : 'Borttagen av kontrollansvarig' });
+		const by = actorFor(w.by, { hq: w.reason, lead: w.raw ? LEAD_REASONS.corrected : LEAD_REASONS.removed });
 		if (evaluated) await at.correct(i, { ...evaluated.value, raw: w.raw! }, by);
 		else {
 			await at.clear(i, 'hand', by);
@@ -658,7 +672,7 @@ export async function decideConflict(
 		if (!at || now.status !== 'open') return refused('gone', GONE);
 		if (decider.kind === 'lead' && hqOnly(at.items)) return refused('hq', HQ_DECIDES_CONFLICT);
 		if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
-		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: 'Konflikt avgjord av kontrollansvarig' });
+		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
 
 		if (choice.use === 'report') {
 			const { deviceId, rest } = choice;
@@ -774,6 +788,8 @@ async function leadsSeen(competitionId: string): Promise<Map<string, Date[]>> {
 export interface OpenDecisions {
 	/** What HQ is alarmed about now, newest first: conflicts whose time has come, and everything parked. */
 	due: { id: string; createdAt: Date }[];
+	/** Open conflicts that still wait for a station lead. */
+	waiting: number;
 	/** When the next conflict becomes due if nothing else happens; null when none will. */
 	nextCheckAt: Date | null;
 }
@@ -799,6 +815,7 @@ export async function openDecisions(competitionId: string, now = new Date()): Pr
 		due: [...conflicts.filter((c) => c.alarmAt <= now).map(({ id, createdAt }) => ({ id, createdAt })), ...parked].sort(
 			(a, b) => b.createdAt.getTime() - a.createdAt.getTime()
 		),
+		waiting: conflicts.filter((c) => c.alarmAt > now).length,
 		nextCheckAt: earliest(conflicts.map((c) => c.alarmAt).filter((t) => t > now))
 	};
 }

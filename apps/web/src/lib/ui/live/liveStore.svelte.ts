@@ -1,6 +1,7 @@
 import { invalidate } from '$app/navigation';
 import { untrack } from 'svelte';
-import { liveEventsUrl, liveKey } from '#lib/live.ts';
+import { liveEventsUrl, liveKey, type NextCheck } from '#lib/live.ts';
+import { refresher } from './refresher.ts';
 
 export interface LiveOptions {
 	/** SSE endpoint, e.g. `/api/v1/live/<slug>/events`. */
@@ -15,8 +16,6 @@ export interface LiveOptions {
 	maxWaitMs?: number;
 	/** Never refresh more often than this (heavy pages: the dashboard, statistics). */
 	minIntervalMs?: number;
-	/** Also invalidate on a timer so "x min sedan" texts stay fresh. */
-	refreshMs?: number;
 }
 
 /** Options for an admin page that refreshes when anything in the competition changes. */
@@ -25,6 +24,33 @@ export const competitionLive = (slug: string, extra: Omit<LiveOptions, 'url' | '
 	depends: liveKey(slug),
 	...extra
 });
+
+/**
+ * For an admin page that shows things that change by themselves (conflicts that become due, "x min
+ * sedan"): loads it again once a minute while it is visible, and at the time the server gave for the
+ * next change. Call it during component initialisation, beside the LiveStream.
+ */
+export function keepFresh(slug: () => string, next: () => NextCheck | null) {
+	const r = refresher({
+		load: () => invalidate(liveKey(slug())),
+		visible: () => document.visibilityState === 'visible',
+		// A load that fails replaces the whole page with an error: ask first.
+		reachable: () =>
+			fetch('/healthz', { cache: 'no-store' }).then(
+				(res) => res.ok,
+				() => false
+			)
+	});
+	$effect(() => {
+		r.start();
+		document.addEventListener('visibilitychange', r.shown);
+		return () => {
+			document.removeEventListener('visibilitychange', r.shown);
+			r.stop();
+		};
+	});
+	$effect(() => r.checkIn(next()?.inMs ?? null));
+}
 
 export type LiveStatus = 'connecting' | 'open' | 'reconnecting';
 
@@ -53,7 +79,6 @@ export class LiveStream {
 		let retry = 0;
 		let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 		let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-		const refreshTimer = o.refreshMs && o.depends ? setInterval(() => invalidate(o.depends!), o.refreshMs) : undefined;
 
 		// Trailing debounce, but with a ceiling (maxWait) so a steady stream of changes still refreshes
 		// the page, and a floor (minInterval) so a busy competition does not reload it constantly.
@@ -118,7 +143,6 @@ export class LiveStream {
 			es?.close();
 			clearTimeout(reconnectTimer);
 			clearTimeout(debounceTimer);
-			if (refreshTimer) clearInterval(refreshTimer);
 		};
 	}
 }
