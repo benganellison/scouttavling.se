@@ -26,7 +26,7 @@ Per patrol and day the timed visits are put in time order; each consecutive pair
 
 ## 3. Fees and payments
 
-`competition.fee_per_patrol` (whole kronor, null = no fee) is set in Inställningar → Anmälan and copied to the next year. "Betald" is still ticked by hand on Patruller (no payment integration). `patrol.paid_at` follows `paid`: set the first time it is ticked, kept when re-saved, cleared when unticked (`paidAtFor()` / `paidAtNew()` in `#lib/server/payments.ts`; every writer of `paid` uses them: the toggle, the patrol form, import).
+`competition.fee_per_patrol` (whole kronor, null = no fee) is set in Inställningar → Anmälan and copied to the next year. "Betald" is still ticked by hand on Patruller (no payment integration). `patrol.paid_at` follows `paid`: set the first time it is ticked, kept when re-saved, cleared when unticked (`#lib/server/patrols.ts`, which every way to set `paid` goes through: the toggle, the patrol form, import).
 
 Received = every paid patrol × fee (also one that withdrew after paying). Outstanding = unpaid patrols still in the competition × fee.
 
