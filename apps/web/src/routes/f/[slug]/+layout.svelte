@@ -4,6 +4,7 @@
 	import { applyContrast, readContrast } from '#lib/field/contrast.ts';
 	import { page } from '$app/state';
 	import { FieldApp, provideField } from '#lib/field/app.svelte.ts';
+	import ConflictBanner from '#lib/field/ui/ConflictBanner.svelte';
 	import ScouternaSymbol from '#lib/ui/brand/ScouternaSymbol.svelte';
 	import { accentStyle } from '#lib/brand/branding.ts';
 
@@ -37,15 +38,18 @@
 		{#if app.authProblem}<p class="error-text">{app.authProblem}</p>{:else if !app.online}<p>Behöver täckning en gång för att hämta patrullerna.</p>{/if}
 	</main>
 {:else}
-	{#if app.authProblem}
-		<div class="auth" role="alert">{app.authProblem}</div>
-	{/if}
-	{#if app.closed}
-		<div class="closed" role="alert" data-testid="closed-banner">Tävlingen är avslutad — nya rapporter granskas av tävlingsledningen</div>
-	{/if}
-	<!-- Event accent variables for every field screen (older cached packs have no branding). -->
-	<div class="brandvars" style={app.pack.competition.branding ? accentStyle(app.pack.competition.branding) : '--event-stripe: var(--orange)'}>
-		{@render children()}
+	<div class="fieldapp">
+		{#if app.authProblem}
+			<div class="auth" role="alert">{app.authProblem}</div>
+		{/if}
+		{#if app.closed}
+			<div class="closed" role="alert" data-testid="closed-banner">Tävlingen är avslutad — nya rapporter granskas av tävlingsledningen</div>
+		{/if}
+		<ConflictBanner />
+		<!-- Event accent variables for every field screen (older cached packs have no branding). -->
+		<div class="brandvars" style={app.pack.competition.branding ? accentStyle(app.pack.competition.branding) : '--event-stripe: var(--orange)'}>
+			{@render children()}
+		</div>
 	</div>
 {/if}
 
@@ -72,8 +76,18 @@
 		color: var(--ink-2);
 		max-width: 32ch;
 	}
+	/* The banners take their height and the page the rest, so they never push its buttons off the screen. */
+	.fieldapp {
+		height: 100dvh;
+		display: flex;
+		flex-direction: column;
+	}
 	.brandvars {
 		display: contents;
+	}
+	.closed,
+	.auth {
+		flex: none;
 	}
 	.closed {
 		background: var(--brand);

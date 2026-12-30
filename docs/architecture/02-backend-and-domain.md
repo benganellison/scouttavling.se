@@ -291,8 +291,15 @@ The handler first verifies the grant and each command signature with `jose` (04 
 | Changed or withdrawn report | the phone's own, not decided | **accepted**: the score follows the first report still active; the conflict closes when no difference is left |
 | Withdrawn report | the one HQ chose | **conflict** for HQ; the score stays |
 | Withdrawal | the phone has no report | **rejected** |
+| Comment (`SetNote`) | the phone has a report at the station, also a withdrawn one, conflict open or not | **accepted**: only the comment changes |
+| The same comment again | | **duplicate** |
+| Comment | the phone has no report there | **rejected**; nothing is created |
 
    **Never last-write-wins.** `baseVersion` in a phone's command is not used: whose report it is decides, not which version the phone last saw. HQ's corrections do carry a version, and an old one is refused.
+
+   **Comments.** A phone has one comment per patrol and station, for HQ. It is stored on one of the phone's `report` rows there, and a score can bring one too. It does not change the report's `rev`, so a decision HQ is about to make is not refused because of it. A report made again after a withdrawal starts without a comment. A quarantined `SetNote` stays in the command ledger only, since it is no score for HQ to approve.
+
+   **Telling the phones.** The snapshot has the open conflicts that the phone's own active report is part of (`conflicts`): its own report with its comment, and the others' with name, time and points but no comment. A change to a conflict is logged with the conflict's id, so `?since=` counts it as news for every phone at that station, also when no score changed. `scores[]` says when a score was reported on the phone (`madeAt`), what this phone itself reported (`own`), and whether the score is that report (`fromMe`). A phone that sends a report again after HQ has decided against it is answered `conflict` although none is open, so the score is logged again and the next pull clears it.
 5. **Side effects** in the same transaction: a `RecordSighting` is implied by any score; an `AUTO_ON_SCAN` item is created on the first sighting at its station; a `ChangeLog` row is written and `pg_notify` is called (§3); the dashboard queue is updated.
 6. **Status commands** (`SetPatrolStatus`) use `status_version` the same way. The allowed transitions are ANMALD→PA_BANAN→I_MAL, any→ATERBUD and ATERBUD→ANMALD, plus admin-only reverse moves. A start-desk scan of a patrol that is already PA_BANAN is accepted as equivalent. A scan at the finish station sets I_MAL **only** when the competition is configured that way (finish desk vs. Mål station, 01 C10).
 

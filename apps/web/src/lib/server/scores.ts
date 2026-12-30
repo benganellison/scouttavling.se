@@ -205,7 +205,7 @@ export async function setScore(tx: Tx, w: ScoreTarget, current: ScoreRow | undef
 		.update(schema.score)
 		.set({
 			...values,
-			note: note ?? current.note,
+			...(note === undefined ? {} : { note }),
 			state: 'active',
 			...(unchanged ? {} : { version: current.version + 1, updatedAt: sql`now()` })
 		})

@@ -2,6 +2,7 @@
 	import { isCheckpointOnly } from '@scouttavling/domain';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { onDestroy, tick } from 'svelte';
 	import { useField, hhmm, type PackPatrol } from '#lib/field/app.svelte.ts';
 	import Icon from '#lib/field/ui/Icon.svelte';
 	import CameraView from '#lib/field/ui/CameraView.svelte';
@@ -14,13 +15,15 @@
 	let found = $state<PackPatrol | null>(null);
 	let scanError = $state<string | null>(null);
 
-	// Deep link from the /p/<code> landing page or "Väntas snart".
+	// Deep link from the /p/<code> landing page or "Väntas snart". Once per number: closing the sheet must
+	// not open it again.
+	let opened = 0;
 	$effect(() => {
 		const nr = Number(page.url.searchParams.get('nr'));
-		if (nr && !found) {
-			const p = app.patrolByNumber.get(nr);
-			if (p) found = p;
-		}
+		const p = nr && nr !== opened ? app.patrolByNumber.get(nr) : undefined;
+		if (!p) return;
+		opened = nr;
+		found = p;
 	});
 
 	const matches = $derived.by(() => {
@@ -29,9 +32,53 @@
 		return list.sort((a, b) => Number(app.eligible(b)) - Number(app.eligible(a)) || a.number - b.number).slice(0, 4);
 	});
 
-	const result = $derived(found ? app.stationResult(found.id) : null);
+	let withdrawing = $state(false);
+	let failed = $state(false);
+	/** From "Den förra var fel patrull" on, the sheet keeps showing what it was about, also if that fails. */
+	let kept = $state.raw<ReturnType<typeof app.earlier>>(null);
+	const earlier = $derived(kept ?? (found ? app.earlier(found.id) : null));
 	const styleOn = $derived(app.items.some((i) => i.styleEnabled));
 	const checkin = $derived(isCheckpointOnly(app.items));
+	const earlierText = $derived(!earlier ? '' : checkin ? 'incheckad' : styleOn ? `${earlier.points} + ${earlier.stylePoints} p` : `${earlier.points} p`);
+	onDestroy(() => app.dropKeptPack());
+	// The sheet covers this page, and is to cover what the layout shows above it too.
+	$effect(() => {
+		app.modalOpen = !!found;
+		return () => (app.modalOpen = false);
+	});
+
+	let tabs = $state<HTMLElement | null>(null);
+	/** Closes the sheet; focus goes to how a patrol is picked, since the button that opened it may be gone. */
+	async function close(to = mode) {
+		if (withdrawing) return;
+		found = null;
+		kept = null;
+		failed = false;
+		mode = to;
+		await tick();
+		tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+	}
+	function wrongNow() {
+		typed = '';
+		void close('pad');
+	}
+	const report = () => goto(`${base}/score/${found!.number}`);
+	/** The patrol is here now, so the earlier report was for another one: take it back and start afresh. */
+	async function wrongBefore() {
+		if (withdrawing) return;
+		withdrawing = true;
+		failed = false;
+		kept = earlier;
+		try {
+			await app.voidPatrol(found!.id);
+		} catch (e) {
+			console.error(e);
+			failed = true;
+			withdrawing = false;
+			return;
+		}
+		await report();
+	}
 
 	async function onCode(text: string) {
 		if (found) return;
@@ -55,12 +102,12 @@
 	const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
 </script>
 
-<svelte:window onkeydown={(e) => found && e.key === 'Escape' && (found = null)} />
+<svelte:window onkeydown={(e) => found && e.key === 'Escape' && close()} />
 <div class="screen">
 	<header inert={!!found}>
 		<h1 class="sr-only">Välj patrull</h1>
 		<a class="round" href={base} aria-label="Stäng"><Icon name="close" /></a>
-		<div class="seg" role="tablist" aria-label="Sätt att välja patrull">
+		<div class="seg" role="tablist" bind:this={tabs} aria-label="Sätt att välja patrull">
 			<button type="button" role="tab" aria-selected={mode === 'cam'} onclick={() => (mode = 'cam')}>Kamera</button>
 			<button type="button" role="tab" aria-selected={mode === 'pad'} onclick={() => (mode = 'pad')}>Nummer</button>
 		</div>
@@ -109,8 +156,8 @@
 	{/if}
 
 	{#if found}
-		<div class="scrim" aria-hidden="true" onclick={() => (found = null)}></div>
-		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="found-name">
+		<div class="scrim" aria-hidden="true" onclick={() => close()}></div>
+		<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="found-name" aria-describedby={earlier ? 'found-earlier' : undefined}>
 			<span class="grab" aria-hidden="true"></span>
 			<div class="who">
 				<span class="bignr">{found.number}</span>
@@ -125,29 +172,52 @@
 			{#if app.patrolStatus(found) === 'resigned'}
 				<div class="warn"><Icon name="alert" /><span>Patrullen är markerad som <strong>återbud</strong>.</span></div>
 			{/if}
-			{#if result}
+			{#if earlier}
 				<div class="warn">
 					<Icon name="alert" />
-					<span
-						><strong>Redan rapporterad här</strong>
-						{hhmm(result.at)}{result.by ? ` av ${result.by}` : ''} — {checkin
-							? 'incheckad'
-							: styleOn
-								? `${result.points} + ${result.style} p`
-								: `${result.total} p`}. Vill du ändra?</span
-					>
+					<span id="found-earlier">
+						{#if earlier.by === 'me'}
+							<strong>Du har redan rapporterat patrullen</strong>
+							{hhmm(earlier.at)}: <strong>{earlierText}</strong>. Den rapporten, eller den du är på väg att göra, kan gälla en annan patrull. Kontrollera
+							numret.
+						{:else}
+							<strong>Redan rapporterad här</strong>
+							{hhmm(earlier.at)} av {earlier.name}: <strong>{earlierText}</strong>.
+							{checkin ? '' : 'Rapporterar du andra poäng blir det en konflikt, och ledningen avgör vilken rapport som gäller.'}
+						{/if}
+					</span>
 				</div>
 			{/if}
-			<!-- svelte-ignore a11y_autofocus -->
-			<button type="button" class="btn-go" autofocus onclick={() => goto(`${base}/score/${found!.number}`)}>{result ? 'Ändra poäng' : 'Ja, sätt poäng'}</button>
-			<button type="button" class="btn-wrong" onclick={() => ((found = null), (typed = ''))}>Fel patrull</button>
+			{#if failed}
+				<p class="failed" role="alert">
+					<strong>Den förra rapporten är INTE tillbakatagen.</strong>
+					{app.lostAccess ? 'Telefonen har förlorat sin behörighet. Ring tävlingsledningen.' : 'Försök igen.'}
+				</p>
+			{/if}
+			<!-- Not autofocus: that does nothing while the button that opened the sheet still has the focus. -->
+			<button type="button" class="btn-go" {@attach (el: HTMLButtonElement) => el.focus()} disabled={withdrawing} onclick={report}
+				>{!earlier ? 'Ja, sätt poäng' : earlier.by === 'me' ? 'Ändra poäng' : 'Rapportera ändå'}</button
+			>
+			{#if earlier?.by === 'me'}
+				<button type="button" class="btn-choice" disabled={withdrawing} onclick={wrongNow}>
+					Fel patrull nu <span class="what">Välj en annan. Inget ändras.</span>
+				</button>
+				<button type="button" class="btn-choice" disabled={withdrawing} onclick={wrongBefore}>
+					Den förra var fel patrull <span class="what">Ta tillbaka rapporten från {hhmm(earlier.at)} och börja på en ny.</span>
+				</button>
+			{:else if earlier}
+				<button type="button" class="btn-wrong" onclick={() => close()}>Avbryt</button>
+			{:else}
+				<button type="button" class="btn-wrong" onclick={() => ((typed = ''), close())}>Fel patrull</button>
+			{/if}
 		</div>
 	{/if}
 </div>
 
 <style>
 	.screen {
-		height: 100dvh;
+		flex: 1;
+		min-height: 0;
 		background: #0d1014;
 		color: #fff;
 		display: flex;
@@ -198,12 +268,18 @@
 	}
 	.cam-area {
 		flex: 1;
+		min-height: 0;
+		/* Very short screens: scroll, from the top, rather than cut the camera off. */
+		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		justify-content: center;
+		justify-content: safe center;
 		gap: 18px;
 		padding: 0 20px 40px;
+	}
+	.cam-area > :global(*) {
+		flex: none;
 	}
 	.scan-error {
 		margin: 0;
@@ -347,6 +423,8 @@
 		color: var(--ink);
 		border-radius: 26px 26px 0 0;
 		padding: 12px 20px calc(22px + env(safe-area-inset-bottom));
+		max-height: 100%;
+		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
@@ -406,6 +484,30 @@
 		color: #fff;
 		font-weight: 800;
 		font-size: 19px;
+	}
+	.btn-choice {
+		min-height: 60px;
+		padding: 8px 16px;
+		border-radius: 18px;
+		border: 1.5px solid var(--line-strong);
+		background: var(--surface);
+		color: var(--ink);
+		font-weight: 800;
+		font-size: 17px;
+	}
+	.what {
+		display: block;
+		font-weight: 600;
+		font-size: 14px;
+		color: var(--ink-2);
+	}
+	.failed {
+		margin: 0;
+		background: var(--danger);
+		color: #fff;
+		border-radius: 12px;
+		padding: 10px 12px;
+		font-size: 15px;
 	}
 	.btn-wrong {
 		min-height: 52px;

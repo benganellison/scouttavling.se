@@ -53,37 +53,49 @@
 						<span class="pill pill-warn">Konflikt</span>
 					</div>
 					<div class="reports">
-						{#if c.decidedBefore}
-							<section class="report" aria-label="Nuvarande poäng">
+						{#if c.decidedBefore || c.items.some((it) => it.apart)}
+							<section class="report" aria-label="Nuvarande poäng" data-testid="current-score">
 								<h2>Nuvarande poäng</h2>
 								<dl>
-									{#each c.items as it, n (n)}
+									{#each c.items.filter((it) => c.decidedBefore || it.apart) as it, n (n)}
 										<div class:differs={it.open}>
-											<dt>{it.name}</dt>
-											<dd>{val(it.score, 'Ingen poäng')}</dd>
+											<dt>
+												{it.name}{#if it.byHq}<span class="muted small by">Satt av ledningen</span>{/if}
+											</dt>
+											<dd>
+												{#if it.apart}<span class="pill pill-ok">Gäller nu</span>{/if}
+												{val(it.score, 'Ingen poäng')}
+											</dd>
 										</div>
 									{/each}
 								</dl>
-								<div class="row">
-									<form method="POST" action="?/current" use:enhance={decide}>{@render ids(c)}<button class="btn">Behåll</button></form>
-									{#if c.items.some((it) => it.open && it.score)}
-										<form method="POST" action="?/none" use:enhance={decide}>{@render ids(c)}<button class="btn">Ta bort poängen</button></form>
-									{/if}
-								</div>
+								{#if c.decidedBefore}<div class="row">
+										<form method="POST" action="?/current" use:enhance={decide}>{@render ids(c)}<button class="btn">Behåll</button></form>
+										{#if c.items.some((it) => it.open && it.score)}
+											<form method="POST" action="?/none" use:enhance={decide}>{@render ids(c)}<button class="btn">Ta bort poängen</button></form>
+										{/if}
+									</div>{/if}
 							</section>
 						{/if}
 						{#each c.reports as r (r.deviceId)}
 							<section class="report" class:withdrawn={r.withdrawn} aria-label="Rapport från {r.name}" data-testid="report">
-								<h2>{r.name}</h2>
+								<div class="head">
+									<h2>{r.name}</h2>
+									{#if r.countsNow}<span class="pill pill-ok">Gäller nu</span>{/if}
+								</div>
 								<span class="muted small">Rapporterade {r.time}{r.withdrawn ? ' · Har tagit tillbaka rapporten' : ''}</span>
 								<dl>
 									{#each c.items as it, n (n)}
 										<div class:differs={it.open}>
 											<dt>{it.name}</dt>
-											<dd>{val(r.values[n], 'Ej rapporterad')}</dd>
+											<dd>
+												{#if r.counts[n] && !r.countsNow}<span class="pill pill-ok">Gäller nu</span>{/if}
+												{val(r.values[n], 'Ej rapporterad')}
+											</dd>
 										</div>
 									{/each}
 								</dl>
+								{#if r.note}<p class="comment"><strong>Kommentar:</strong> {r.note}</p>{/if}
 								{#if !r.withdrawn}
 									<form method="POST" action="?/report" use:enhance={decide} class="stack tight">
 										{@render ids(c)}
@@ -194,6 +206,22 @@
 		flex-direction: column;
 		gap: 10px;
 	}
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 4px 8px;
+	}
+	.head h2 {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.comment {
+		margin: 0;
+		overflow-wrap: anywhere;
+		white-space: pre-line;
+	}
 	.report.withdrawn dl {
 		opacity: 0.6;
 	}
@@ -205,6 +233,9 @@
 		justify-content: space-between;
 		gap: 12px;
 		padding: 4px 0;
+	}
+	.by {
+		display: block;
 	}
 	dd {
 		margin: 0;

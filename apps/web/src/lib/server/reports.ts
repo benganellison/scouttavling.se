@@ -8,12 +8,15 @@
  *   item make one conflict per patrol and station.
  * - Once decided, the score only changes by HQ. What volunteers do later opens a conflict for HQ.
  * - A decision is refused when what it was based on has changed since it was shown.
+ * - A phone has one comment per patrol and station, for HQ. It is stored on one of its rows there, and
+ *   changing it changes nothing else about the report.
  *
  * Every write locks the patrol row first, so everything about one patrol happens in order.
  */
 import { createHash } from 'node:crypto';
 import { evaluate, InvalidScoreError, isItemOpen, sameScore, standingReport, type ScoreValue } from '@scouttavling/domain';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { OwnReport, PackConflict, ReportedValue } from '#lib/field/protocol.ts';
 import { recordChange } from './changes.ts';
 import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import type { ConflictIncoming } from './db/schema.ts';
@@ -38,6 +41,16 @@ interface ItemRows {
 const activeScore = (s: ScoreRow | undefined): ScoreValue | null => (s?.state === 'active' ? s : null);
 const isOpen = (i: ItemRows) => isItemOpen({ score: activeScore(i.score), decision: i.score?.decision ?? null, reports: i.reports });
 const activeOf = (i: ItemRows, deviceId: string) => i.reports.find((r) => r.deviceId === deviceId && r.state === 'active');
+
+/** The rows one phone has here, one per item it has reported or withdrawn. */
+const rowsOf = (items: ItemRows[], deviceId: string) => items.flatMap((i) => i.reports.filter((r) => r.deviceId === deviceId));
+/** The phone's comment on its report. */
+const noteIn = (rows: ReportRow[]) => rows.find((r) => r.note)?.note ?? null;
+/** When the phone made its report: the items it has withdrawn count only when nothing else is left. */
+function madeAt(rows: ReportRow[]): Date {
+	const active = rows.filter((r) => r.state === 'active');
+	return new Date(Math.min(...(active.length ? active : rows).map((r) => r.reportedAt.getTime())));
+}
 
 async function loadRows(q: Queryable, patrolIds: string[], stationIds: string[]): Promise<Map<string, ItemRows[]>> {
 	const out = new Map<string, ItemRows[]>();
@@ -100,6 +113,35 @@ class PatrolAtStation {
 
 	get openItems() {
 		return this.items.filter(isOpen);
+	}
+
+	/**
+	 * Sets the phone's comment, on one row only: the given item's, or its first active one. Leaves
+	 * `rev` alone, so a decision HQ is about to make still goes through. False when nothing changed.
+	 */
+	async writeNote(deviceId: string, itemId: string, note: string | null): Promise<boolean> {
+		const own = rowsOf(this.items, deviceId);
+		if (noteIn(own) === note && own.filter((r) => r.note).length <= 1) return false;
+		const target = own.find((r) => r.itemId === itemId) ?? own.find((r) => r.state === 'active') ?? own[0];
+		for (const r of own) {
+			const next = r === target ? note : null;
+			if (r.note === next) continue;
+			await this.tx.update(schema.report).set({ note: next }).where(eq(schema.report.id, r.id));
+			r.note = next;
+		}
+		// The score holds a copy of its report's comment. No new version: a decision HQ is about to make stands.
+		for (const i of this.items) {
+			const r = i.reports.find((x) => x.deviceId === deviceId);
+			if (!r || !i.score || i.score.deviceId !== deviceId || i.score.note === r.note) continue;
+			await this.tx.update(schema.score).set({ note: r.note }).where(eq(schema.score.id, i.score.id));
+			i.score = { ...i.score, note: r.note };
+		}
+		return true;
+	}
+
+	/** HQ's page shows the comments of open conflicts. Without the conflict's id: phones need not fetch it. */
+	async noteChanged() {
+		if (this.openItems.length) await recordChange(this.tx, this.competitionId, 'conflict', null);
 	}
 
 	target(i: ItemRows) {
@@ -179,15 +221,20 @@ class PatrolAtStation {
 			.where(and(eq(schema.conflict.patrolId, this.patrolId), eq(schema.conflict.stationId, this.stationId), eq(schema.conflict.status, 'open')))
 			.limit(1);
 		const open = this.openItems.length > 0;
+		let id = row?.id;
 		if (open && !row) {
-			await this.tx.insert(schema.conflict).values({ competitionId: this.competitionId, patrolId: this.patrolId, stationId: this.stationId });
+			[{ id }] = await this.tx
+				.insert(schema.conflict)
+				.values({ competitionId: this.competitionId, patrolId: this.patrolId, stationId: this.stationId })
+				.returning({ id: schema.conflict.id });
 		} else if (!open && row) {
 			await this.tx
 				.update(schema.conflict)
 				.set({ status: 'resolved', resolvedAt: new Date(), resolvedBy: by.userId ?? null })
 				.where(eq(schema.conflict.id, row.id));
 		}
-		if (open || row) await recordChange(this.tx, this.competitionId, 'conflict', null);
+		// With its id: the phones at the station fetch the conflict again, also when no score changed.
+		if (id) await recordChange(this.tx, this.competitionId, 'conflict', id);
 		// A phone shows its report as a conflict until it hears that the conflict is over.
 		for (const i of !open && row ? this.items : touched) if (i.score) await recordChange(this.tx, this.competitionId, 'score', i.score.id);
 	}
@@ -262,9 +309,13 @@ export async function submitReport(w: FromPhone & { raw: RawScore; note?: string
 		// A score with no report behind it (imported, or its phone is gone) is HQ's word.
 		if (activeScore(i.score) && !i.score?.decision && !i.reports.length) await at.markDecided(i, 'hand');
 
+		const note = w.note?.trim() || null;
+		// Everything here was withdrawn, so this is a new report: the comment was about the old one.
+		if (!rowsOf(at.items, w.deviceId).some((r) => r.state === 'active')) await at.writeNote(w.deviceId, w.itemId, null);
+
 		const own = i.reports.find((r) => r.deviceId === w.deviceId);
 		if (own?.state !== 'active' || !sameScore(own, evaluated.value)) {
-			const values = { points, stylePoints, raw: w.raw, note: w.note ?? own?.note ?? null, settled: false };
+			const values = { points, stylePoints, raw: w.raw, settled: false };
 			// Reported again after withdrawing: a new visit, and last in line.
 			const anew = {
 				state: 'active' as const,
@@ -283,7 +334,13 @@ export async function submitReport(w: FromPhone & { raw: RawScore; note?: string
 					.insert(schema.report)
 					.values({ competitionId: w.competitionId, patrolId: w.patrolId, itemId: w.itemId, deviceId: w.deviceId, ...values, ...anew });
 			await at.reload();
+			if (note) await at.writeNote(w.deviceId, w.itemId, note);
 			await at.conclude({ ...w, origin: 'device' }, [at.get(w.itemId)]);
+		} else {
+			if (note && (await at.writeNote(w.deviceId, w.itemId, note))) await at.noteChanged();
+			// HQ has already decided against this very report. The phone marks it as a conflict because of the
+			// answer, and only fetching the score again tells it that there is none.
+			if (!isOpen(i) && !sameScore(activeScore(i.score), evaluated.value)) await recordChange(tx, w.competitionId, 'score', i.score!.id);
 		}
 		const s = at.get(w.itemId).score!;
 		if (!sameScore(activeScore(s), evaluated.value)) return conflictWith(s);
@@ -316,6 +373,22 @@ export async function withdrawReport(w: FromPhone, q: Queryable = db): Promise<R
 	});
 }
 
+/**
+ * A phone writes, changes or (null) clears the comment on its own report. It is saved also when the
+ * conflict is over, and changes neither the score nor what a decision is based on.
+ */
+export async function setNote(w: FromPhone & { note: string | null }, q: Queryable = db): Promise<ReportResult> {
+	return q.transaction(async (tx) => {
+		const stationId = await stationOfItem(tx, w.itemId);
+		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
+		if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
+		if (!rowsOf(at.items, w.deviceId).length) return { result: 'rejected', reason: 'Det finns ingen rapport att kommentera' };
+		const changed = await at.writeNote(w.deviceId, w.itemId, w.note?.trim() || null);
+		if (changed) await at.noteChanged();
+		return { result: changed ? 'accepted' : 'duplicate', version: at.get(w.itemId).score?.version ?? 0 };
+	});
+}
+
 /** A report from a phone without permission waits for HQ. False when the phone has too many waiting. */
 export async function parkReport(
 	w: { competitionId: string; patrolId: string; itemId: string; commandId: string; incoming: ConflictIncoming & { deviceId: string } },
@@ -340,29 +413,62 @@ export async function parkReport(
 	return true;
 }
 
-/** For a phone's pack: which items it has an active report on, and which of those are in conflict. Keys: `patrolId|itemId`. */
-export async function reportsOfPhone(deviceId: string, stationIds: string[]): Promise<{ mine: Set<string>; contested: Set<string> }> {
-	const own = await db
-		.select({ patrolId: schema.report.patrolId, itemId: schema.report.itemId, state: schema.report.state })
-		.from(schema.report)
-		.where(eq(schema.report.deviceId, deviceId));
+export interface PhoneReportsInPack {
+	/** The phone's active reports. Keys: `patrolId|itemId`, as in `contested`. */
+	mine: Map<string, OwnReport>;
+	/** Items it has reported (or withdrawn) that are in an open conflict. */
+	contested: Set<string>;
+	/** Open conflicts where one of its active reports is on an item that needs a decision. */
+	conflicts: PackConflict[];
+}
+
+/** For a phone's pack: its own reports, and the conflicts they are in. Others' reports only there, without comments. */
+export async function reportsOfPhone(deviceId: string, stationIds: string[]): Promise<PhoneReportsInPack> {
+	const own = await db.select().from(schema.report).where(eq(schema.report.deviceId, deviceId));
 	const key = (r: { patrolId: string; itemId: string }) => `${r.patrolId}|${r.itemId}`;
 	const contested = new Set<string>();
+	const conflicts: PackConflict[] = [];
 	if (own.length && stationIds.length) {
 		const open = await db
-			.select({ patrolId: schema.conflict.patrolId })
+			.select({ competitionId: schema.conflict.competitionId, patrolId: schema.conflict.patrolId, stationId: schema.conflict.stationId })
 			.from(schema.conflict)
-			.where(and(inArray(schema.conflict.stationId, stationIds), eq(schema.conflict.status, 'open')));
+			.where(and(inArray(schema.conflict.stationId, stationIds), eq(schema.conflict.status, 'open')))
+			.orderBy(asc(schema.conflict.createdAt));
+		const rows = await loadRows(db, [...new Set(open.map((c) => c.patrolId))], stationIds);
+		const name = open.length ? await namesOf(open[0].competitionId, []) : null;
 		const reported = new Set(own.map(key));
-		for (const [at, items] of await loadRows(db, [...new Set(open.map((c) => c.patrolId))], stationIds)) {
-			const patrolId = at.split('|')[0];
-			for (const i of items) {
-				const k = key({ patrolId, itemId: i.item.id });
-				if (reported.has(k) && isOpen(i)) contested.add(k);
+		for (const { patrolId, stationId } of open) {
+			const items = rows.get(`${patrolId}|${stationId}`) ?? [];
+			const openItems = items.filter(isOpen);
+			for (const { item } of openItems) {
+				const k = key({ patrolId, itemId: item.id });
+				if (reported.has(k)) contested.add(k);
 			}
+			if (!openItems.some((i) => activeOf(i, deviceId))) continue;
+			const valuesOf = (phone: string): ReportedValue[] =>
+				items.flatMap((i) => {
+					const r = activeOf(i, phone);
+					return r ? [{ itemId: i.item.id, points: r.points, stylePoints: r.stylePoints }] : [];
+				});
+			const involved = new Set(openItems.flatMap((i) => i.reports.filter((r) => r.state === 'active').map((r) => r.deviceId)));
+			involved.delete(deviceId);
+			const mine = rowsOf(items, deviceId);
+			conflicts.push({
+				patrolId,
+				stationId,
+				own: { at: madeAt(mine).toISOString(), note: noteIn(mine), values: valuesOf(deviceId) },
+				others: [...involved]
+					.map((phone) => ({ by: name?.(phone) ?? 'Funktionär', at: madeAt(rowsOf(items, phone)).toISOString(), values: valuesOf(phone) }))
+					.sort((a, b) => a.at.localeCompare(b.at))
+			});
 		}
 	}
-	return { mine: new Set(own.filter((r) => r.state === 'active').map(key)), contested };
+	const mine = new Map(
+		own
+			.filter((r) => r.state === 'active')
+			.map((r) => [key(r), { points: r.points, stylePoints: r.stylePoints, raw: r.raw, at: r.reportedAt.toISOString() }] as const)
+	);
+	return { mine, contested, conflicts };
 }
 
 // ---------- HQ ----------
@@ -528,6 +634,12 @@ export interface ReportView {
 	withdrawn: boolean;
 	/** One per item, in the conflict's order; null = not reported. */
 	values: (ScoreValue | null)[];
+	/** The volunteer's comment to HQ. */
+	note: string | null;
+	/** Per item: the score comes from this report. */
+	counts: boolean[];
+	/** Every score here comes from this report. */
+	countsNow: boolean;
 	/** Items with a score that this report says nothing about: HQ must say what happens to them. */
 	missing: string[];
 	/** Some of its scores are the same as another report's. */
@@ -539,7 +651,8 @@ export interface ConflictView {
 	createdAt: Date;
 	patrolId: string;
 	stationId: string;
-	items: { name: string; open: boolean; score: ScoreValue | null }[];
+	/** `apart`: the score comes from none of the reports shown. `byHq`: HQ gave it. */
+	items: { name: string; open: boolean; score: ScoreValue | null; apart: boolean; byHq: boolean }[];
 	reports: ReportView[];
 	/** Somebody has decided before: the score can also be kept or removed. */
 	decidedBefore: boolean;
@@ -570,6 +683,10 @@ async function namesOf(competitionId: string, userIds: (string | null | undefine
 	return (deviceId?: string | null, userId?: string | null) => (deviceId && names.get(deviceId)) || (userId && names.get(userId)) || null;
 }
 
+/** Does the score that counts now come from this report? Not when HQ typed it, or the report is withdrawn. */
+const isScoreFrom = (i: ItemRows, r: ReportRow | undefined) =>
+	!!r && r.state === 'active' && i.score?.origin === 'device' && i.score.deviceId === r.deviceId && sameScore(activeScore(i.score), r);
+
 export async function listConflicts(competitionId: string): Promise<ConflictView[]> {
 	const open = await db
 		.select()
@@ -585,12 +702,16 @@ export async function listConflicts(competitionId: string): Promise<ConflictView
 		const reports = phones.map((deviceId): ReportView => {
 			const mine = items.map((i) => i.reports.find((r) => r.deviceId === deviceId));
 			const present = mine.filter((r) => !!r);
+			const counts = items.map((i, n) => isScoreFrom(i, mine[n]));
 			return {
 				deviceId,
 				name: name(deviceId) ?? 'Okänd enhet',
-				reportedAt: new Date(Math.min(...present.map((r) => r.reportedAt.getTime()))),
+				reportedAt: madeAt(present),
 				withdrawn: present.every((r) => r.state === 'withdrawn'),
 				values: mine.map((r) => (r ? { points: r.points, stylePoints: r.stylePoints } : null)),
+				note: noteIn(present),
+				counts,
+				countsNow: counts.includes(true) && items.every((i, n) => counts[n] || !activeScore(i.score)),
 				missing: missingFrom(all, deviceId).map((i) => i.item.name),
 				partlyAgrees: items.some(
 					(i, n) => mine[n]?.state === 'active' && i.reports.some((r) => r !== mine[n] && r.state === 'active' && sameScore(r, mine[n]!))
@@ -602,7 +723,13 @@ export async function listConflicts(competitionId: string): Promise<ConflictView
 			createdAt: c.createdAt,
 			patrolId: c.patrolId,
 			stationId: c.stationId,
-			items: items.map((i) => ({ name: i.item.name, open: isOpen(i), score: activeScore(i.score) })),
+			items: items.map((i) => ({
+				name: i.item.name,
+				open: isOpen(i),
+				score: activeScore(i.score),
+				apart: !!activeScore(i.score) && !i.reports.some((r) => isScoreFrom(i, r)),
+				byHq: !!activeScore(i.score) && i.score?.origin !== 'device'
+			})),
 			reports: reports.sort((a, b) => a.reportedAt.getTime() - b.reportedAt.getTime()),
 			decidedBefore: all.some((i) => isOpen(i) && !!i.score?.decision),
 			seen: seenOf(all)

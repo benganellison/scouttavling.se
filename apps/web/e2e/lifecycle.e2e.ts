@@ -155,7 +155,7 @@ async function toScan(p: Page, nr: number) {
 	await numberTab.click();
 	for (const d of String(nr)) await p.getByRole('button', { name: d, exact: true }).click();
 	await p.getByRole('button', { name: new RegExp(`^${nr}`) }).click();
-	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng/ }).click();
+	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng|Rapportera ändå/ }).click();
 }
 
 /** Scores one RANGE station with style; leaves the phone on the "Sparat!" screen → next scan. */

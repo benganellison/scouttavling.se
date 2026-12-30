@@ -156,6 +156,9 @@ Points for how a task was done, given beside the ordinary points.
 **Report** (*rapport*):
 A score as sent in by a volunteer. It becomes the score unless it is a conflict, quarantined or refused.
 
+**Comment** (*kommentar*, on the score page *anteckning*):
+A volunteer's short text to HQ about their own report. There is one per report, and other volunteers do not see it.
+
 **Conflict** (*konflikt*):
 Differing reports from two or more volunteers for the same patrol at the same station. The station lead or HQ decides which one counts, unless withdrawals leave no difference.
 _Avoid_: Using it when a volunteer changes their own report

@@ -10,8 +10,9 @@ import { getContext, setContext } from 'svelte';
 import { liveQuery } from 'dexie';
 import { parsePatrolCode, verifyPatrolCode } from '@scouttavling/domain';
 import { fieldDb, type GrantRow, type LocalScore, type LocalStatus, type OutboxRow, type Pack, type PackRow } from './db.ts';
+import { Latest } from './latest.ts';
 import type { PatrolStatus } from './protocol.ts';
-import { PhoneReports, ReportView, type SaveEntry } from './reports.ts';
+import { PhoneReports, ReportView, type OpenConflict, type SaveEntry } from './reports.ts';
 import { AuthError, SyncEngine } from './sync.ts';
 
 export const UNDO_MS = 10_000;
@@ -39,7 +40,14 @@ export class FieldApp {
 	storagePersisted = $state<boolean | null>(null);
 	now = $state(Date.now());
 
-	pack = $derived(this.packRow?.pack ?? null);
+	/** See holdPack. Only in memory. */
+	private keptPack = $state.raw<Pack | null>(null);
+	private holds = new Set<symbol>();
+	/** Held since a write that failed, until the page is left (dropKeptPack). */
+	private afterFailure: (() => void)[] = [];
+	/** Something covers the page and must be answered first: what is outside it can't be used. */
+	modalOpen = $state(false);
+	pack = $derived(this.packRow?.pack ?? this.keptPack);
 	stationId = $derived(this.grant?.stationId ?? this.pack?.myStationIds[0] ?? null);
 	station = $derived(this.pack?.stations.find((s) => s.id === this.stationId) ?? null);
 	items = $derived((this.pack?.items ?? []).filter((i) => i.stationId === this.stationId));
@@ -48,12 +56,27 @@ export class FieldApp {
 	patrolByNumber = $derived(new Map(this.patrols.map((p) => [p.number, p])));
 	private displayName = $derived(this.grant?.displayName ?? '');
 	private view = $derived.by(
-		() => new ReportView({ slug: this.slug, displayName: this.displayName, scores: this.scores, outbox: this.outbox, statuses: this.statuses })
+		() =>
+			new ReportView({
+				slug: this.slug,
+				displayName: this.displayName,
+				scores: this.scores,
+				outbox: this.outbox,
+				statuses: this.statuses,
+				conflicts: this.pack?.conflicts,
+				items: this.pack?.items,
+				patrols: this.pack?.patrols
+			})
 	);
 	statusOverride = $derived(this.view.statusOverride);
 	pendingCount = $derived(this.view.pendingCount);
+	pendingNoteCount = $derived(this.view.pendingNoteCount);
+	/** Open conflicts this phone has a report in, at any of its stations. */
+	conflicts = $derived(this.view.conflicts);
 	conflictCount = $derived(this.view.conflictCount);
 	rejectedCount = $derived(this.view.rejectedCount);
+	/** The phone is disconnected, or its permission has expired: nothing more can be saved. */
+	lostAccess = $derived(!!this.authProblem || !this.packRow);
 	/** The organiser closed the competition: the server no longer accepts reports. */
 	closed = $derived(this.pack?.competition.status === 'closed');
 	unreadCount = $derived((this.pack?.messages ?? []).filter((m) => !m.read).length);
@@ -65,6 +88,14 @@ export class FieldApp {
 	private db = fieldDb();
 	private engine: SyncEngine;
 	private reports: PhoneReports;
+	private scoreRows = new Latest(
+		() => this.db.scores.where('slug').equals(this.slug).toArray(),
+		(v) => (this.scores = v)
+	);
+	private outboxRows = new Latest(
+		() => this.db.outbox.where('slug').equals(this.slug).sortBy('createdAt'),
+		(v) => (this.outbox = v)
+	);
 
 	constructor(slug: string) {
 		this.slug = slug;
@@ -80,11 +111,16 @@ export class FieldApp {
 		const [grant, packRow] = await Promise.all([db.grants.get(slug), db.packs.get(slug)]);
 		this.grant = grant ?? null;
 		this.packRow = packRow ?? null;
+		// Before any screen: the score page fills in this phone's earlier report once, when it opens.
+		await this.refresh();
 		this.subs.push(
-			liveQuery(() => db.scores.where('slug').equals(slug).toArray()).subscribe((v) => (this.scores = v)),
-			liveQuery(() => db.outbox.where('slug').equals(slug).sortBy('createdAt')).subscribe((v) => (this.outbox = v)),
+			liveQuery(this.scoreRows.read).subscribe(this.scoreRows.apply),
+			liveQuery(this.outboxRows.read).subscribe(this.outboxRows.apply),
 			liveQuery(() => db.statuses.where('slug').equals(slug).toArray()).subscribe((v) => (this.statuses = v)),
-			liveQuery(() => db.packs.get(slug)).subscribe((v) => (this.packRow = v ?? null)),
+			liveQuery(() => db.packs.get(slug)).subscribe((v) => {
+				if (v && this.holds.size) this.keptPack = v.pack;
+				this.packRow = v ?? null;
+			}),
 			liveQuery(() => db.grants.get(slug)).subscribe((v) => (this.grant = v ?? null))
 		);
 		// Personal data must not stay on volunteers' phones after the competition: a week after the
@@ -137,6 +173,16 @@ export class FieldApp {
 		return this.view.score(patrolId, itemId);
 	}
 
+	/** What this phone itself has reported for the item (ReportView.own). */
+	own(patrolId: string, itemId: string) {
+		return this.view.own(patrolId, itemId);
+	}
+
+	/** Who has already reported the patrol at this station (ReportView.earlier). */
+	earlier(patrolId: string) {
+		return this.view.earlier(patrolId, this.itemIds());
+	}
+
 	patrolStatus(p: PackPatrol): PatrolStatus {
 		return this.statusOverride.get(p.id)?.status ?? p.status;
 	}
@@ -150,6 +196,14 @@ export class FieldApp {
 	stationResult(patrolId: string) {
 		return this.view.stationResult(patrolId, this.itemIds());
 	}
+
+	/** The score in a conflict, when none of the reports explains it (ReportView.scoreApart). */
+	scoreApart(conflict: OpenConflict) {
+		return this.view.scoreApart(conflict, this.itemIds());
+	}
+
+	/** Conflicts to look at on the phone's other stations. */
+	conflictsElsewhere = $derived(this.view.conflictsElsewhere(this.stationId));
 
 	/** The patrol's line in the log (ReportView.stationReport). */
 	stationReport(patrolId: string) {
@@ -175,15 +229,72 @@ export class FieldApp {
 
 	// ---------- writes ----------
 
+	/**
+	 * After a write: the screens show it when the caller goes on. liveQuery alone would show it a moment
+	 * later, and a page opened in between would start from the report that was just withdrawn.
+	 */
+	private async refresh() {
+		try {
+			await Promise.all([this.scoreRows.refresh(), this.outboxRows.refresh()]);
+		} catch {
+			/* what was written is stored all the same, and liveQuery shows it */
+		}
+	}
+
+	/**
+	 * Keeps the pack in memory until the returned function is called. When the phone loses its access the
+	 * stored pack is deleted, and without this the page would go with it, and what the volunteer has
+	 * entered there. A page that holds the pack must let go of it when it is left.
+	 */
+	holdPack(): () => void {
+		const hold = Symbol('hold');
+		this.holds.add(hold);
+		this.keptPack = this.pack;
+		return () => {
+			this.holds.delete(hold);
+			// Not at once: a page lets go while Svelte is taking it down, and the layout around it must not lose
+			// the pack in the middle of that. The next page may also have taken hold of it by then.
+			queueMicrotask(() => {
+				if (!this.holds.size) this.keptPack = null;
+			});
+		};
+	}
+
+	/** Holds the pack from just before a write until it has succeeded or, if not, the page is left (dropKeptPack). */
+	private async keepPack<T>(write: () => Promise<T>): Promise<T> {
+		const release = this.holdPack();
+		try {
+			const done = await write();
+			await this.refresh();
+			release();
+			this.dropKeptPack();
+			return done;
+		} catch (e) {
+			this.afterFailure.push(release);
+			throw e;
+		}
+	}
+
+	dropKeptPack() {
+		this.afterFailure.splice(0).forEach((release) => release());
+	}
+
+	/** Throws when nothing was saved; the page then stays until the volunteer leaves it (keepPack). */
 	async saveScores(patrolId: string, entries: SaveEntry[]): Promise<string> {
-		const groupId = await this.reports.save(patrolId, entries);
+		const groupId = await this.keepPack(() => this.reports.save(patrolId, entries));
 		this.flushSoon();
 		return groupId;
 	}
 
-	/** "Ta bort" and "Ta tillbaka min rapport": withdraws every item of the station this phone has reported. */
+	/** The comment on this phone's report at the selected station. Throws like saveScores. */
+	async setNote(patrolId: string, note: string): Promise<void> {
+		await this.keepPack(() => this.reports.setNote(patrolId, this.itemIds(), note));
+		this.flushSoon();
+	}
+
+	/** "Ta bort" and "Ta tillbaka min rapport": withdraws every item of the station this phone has reported. Throws like saveScores. */
 	async voidPatrol(patrolId: string): Promise<string> {
-		const groupId = await this.reports.withdraw(patrolId, this.itemIds());
+		const groupId = await this.keepPack(() => this.reports.withdraw(patrolId, this.itemIds()));
 		this.flushSoon();
 		return groupId;
 	}
@@ -195,7 +306,9 @@ export class FieldApp {
 	}
 
 	async undo(groupId: string) {
-		if (await this.reports.undo(groupId)) this.flushSoon();
+		const queued = await this.reports.undo(groupId);
+		await this.refresh();
+		if (queued) this.flushSoon();
 	}
 
 	/** A report the server refused: remove it from the log, then fetch what the server has. */
@@ -213,7 +326,10 @@ export class FieldApp {
 	}
 
 	async selectStation(stationId: string) {
-		if (this.grant) await this.db.grants.update(this.slug, { stationId });
+		if (!this.grant) return;
+		await this.db.grants.update(this.slug, { stationId });
+		// At once, not when liveQuery gets to it: the caller goes on to show something there.
+		this.grant = (await this.db.grants.get(this.slug)) ?? null;
 	}
 
 	// ---------- sync loop ----------
@@ -244,6 +360,7 @@ export class FieldApp {
 				this.failures = 0;
 				this.lastSyncAt = Date.now();
 				this.lastFailedAt = null;
+				this.authProblem = null; // joined again, in another tab
 				this.online = true;
 			} catch (e) {
 				if (e instanceof AuthError) {
@@ -259,7 +376,7 @@ export class FieldApp {
 			} finally {
 				this.syncing = false;
 				const backoff = this.failures ? Math.min(TICK_MS * 2 ** (this.failures - 1), MAX_BACKOFF_MS) * (0.8 + Math.random() * 0.4) : TICK_MS;
-				this.schedule(this.pendingCount && !this.failures ? Math.min(backoff, FLUSH_DELAY_MS) : backoff);
+				this.schedule((this.pendingCount || this.pendingNoteCount) && !this.failures ? Math.min(backoff, FLUSH_DELAY_MS) : backoff);
 			}
 		};
 		const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;

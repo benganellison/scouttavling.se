@@ -86,7 +86,7 @@ async function pickByNumber(p: Page, nr: number) {
 
 async function scoreRange(p: Page, nr: number, points: number, style: number, name?: string) {
 	await pickByNumber(p, nr);
-	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng/ }).click();
+	await p.getByRole('button', { name: /Ja, sätt poäng|Ändra poäng|Rapportera ändå/ }).click();
 	await beat(p, 400);
 	await p.getByRole('button', { name: String(points), exact: true }).click();
 	await beat(p, 300);

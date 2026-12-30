@@ -13,11 +13,13 @@
 							icon: 'clock' as const,
 							text: !app.online || app.lastFailedAt ? `${app.pendingCount} väntar på täckning` : `${app.pendingCount} väntar`
 						}
-					: app.lastSyncAt
-						? { cls: 'ok', icon: 'check' as const, text: 'Synkad', time: hhmm(app.lastSyncAt) }
-						: !app.online
-							? { cls: 'warn', icon: 'offline' as const, text: 'Ingen täckning' }
-							: { cls: 'ok', icon: 'clock' as const, text: 'Synkar…' }
+					: app.pendingNoteCount > 0
+						? { cls: 'warn', icon: 'clock' as const, text: !app.online || app.lastFailedAt ? 'Kommentar väntar på täckning' : 'Kommentar väntar' }
+						: app.lastSyncAt
+							? { cls: 'ok', icon: 'check' as const, text: 'Synkad', time: hhmm(app.lastSyncAt) }
+							: !app.online
+								? { cls: 'warn', icon: 'offline' as const, text: 'Ingen täckning' }
+								: { cls: 'ok', icon: 'clock' as const, text: 'Synkar…' }
 	);
 </script>
 

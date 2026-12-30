@@ -238,7 +238,8 @@
 
 <style>
 	.desk {
-		height: 100dvh;
+		flex: 1;
+		min-height: 0;
 		display: grid;
 		grid-template-columns: 400px minmax(0, 1fr);
 		overflow: hidden;
@@ -595,8 +596,7 @@
 	@media (max-width: 900px) {
 		.desk {
 			grid-template-columns: 1fr;
-			height: auto;
-			overflow: visible;
+			overflow-y: auto;
 		}
 		.tr {
 			grid-template-columns: minmax(0, 1fr) 90px;

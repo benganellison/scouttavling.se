@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ItemInput from '#lib/field/ui/ItemInput.svelte';
-	import { onDestroy } from 'svelte';
+	import NoteField from '#lib/field/ui/NoteField.svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { evaluate, isCheckpointOnly, scorableItems } from '@scouttavling/domain';
 	import { useField, hhmm, shortTroop, UNDO_MS, type PackItem } from '#lib/field/app.svelte.ts';
@@ -13,29 +14,40 @@
 
 	let values = $state<Record<string, number | null>>({});
 	let styles = $state<Record<string, number | null>>({});
+	/** What the page was filled in with: this phone's earlier report, or nothing. */
+	let start = $state.raw<{ values: Record<string, number | null>; styles: Record<string, number | null> }>({ values: {}, styles: {} });
 	let note = $state('');
 	let showNote = $state(false);
 	let prefilled = $state<string | null>(null);
 	let saved = $state<{ groupId: string; line: string; at: number } | null>(null);
 	let undone = $state(false);
 	let busy = $state(false);
+	/** The last save did not go through. What was entered stays. */
+	let failed = $state(false);
 	let tick = $state(Date.now());
 	const timer = setInterval(() => (tick = Date.now()), 250);
-	onDestroy(() => clearInterval(timer));
+	// From the start, not from "Spara": the phone usually learns that it has lost its access in between.
+	const releasePack = app.holdPack();
+	onDestroy(() => {
+		clearInterval(timer);
+		releasePack();
+		app.dropKeptPack();
+	});
 
-	// Pre-fill with the current values when editing ("Ändra poäng").
+	// Pre-fill with this phone's own report when changing it ("Ändra poäng"). Somebody else's score is only
+	// shown: copied from there, it would be no report of what the volunteer saw.
 	$effect(() => {
 		if (!patrol || prefilled === patrol.id || !app.items.length) return;
 		const v: Record<string, number | null> = {};
 		const s: Record<string, number | null> = {};
 		for (const it of app.items) {
-			const d = app.display(patrol.id, it.id);
-			const active = d && d.state === 'active';
-			v[it.id] = active ? d.raw.value : null;
-			s[it.id] = active ? (d.raw.style ?? null) : null;
+			const own = app.own(patrol.id, it.id);
+			v[it.id] = own?.raw.value ?? null;
+			s[it.id] = own?.raw.style ?? null;
 		}
 		values = v;
 		styles = s;
+		start = { values: { ...v }, styles: { ...s } };
 		prefilled = patrol.id;
 	});
 
@@ -73,14 +85,22 @@
 		return 'Välj stilpoäng';
 	});
 
-	const already = $derived(patrol ? app.stationResult(patrol.id) : null);
+	const earlier = $derived(patrol ? app.earlier(patrol.id) : null);
+	/** Something here would be lost: it is not what the page started with. */
+	const entered = $derived(!!note.trim() || manual.some((i) => values[i.id] !== start.values[i.id] || (i.styleEnabled && styles[i.id] !== start.styles[i.id])));
+	const unsaved = $derived(!saved && (failed || (app.lostAccess && entered)));
+	// Nothing to lose: the ordinary page for a phone without access.
+	$effect(() => {
+		if (app.lostAccess && !entered && !failed && !saved && !busy) untrack(releasePack);
+	});
 
 	async function save() {
 		if (!patrol || !ready || busy) return;
 		busy = true;
+		failed = false;
 		try {
 			const entries = [
-				...autoItems.filter((i) => app.display(patrol.id, i.id)?.state !== 'active').map((i) => ({ itemId: i.id, value: 0, style: null })),
+				...autoItems.filter((i) => !app.own(patrol.id, i.id)).map((i) => ({ itemId: i.id, value: 0, style: null })),
 				...app.items.filter((i) => i.mode === 'CHECKIN').map((i) => ({ itemId: i.id, value: 0, style: null })),
 				...manual.map((i, idx) => ({
 					itemId: i.id,
@@ -94,6 +114,9 @@
 			tick = Date.now();
 			saved = { groupId, at: tick, line: checkin ? `${patrol.name} incheckade ${hhmm(app.serverNow())}` : `${patrol.name} · ${sumText}` };
 			undone = false;
+		} catch (e) {
+			console.error(e);
+			failed = true;
 		} finally {
 			busy = false;
 		}
@@ -132,16 +155,24 @@
 
 		<main class:single inert={!!saved}>
 			{#if undone}<p class="undone" role="status">Ångrat — inget sparades. Välj igen eller gå tillbaka.</p>{/if}
-			{#if already && !undone}
-				<p class="editing">Ändrar rapport från {hhmm(already.at)}{already.by ? ` (${already.by})` : ''}</p>
+			{#if earlier && !undone && !saved}
+				<p class="editing">
+					{#if earlier.by === 'me'}
+						Ändrar din rapport från {hhmm(earlier.at)}
+					{:else}
+						Redan rapporterad {hhmm(earlier.at)} av {earlier.name}{checkin
+							? '.'
+							: `: ${anyStyle ? `${earlier.points} + ${earlier.stylePoints}` : earlier.points} p. Om dina poäng är andra avgör ledningen vilka som gäller.`}
+					{/if}
+				</p>
 			{/if}
 
 			{#each autoItems as it (it.id)}
-				{@const d = app.display(patrol.id, it.id)}
+				{@const own = app.own(patrol.id, it.id)}
 				<div class="auto">
 					<span class="tick"><Icon name="check" size={20} stroke={3} /></span>
 					<span class="auto-name">{it.name}</span>
-					<span class="auto-at">{d && d.state === 'active' ? hhmm(d.at) : hhmm(app.now + (app.packRow?.offsetMs ?? 0))} · automatiskt</span>
+					<span class="auto-at">{own ? hhmm(own.at) : hhmm(app.now + (app.packRow?.offsetMs ?? 0))} · automatiskt</span>
 				</div>
 			{/each}
 
@@ -174,15 +205,21 @@
 			{/each}
 
 			{#if showNote}
-				<label class="note">
-					<span class="label">Anteckning</span>
-					<textarea bind:value={note} rows="2" maxlength="500" aria-describedby="note-help"></textarea>
-					<span class="help" id="note-help">Bara om poängen behöver förklaras. Skriv inte namn eller något om hälsa.</span>
-				</label>
+				<NoteField bind:value={note} label="Anteckning" help="Bara om poängen behöver förklaras." />
 			{/if}
 		</main>
 
 		<footer inert={!!saved}>
+			{#if unsaved}
+				<p class="failed" role="alert" data-testid="save-failed">
+					<strong>Rapporten är INTE sparad.</strong>
+					{#if app.lostAccess}
+						Telefonen har förlorat sin behörighet. Skriv upp poängen, skanna inbjudan igen och rapportera sedan på nytt.
+					{:else}
+						Det du har fyllt i finns kvar här. Försök igen, och skriv upp poängen på papper om det inte går.
+					{/if}
+				</p>
+			{/if}
 			<button type="button" class="save" disabled={!ready || busy} onclick={save}>{saveLabel}</button>
 			{#if !checkin && !showNote}
 				<button type="button" class="add-note" onclick={() => (showNote = true)}>+ Anteckning (valfritt)</button>
@@ -197,11 +234,13 @@
 					<span class="s-title">Sparat!</span>
 					<span class="s-line">{saved.line}</span>
 				</div>
-				<span class="s-pill"><Icon name="check" size={14} stroke={2.8} /> Sparad i telefonen · skickas automatiskt</span>
+				<span class="s-pill"
+					><Icon name="check" size={14} stroke={2.8} /> {app.lostAccess ? 'Rapporten är sparad' : 'Sparad i telefonen · skickas automatiskt'}</span
+				>
 				<div class="s-actions">
 					<!-- svelte-ignore a11y_autofocus -->
 					<a class="s-next" href="{base}/scan" autofocus>Skanna nästa patrull</a>
-					{#if undoLeft > 0}
+					{#if undoLeft > 0 && !app.lostAccess}
 						<button type="button" class="s-undo" onclick={undo}><Icon name="undo" size={20} /> Ångra ({undoLeft} s)</button>
 					{:else}
 						<a class="s-undo" href={base}>Till kontrollen</a>
@@ -214,7 +253,7 @@
 
 <style>
 	.missing {
-		min-height: 100dvh;
+		flex: 1;
 		display: flex;
 		flex-direction: column;
 		gap: 16px;
@@ -222,7 +261,8 @@
 		justify-content: center;
 	}
 	.screen {
-		height: 100dvh;
+		flex: 1;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
@@ -355,10 +395,13 @@
 		font-size: 28px;
 		line-height: 1.15;
 	}
-	.note {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
+	.failed {
+		margin: 0 0 6px;
+		background: var(--danger);
+		color: #fff;
+		border-radius: 12px;
+		padding: 10px 12px;
+		font-size: 15px;
 	}
 	footer {
 		padding: 10px 14px calc(12px + env(safe-area-inset-bottom));

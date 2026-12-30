@@ -19,23 +19,28 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 
 	const isDesk = device.role === 'startfinish';
 	// A station phone needs a new pack only for changes that concern it: the competition, stations,
-	// patrols, messages, or scores at its own stations. Most changes during a competition are scores
+	// patrols, messages, or scores and conflicts at its own stations. Most changes during a competition are scores
 	// elsewhere; those answer "unchanged" (with the new cursor) instead of ~200 KB per phone and pull.
 	// The start & finish desk shows every patrol's progress, so any change counts there.
 	if (since !== null && !isDesk) {
 		const mine = device.stationIds.filter((id) => ctx.claims.stations.includes(id));
-		const myScores = mine.length
+		const mineSql = sql.join(
+			mine.map((id) => sql`${id}`),
+			sql`, `
+		);
+		// A conflict can open, change or end without any score changing. (Changes without a conflict's id,
+		// such as a comment for HQ, are not for the phones.)
+		const atMine = mine.length
 			? sql`(c.kind = 'score' and exists (
 					select 1 from score s join score_item i on i.id = s.item_id
-					where s.id = c.entity_id and i.station_id in (${sql.join(
-						mine.map((id) => sql`${id}`),
-						sql`, `
-					)})))`
+					where s.id = c.entity_id and i.station_id in (${mineSql})))
+				or (c.kind = 'conflict' and exists (
+					select 1 from conflict k where k.id = c.entity_id and k.station_id in (${mineSql})))`
 			: sql`false`;
 		const relevant = await db.execute(sql`
 			select 1 from change_log c
 			where c.competition_id = ${comp.id} and c.seq > ${since}
-				and (c.kind in ('competition', 'station', 'patrol', 'message') or ${myScores})
+				and (c.kind in ('competition', 'station', 'patrol', 'message') or ${atMine})
 			limit 1`);
 		if ((relevant as unknown as unknown[]).length === 0) return { unchanged: true as const, cursor, serverTime };
 	}
@@ -80,7 +85,7 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 				)
 		: [];
 
-	const { mine, contested } = await reportsOfPhone(device.id, isDesk ? [] : myStationIds);
+	const { mine, contested, conflicts } = await reportsOfPhone(device.id, isDesk ? [] : myStationIds);
 
 	// Desk: per-patrol progress (kontroller x/y, poäng, senast sedd, tid ute).
 	let progress: Record<
@@ -222,10 +227,14 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 			state: s.state,
 			version: s.version,
 			at: s.updatedAt.toISOString(),
+			...(s.origin === 'device' && s.state === 'active' && s.scoredAt ? { madeAt: s.scoredAt.toISOString() } : {}),
 			by: s.origin === 'device' ? (by ?? 'Funktionär') : s.origin === 'paper' ? 'Pappersprotokoll' : 'Tävlingsledningen',
 			mine: mine.has(`${s.patrolId}|${s.itemId}`),
+			own: mine.get(`${s.patrolId}|${s.itemId}`),
+			fromMe: s.origin === 'device' && s.deviceId === device.id,
 			contested: contested.has(`${s.patrolId}|${s.itemId}`)
 		})),
+		conflicts,
 		progress,
 		messages
 	};

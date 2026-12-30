@@ -14,8 +14,19 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
-	const { submitReport, withdrawReport, correctScore, decideConflict, decideParked, parkReport, listConflicts, listParked, openDecisions, reportsOfPhone } =
-		await import('./reports.ts');
+	const {
+		submitReport,
+		withdrawReport,
+		setNote,
+		correctScore,
+		decideConflict,
+		decideParked,
+		parkReport,
+		listConflicts,
+		listParked,
+		openDecisions,
+		reportsOfPhone
+	} = await import('./reports.ts');
 	const { loadFeed } = await import('./dashboard.ts');
 	const { recordChange } = await import('./changes.ts');
 	const { eq, and } = await import('drizzle-orm');
@@ -71,8 +82,18 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 			.values({ competitionId: compId, number: n, name: `P${n}`, troop: 'Testkåren' })
 			.returning();
 		const at = (item: number) => ({ competitionId: compId, patrolId: p.id, itemId: items[item - 1] });
-		const report = (who: Name, item: number, value: number, time?: string) =>
-			submitReport({ ...at(item), deviceId: phone[who], raw: { value, style: null }, at: time ? new Date(time) : null });
+		const report = (who: Name, item: number, value: number, time?: string, note?: string) =>
+			submitReport({ ...at(item), deviceId: phone[who], raw: { value, style: null }, at: time ? new Date(time) : null, note });
+		const comment = (who: Name, item: number, note: string | null) => setNote({ ...at(item), deviceId: phone[who], note });
+		const reportRows = async (who: Name) =>
+			(
+				await db
+					.select()
+					.from(schema.report)
+					.where(and(eq(schema.report.patrolId, p.id), eq(schema.report.deviceId, phone[who])))
+			).sort((a, b) => items.indexOf(a.itemId) - items.indexOf(b.itemId));
+		/** The conflicts in the phone's pack that are about this patrol. */
+		const packed = async (who: Name) => (await reportsOfPhone(phone[who], [stationId])).conflicts.filter((c) => c.patrolId === p.id);
 		const withdraw = (who: Name, item: number) => withdrawReport({ ...at(item), deviceId: phone[who] });
 		const row = async (item: number) =>
 			(
@@ -103,7 +124,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 			return decideConflict(compId, c.id, choice, c.seen, hq);
 		};
 		const choose = (who: Name, rest?: 'keep' | 'drop') => decide({ use: 'report', deviceId: phone[who], rest });
-		return { id: p.id, number: n, at, report, withdraw, row, score, correct, conflict, decide, choose };
+		return { id: p.id, number: n, at, report, comment, reportRows, packed, withdraw, row, score, correct, conflict, decide, choose };
 	}
 
 	describe('before a decision', () => {
@@ -341,6 +362,227 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 		]);
 		await p.choose('anna');
 		expect(await of('erik')).toEqual([true, false]);
+	});
+
+	describe('the comment on a report', () => {
+		it('is shown to HQ, and changes nothing else: a decision on what was shown before it goes through', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8, '2026-05-15T10:00:00Z');
+			await p.report('erik', 1, 5, '2026-05-15T09:30:00Z');
+			const shown = (await p.conflict())!;
+			const before = [await p.row(1), await p.reportRows('erik')] as const;
+			expect(await p.comment('erik', 1, '  Vi bytte nummer  ')).toMatchObject({ result: 'accepted' });
+			const now = (await p.conflict())!;
+			expect(now.seen).toBe(shown.seen);
+			expect(now.reports.map((r) => [r.name, r.note])).toEqual([
+				['erik', 'Vi bytte nummer'],
+				['anna', null]
+			]);
+			expect([await p.row(1), (await p.reportRows('erik')).map((r) => ({ ...r, note: null }))]).toEqual(before);
+			expect(await decideConflict(compId, shown.id, { use: 'report', deviceId: phone.erik }, shown.seen, hq)).toMatchObject({ ok: true });
+		});
+
+		it('twice is the same as once, and empty clears it', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			expect(await p.comment('anna', 1, 'Regnade')).toMatchObject({ result: 'accepted' });
+			expect(await p.comment('anna', 1, 'Regnade')).toMatchObject({ result: 'duplicate' });
+			expect(await p.comment('anna', 1, '   ')).toMatchObject({ result: 'accepted' });
+			expect((await p.reportRows('anna'))[0].note).toBeNull();
+			expect(await p.comment('anna', 1, null)).toMatchObject({ result: 'duplicate' });
+		});
+
+		it('is saved when the conflict is over, and opens nothing', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			await p.report('erik', 1, 5);
+			await p.choose('anna');
+			const before = await p.reportRows('erik');
+			expect(before[0].settled).toBe(true);
+			expect(await p.comment('erik', 1, 'Sent')).toMatchObject({ result: 'accepted' });
+			expect(await p.reportRows('erik')).toEqual([{ ...before[0], note: 'Sent' }]);
+			expect([await p.score(1), await p.conflict()]).toEqual([8, null]);
+		});
+
+		it('needs a report from the same phone at the station, and creates none', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			expect(await p.comment('erik', 1, 'Hej')).toMatchObject({ result: 'rejected', reason: expect.stringMatching(/ingen rapport/) });
+			expect(await p.reportRows('erik')).toEqual([]);
+			expect((await p.reportRows('anna'))[0].note).toBeNull();
+		});
+
+		it('there is one per report, also with several items, whichever of them it is sent with', async () => {
+			const p = await newPatrol();
+			for (const n of [1, 2]) await p.report('anna', n, 8, undefined, n === 1 ? 'Med poängen' : undefined);
+			for (const n of [1, 2]) await p.report('erik', n, 5);
+			const notes = async () => (await p.reportRows('anna')).map((r) => r.note);
+			expect(await notes()).toEqual(['Med poängen', null]);
+			await p.comment('anna', 2, 'Ändrad');
+			expect(await notes()).toEqual([null, 'Ändrad']);
+			// An item the phone has not reported: still the comment on its report there.
+			await p.comment('anna', 4, 'Igen');
+			expect(await notes()).toEqual(['Igen', null]);
+			expect((await p.conflict())!.reports.find((r) => r.name === 'anna')!.note).toBe('Igen');
+			await p.comment('anna', 2, null);
+			expect(await notes()).toEqual([null, null]);
+		});
+
+		it('sent with an unchanged score it is saved, without a new version of the report', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			await p.report('erik', 1, 5);
+			const { seen } = (await p.conflict())!;
+			expect(await p.report('anna', 1, 8, undefined, 'Säker')).toMatchObject({ result: 'duplicate' });
+			expect(await p.conflict()).toMatchObject({ seen });
+			expect((await p.reportRows('anna'))[0]).toMatchObject({ note: 'Säker', rev: 1 });
+			// A changed score without a comment keeps it.
+			await p.report('anna', 1, 9);
+			expect((await p.reportRows('anna'))[0]).toMatchObject({ note: 'Säker', rev: 2 });
+		});
+
+		it('does not follow along when the patrol is reported again after a withdrawal', async () => {
+			const p = await newPatrol();
+			for (const n of [1, 2]) await p.report('anna', n, 8);
+			await p.comment('anna', 1, 'Om den förra');
+			for (const n of [1, 2]) await p.withdraw('anna', n);
+			// The other item first: the comment is on a row that is still withdrawn then.
+			await p.report('anna', 2, 6);
+			expect((await p.reportRows('anna')).map((r) => r.note)).toEqual([null, null]);
+			await p.report('anna', 1, 6, undefined, 'Om den nya');
+			expect((await p.reportRows('anna')).map((r) => r.note)).toEqual(['Om den nya', null]);
+		});
+	});
+
+	describe('"Gäller nu"', () => {
+		const now = async (p: Awaited<ReturnType<typeof newPatrol>>) =>
+			Object.fromEntries((await p.conflict())!.reports.map((r) => [r.name, r.countsNow || (r.counts.includes(true) ? r.counts : false)]));
+
+		it('is on the report the score comes from, and moves when that one is withdrawn', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			await p.report('erik', 1, 5);
+			await p.report('cia', 1, 5);
+			expect(await now(p)).toEqual({ anna: true, erik: false, cia: false });
+			await p.report('erik', 1, 6);
+			await p.withdraw('anna', 1);
+			expect(await now(p)).toEqual({ anna: false, erik: true, cia: false });
+		});
+
+		it('is on no report when HQ typed the score, or when the chosen one is withdrawn', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			await p.correct(1, 5);
+			await p.report('erik', 1, 6);
+			await p.report('cia', 1, 5);
+			expect(await now(p)).toEqual({ anna: false, erik: false, cia: false });
+
+			const q = await newPatrol();
+			await q.report('anna', 1, 8);
+			await q.report('erik', 1, 5);
+			await q.choose('erik');
+			await q.withdraw('erik', 1);
+			expect(await now(q)).toEqual({ anna: false, erik: false });
+		});
+
+		it('is per item when the scores come from different reports', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			for (const n of [1, 2]) await p.report('erik', n, 5);
+			expect(await now(p)).toEqual({ anna: [true, false], erik: [false, true] });
+			await p.correct(2, 7);
+			expect(await now(p)).toEqual({ anna: [true, false], erik: false });
+		});
+
+		it('is per item when HQ typed one of the scores, and that score is shown apart from the reports', async () => {
+			const p = await newPatrol();
+			for (const n of [1, 2]) await p.report('anna', n, 8);
+			await p.correct(2, 3);
+			await p.report('erik', 1, 5);
+			await p.report('erik', 2, 3); // the same as HQ's, but not where the score comes from
+			expect(await now(p)).toEqual({ anna: [true, false], erik: false });
+			expect((await p.conflict())!.items.map((i) => [i.score?.points, i.apart, i.byHq])).toEqual([
+				[8, false, false],
+				[3, true, true]
+			]);
+		});
+	});
+
+	describe("the score's copy of the comment", () => {
+		it('follows a change and a clearing, without a new version, and is not left by another phone', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8, undefined, 'Första');
+			await p.report('erik', 1, 5);
+			const { version, updatedAt } = await p.row(1);
+			const { seen } = (await p.conflict())!;
+			await p.comment('erik', 1, 'Eriks ord');
+			expect((await p.row(1)).note).toBe('Första');
+			await p.comment('anna', 1, 'Andra');
+			expect((await p.row(1)).note).toBe('Andra');
+			await p.comment('anna', 1, null);
+			expect(await p.row(1)).toMatchObject({ note: null, version, updatedAt });
+			expect((await p.conflict())!.seen).toBe(seen);
+
+			await p.comment('anna', 1, 'Annas ord');
+			await p.comment('erik', 1, null);
+			await p.withdraw('anna', 1);
+			expect(await p.row(1)).toMatchObject({ points: 5, note: null });
+		});
+	});
+
+	describe("a phone's own conflicts", () => {
+		it('have both reports with the time they were made, but nobody else’s comment', async () => {
+			const p = await newPatrol();
+			for (const n of [1, 2]) await p.report('anna', n, 8, `2026-05-15T10:0${n}:00Z`);
+			await p.report('erik', 1, 5, '2026-05-15T09:30:00Z');
+			await p.comment('anna', 1, 'Annas ord');
+			await p.comment('erik', 1, 'Eriks ord');
+			const value = (item: number, points: number) => ({ itemId: items[item - 1], points, stylePoints: 0 });
+			expect(await p.packed('anna')).toEqual([
+				{
+					patrolId: p.id,
+					stationId,
+					own: { at: '2026-05-15T10:01:00.000Z', note: 'Annas ord', values: [value(1, 8), value(2, 8)] },
+					others: [{ by: 'erik', at: '2026-05-15T09:30:00.000Z', values: [value(1, 5)] }]
+				}
+			]);
+			const erik = await p.packed('erik');
+			expect(erik[0].others).toEqual([{ by: 'anna', at: '2026-05-15T10:01:00.000Z', values: [value(1, 8), value(2, 8)] }]);
+			expect(JSON.stringify(erik)).not.toContain('Annas ord');
+			expect(JSON.stringify(erik)).not.toContain(phone.anna);
+		});
+
+		it('are not for a phone without a report in them, but for a third one that agrees', async () => {
+			const p = await newPatrol();
+			for (const n of [1, 2]) await p.report('anna', n, 8);
+			await p.report('erik', 1, 5);
+			expect(await p.packed('cia')).toEqual([]);
+			await p.report('cia', 2, 8); // an item nobody disagrees about
+			expect(await p.packed('cia')).toEqual([]);
+			await p.report('cia', 1, 8);
+			expect((await p.packed('cia'))[0].others.map((o) => o.by).sort()).toEqual(['anna', 'erik']);
+		});
+
+		it('end with a withdrawal or a decision; the own report is told apart from the score', async () => {
+			const p = await newPatrol();
+			await p.report('anna', 1, 8);
+			await p.report('erik', 1, 5, '2026-05-15T09:30:00Z');
+			await p.choose('anna');
+			expect([await p.packed('anna'), await p.packed('erik')]).toEqual([[], []]);
+			expect((await reportsOfPhone(phone.erik, [stationId])).mine.get(`${p.id}|${items[0]}`)).toEqual({
+				points: 5,
+				stylePoints: 0,
+				raw: { value: 5, style: null },
+				at: '2026-05-15T09:30:00.000Z'
+			});
+
+			const q = await newPatrol();
+			for (const who of ['anna', 'erik', 'cia'] as const) await q.report(who, 1, who === 'anna' ? 8 : 5);
+			await q.withdraw('erik', 1);
+			expect([(await q.packed('erik')).length, (await q.packed('anna')).length, (await q.packed('cia')).length]).toEqual([0, 1, 1]);
+			await q.withdraw('cia', 1);
+			expect(await q.packed('anna')).toEqual([]);
+		});
 	});
 
 	it('two first reports at the same moment: one score, one conflict, no error', async () => {
