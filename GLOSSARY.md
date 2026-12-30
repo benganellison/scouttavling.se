@@ -48,14 +48,14 @@ The people running the competition on the day; who volunteers call.
 _Avoid_: HQ (that is the place, not the people)
 
 **HQ** (*ledningscentralen*):
-Where a running competition is monitored, and where conflicts the stations have not settled are decided.
+Where a running competition is monitored. It can decide any conflict, and is alarmed about those the stations have not settled.
 
 **Volunteer** (*funktionär*):
 A person who reports from a station or the start & finish desk. Needs no account.
 _Avoid_: Official, judge
 
 **Station lead** (*kontrollansvarig*):
-A volunteer who may also decide conflicts and correct others' scores at their own station. A station can have several.
+A volunteer who may also decide conflicts and correct others' scores at their own station, except what HQ has decided. The role belongs to their phone. A station can have several.
 _Avoid_: Station contact (a name and phone number, with no rights)
 
 **Start & finish desk** (*start & mål*):
@@ -157,10 +157,10 @@ Points for how a task was done, given beside the ordinary points.
 A score as sent in by a volunteer. It becomes the score unless it is a conflict, quarantined or refused.
 
 **Comment** (*kommentar*, on the score page *anteckning*):
-A volunteer's short text to HQ about their own report. There is one per report, and other volunteers do not see it.
+A volunteer's short text to the station lead and HQ about their own report. There is one per report, and other volunteers do not see it.
 
 **Conflict** (*konflikt*):
-Differing reports from two or more volunteers for the same patrol at the same station. The station lead or HQ decides which one counts, unless withdrawals leave no difference.
+Differing reports from two or more volunteers for the same patrol at the same station. The station lead or HQ decides which one counts, unless withdrawals leave no difference. Only HQ decides when it has already decided a score there.
 _Avoid_: Using it when a volunteer changes their own report
 
 **Quarantine** (*karantän*):
@@ -186,7 +186,7 @@ A patrol's own paper card with its scores.
 ### Joining and privacy
 
 **Invite** (*inbjudan*):
-The QR code or link that lets volunteers join a station or the start & finish desk.
+The QR code or link that lets volunteers join a station or the start & finish desk. A station can have a second one, for its station leads.
 
 **Personal-data removal** (*ta bort personuppgifter*):
 Permanently clearing everything that identifies a person from a closed competition. Results stay the same.
