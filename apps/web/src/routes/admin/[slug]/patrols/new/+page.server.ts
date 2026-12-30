@@ -1,7 +1,8 @@
 import { redirect } from '@sveltejs/kit';
 import { requireCompetition } from '#lib/server/auth.ts';
+import { nextPatrolNumber } from '#lib/server/patrols.ts';
 import { loadTracks } from '#lib/server/prep.ts';
-import { nextPatrolNumber, savePatrol } from '../patrolForm.server.ts';
+import { savePatrol } from '../patrolForm.server.ts';
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);

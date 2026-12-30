@@ -5,12 +5,12 @@
  * follow token is additionally stored AES-GCM encrypted so the manage page can
  * show the follow link again (same scheme as invite.secret_enc, own key context).
  */
-import { and, asc, eq, max, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { takesSpot } from '@scouttavling/domain';
 import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
-import { recordChange } from './changes.ts';
+import { createPatrol, lockForNewPatrols, updatePatrol } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { registrationWindow, type ManageData, type RegistrationData } from '#lib/registration/rules.ts';
@@ -111,34 +111,20 @@ export async function registerPatrol(compId: string, data: RegistrationData): Pr
 	const manageToken = randomToken(16);
 	const followToken = randomToken(16);
 	return db.transaction(async (tx) => {
-		const [comp] = await tx.select().from(schema.competition).where(eq(schema.competition.id, compId)).for('update');
+		const comp = await lockForNewPatrols(tx, compId);
 		const w = windowFor(comp, await spotCount(comp.id, tx));
 		if (w.state === 'full') return { ok: false, reason: 'full' } as const;
 		if (w.state !== 'open') return { ok: false, reason: 'closed' } as const;
-		const [{ n }] = await tx
-			.select({ n: max(schema.patrol.number) })
-			.from(schema.patrol)
-			.where(eq(schema.patrol.competitionId, comp.id));
-		const number = n ? n + 1 : 101;
-		const [p] = await tx
-			.insert(schema.patrol)
-			.values({
-				competitionId: comp.id,
-				number,
-				name: data.patrolName,
-				troop: data.troop,
-				trackId: data.trackId,
-				status: 'registered',
-				contactName: data.contactName,
-				contactPhone: data.contactPhone,
-				contactEmail: data.contactEmail,
+		const { patrolName, ...rest } = data;
+		const { number } = await createPatrol(tx, comp.id, {
+			...rest,
+			name: patrolName,
+			links: {
 				manageTokenHash: await sha256(manageToken),
 				followTokenHash: await sha256(followToken),
 				followTokenEnc: await encryptToken(comp.patrolCodeKey, followToken)
-			})
-			.returning({ id: schema.patrol.id });
-		await tx.insert(schema.member).values(data.members.map((m) => ({ patrolId: p.id, firstName: m.firstName, lastName: m.lastName })));
-		await recordChange(tx, comp.id, 'patrol', p.id);
+			}
+		});
 		return { ok: true, number, manageToken, followToken } as const;
 	});
 }
@@ -159,23 +145,10 @@ async function byHash(column: 'manageTokenHash' | 'followTokenHash', token: stri
 export const patrolByManageToken = (token: string) => byHash('manageTokenHash', token);
 export const patrolByFollowToken = (token: string) => byHash('followTokenHash', token);
 
+/** The contact's own changes. The form has names only, so members' kår (from an import) is not mentioned. */
 export async function updateRegistration(compId: string, patrolId: string, data: ManageData) {
-	await db.transaction(async (tx) => {
-		await tx.select({ id: schema.patrol.id }).from(schema.patrol).where(eq(schema.patrol.id, patrolId)).for('update');
-		await tx
-			.update(schema.patrol)
-			.set({ contactName: data.contactName, contactPhone: data.contactPhone, contactEmail: data.contactEmail })
-			.where(eq(schema.patrol.id, patrolId));
-		// The form edits names only: keep each member's kår text (from an import) when the name stays.
-		const before = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
-		const key = (m: { firstName: string; lastName: string }) => `${m.firstName.trim().toLowerCase()}|${m.lastName.trim().toLowerCase()}`;
-		const troopOf = new Map(before.map((m) => [key(m), m.troopText]));
-		await tx.delete(schema.member).where(eq(schema.member.patrolId, patrolId));
-		await tx
-			.insert(schema.member)
-			.values(data.members.map((m) => ({ patrolId, firstName: m.firstName, lastName: m.lastName, troopText: troopOf.get(key(m)) ?? '' })));
-		await recordChange(tx, compId, 'patrol', patrolId);
-	});
+	const saved = await db.transaction((tx) => updatePatrol(tx, compId, patrolId, data));
+	if (!saved) throw new Error('The patrol is gone');
 }
 
 export const NO_STORE = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' };
