@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { matchAll } from './validate.ts';
+	import { matchAll, payloadRow } from './validate.ts';
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
@@ -245,28 +245,12 @@
 
 	// ---------- step 4: commit ----------
 
-	const PHONE_OK = /^[\d +()-]*$/;
-	const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 	/** Builds the payload from allow-listed fields only. */
 	function payload() {
 		const createTracks = Object.entries(trackFix)
 			.filter(([, f]) => 'create' in f)
 			.map(([name]) => name);
-		return {
-			rows: importable.map((r) => ({
-				patrolName: r.patrolName.trim(),
-				trackText: r.trackText.trim(),
-				troop: r.troop.trim(),
-				contactName: r.contactName.trim(),
-				contactPhone: PHONE_OK.test(r.contactPhone) ? r.contactPhone : '',
-				contactEmail: EMAIL_OK.test(r.contactEmail) ? r.contactEmail : '',
-				contactMemberNo: r.contactMemberNo.slice(0, 10),
-				members: r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText })),
-				paid: r.paid
-			})),
-			createTracks
-		};
+		return { rows: importable.map(payloadRow), createTracks };
 	}
 
 	async function commit() {

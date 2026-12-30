@@ -515,7 +515,6 @@ Fixed, each with a test (`scores.db.test.ts` reproduces the races against Postgr
 **Known limitations for v0.1:**
 - A phone's grant expiry is fixed when it joins: if the competition is extended afterwards, volunteers re-scan the invite.
 - Patrol numbers above 99 999 are not supported by patrol QR codes (the form caps at 99 999; automatic numbering does not).
-- Concurrent creation of patrols by hand can hit the unique number (an error, nothing lost).
 - Prize-ceremony snapshots live in process memory (one app instance in v0.1).
 - A new event logo or cover reaches phones at their next snapshot refresh, not instantly.
 
@@ -606,3 +605,12 @@ Machine: 4 cores, 15 GB, load generator on the same machine. Result (production 
 0 errors; every accepted report stored (2,392 of 2,392); all 300 viewers received every results frame; server CPU ≤ 32 %, memory ≤ 433 MB, ≤ 23 database connections. About 5 % of syncs got 503 (busy) at this inflated rate; the phones keep those reports and retry. Query plans (`explain`) on the large tables all use their indexes (hot queries 0.03–1 ms; the HQ feed ≈ 10 ms, growing with the competition's own reports only). A first run showed 1–2 s tails that came from the test itself (100 readers starting in the same millisecond); readers now arrive over 10 s, as people do.
 
 **Verdict:** good margin for a big event on one 4-core instance. Re-run in QA on the production server size (behind Traefik with TLS) if the hardware or the expected size changes much.
+
+## 16. Saving a patrol 2026-12-30 (issue #24, part 2)
+
+Registration, the organiser's form, import and the manage link each saved the patrol, its contact and members in their own way. They now validate their own input and call one module, `lib/server/patrols.ts`:
+
+- **Not mentioned and empty are different.** A key left out of the values leaves the stored value alone (or gives a new patrol the default); `''`, `null` and `[]` empty it.
+- **Number:** the highest plus one, else 101. Everything that creates patrols takes the competition row first (`lockForNewPatrols`, `FOR NO KEY UPDATE`: creators wait for each other, phones saving scores don't). An edit never takes that lock, so a new patrol whose number an edit takes at the same moment tries the next one. A typed number that is taken throws `PatrolNumberTaken`.
+- **Members** are matched by name (and kår, when two have the same name): one who remains keeps the row's id, so other rows can refer to a member. Their kår stays when it isn't mentioned.
+- **Lock order** as for scores: competition (only when creating), patrol, `change_seq`. An import locks the patrols it updates up front in id order, and records one change last.

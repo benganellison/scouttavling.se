@@ -1,9 +1,8 @@
 import { fail } from '@sveltejs/kit';
-import { eq, inArray, max } from 'drizzle-orm';
+import { count, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { paidAtFor, paidAtNew } from '#lib/server/payments.ts';
+import { lockForNewPatrols, savePatrols } from '#lib/server/patrols.ts';
 import { loadPatrols, loadTracks } from '#lib/server/prep.ts';
 import { matchAll, parseImportPayload } from './validate.ts';
 import { tracksOf } from '#lib/server/queries.ts';
@@ -30,6 +29,8 @@ export const actions = {
 		const { rows, createTracks } = parsed.payload;
 
 		const result = await db.transaction(async (tx) => {
+			// Before looking at what exists: the same file imported twice at once must not make every patrol twice.
+			await lockForNewPatrols(tx, comp.id);
 			const tracks = await tracksOf(comp.id, tx);
 			const byName = new Map(tracks.map((t) => [t.name.toLowerCase(), t.id]));
 			let sort = Math.max(0, ...tracks.map((t) => t.sort));
@@ -44,66 +45,23 @@ export const actions = {
 				.select({ id: schema.patrol.id, name: schema.patrol.name, troop: schema.patrol.troop, contactMemberNo: schema.patrol.contactMemberNo })
 				.from(schema.patrol)
 				.where(eq(schema.patrol.competitionId, comp.id));
-			const [top] = await tx
-				.select({ n: max(schema.patrol.number) })
-				.from(schema.patrol)
-				.where(eq(schema.patrol.competitionId, comp.id));
-			let next = top?.n ? top.n + 1 : 101;
-			let created = 0;
-			let updated = 0;
-			const touched: string[] = [];
+			// Only patrols that existed before this import, each matched at most once (matchAll): a file
+			// with two "Vargarna" must not turn into one patrol overwritten by the second row.
 			const hits = matchAll(rows, existing);
-			for (const [i, r] of rows.entries()) {
-				const trackId = r.trackText ? (byName.get(r.trackText.toLowerCase()) ?? null) : null;
-				const fields = {
-					name: r.patrolName,
-					troop: r.troop,
-					contactName: r.contactName || null,
-					contactPhone: r.contactPhone || null,
-					contactEmail: r.contactEmail ? r.contactEmail.toLowerCase() : null,
-					contactMemberNo: r.contactMemberNo || null
-				};
-				// Only patrols that existed before this import, each matched at most once (matchAll): a file
-				// with two "Vargarna" must not turn into one patrol overwritten by the second row.
-				const hit = hits[i];
-				let id: string;
-				if (hit) {
-					id = hit.id;
+			const ids = await savePatrols(
+				tx,
+				comp.id,
+				rows.map((r, i) => {
+					const { patrolName, trackText, paid, ...rest } = r;
 					// An update never erases what the file does not say: no payment column keeps "Betald",
 					// an empty or unknown class keeps the patrol's class.
-					await tx
-						.update(schema.patrol)
-						.set({
-							...fields,
-							...(trackId ? { trackId } : {}),
-							...(r.paid === null ? {} : { paid: r.paid, paidAt: paidAtFor(r.paid) })
-						})
-						.where(eq(schema.patrol.id, id));
-					updated++;
-				} else {
-					const paid = r.paid ?? false;
-					const [p] = await tx
-						.insert(schema.patrol)
-						.values({ ...fields, trackId, paid, paidAt: paidAtNew(paid), competitionId: comp.id, number: next++ })
-						.returning({ id: schema.patrol.id });
-					id = p.id;
-					created++;
-				}
-				touched.push(id);
-				await tx.delete(schema.member).where(eq(schema.member.patrolId, id));
-				if (r.members.length) await tx.insert(schema.member).values(r.members.map((m) => ({ patrolId: id, ...m })));
-			}
-			// One change entry for the whole import (phones and dashboards reload the patrol list once).
-			await recordChange(tx, comp.id, 'patrol', null);
+					return { id: hits[i]?.id ?? null, values: { ...rest, name: patrolName, trackId: byName.get(trackText.toLowerCase()), paid: paid ?? undefined } };
+				})
+			);
+			const updated = hits.filter(Boolean).length;
 			const linked = rows.filter((r) => r.contactMemberNo).length;
-			const unique = new Set(touched).size;
-			const memberRows = unique
-				? await tx
-						.select({ id: schema.member.id })
-						.from(schema.member)
-						.where(inArray(schema.member.patrolId, [...new Set(touched)]))
-				: [];
-			return { imported: unique, created, updated, linked, members: memberRows.length };
+			const [members] = await tx.select({ n: count() }).from(schema.member).where(inArray(schema.member.patrolId, ids));
+			return { imported: ids.length, created: ids.length - updated, updated, linked, members: members.n };
 		});
 		return { done: result };
 	}

@@ -1,3 +1,4 @@
+import type { ImportRow } from '@scouttavling/domain';
 import * as v from 'valibot';
 
 /**
@@ -41,6 +42,24 @@ export const ImportPayloadSchema = v.strictObject({
 
 export type ImportPayload = v.InferOutput<typeof ImportPayloadSchema>;
 export type ImportPayloadRow = v.InferOutput<typeof ImportRowSchema>;
+
+const PHONE_OK = /^[\d +()-]*$/;
+const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** One reviewed row as the browser sends it: allow-listed fields only. */
+export function payloadRow(r: ImportRow): v.InferInput<typeof ImportRowSchema> {
+	return {
+		patrolName: r.patrolName.trim(),
+		trackText: r.trackText.trim(),
+		troop: r.troop.trim(),
+		contactName: r.contactName.trim(),
+		contactPhone: PHONE_OK.test(r.contactPhone) ? r.contactPhone : '',
+		contactEmail: EMAIL_OK.test(r.contactEmail) ? r.contactEmail : '',
+		contactMemberNo: r.contactMemberNo.slice(0, 10),
+		members: r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText })),
+		paid: r.paid
+	};
+}
 
 export type ParseResult = { ok: true; payload: ImportPayload } | { ok: false; message: string };
 
