@@ -117,6 +117,14 @@ type Command = {
 - **Edit** = a new `score.set` with `baseVersion`.
 - **Undo** = delete the command if it is still `pending`. If it is already `acked`, enqueue `score.retract`.
 
+**As built** (`apps/web/src/lib/field/`): the parts have one job each. Only `app.svelte.ts` needs a browser.
+
+- `reports.ts` owns the volunteer's own reports: saving, undoing, withdrawing and dismissing a refused one (`PhoneReports`), and working out whether a report is waiting, sent, refused, in quarantine or in conflict (`ReportView`). It does the same for the patrol status set at the start & finish desk. `PhoneReports` uses only the phone database, and `ReportView` only the rows it is given.
+- `sync.ts` signs and sends what is waiting, and applies the server's answers.
+- `app.svelte.ts` shows the result and decides when to sync.
+- An undo deletes a command that is not yet signed. A signed one may have reached the server, so then this phone's own earlier report is sent again, or the report is withdrawn. Somebody else's score is never sent as this phone's own. A signed withdrawal is not undone.
+- The stored rows (`db.ts`) must stay compatible, since phones may hold unsent reports when the app updates.
+
 ### 3.4 Sync loop
 - A single **sync leader** per origin uses the Web Locks API (`navigator.locks.request('sync', …)`), so two open tabs cannot double-send.
 - **Triggers:** enqueue, the `online` event, `visibilitychange` to visible, a successful SSE reconnect, and a timer (15 s, exponential backoff up to 2 min with jitter). Background Sync is used opportunistically on Chromium. It is never relied on, because Safari and Firefox don't support it.
