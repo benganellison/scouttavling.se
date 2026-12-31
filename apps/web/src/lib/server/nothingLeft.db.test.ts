@@ -31,6 +31,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	const { generateDeviceKey, signCommand, signLeadRequest, uuidv7 } = await import('#lib/field/protocol.ts');
 	const { sha256 } = await import('./auth.ts');
 	const { and, eq, inArray, sql } = await import('drizzle-orm');
+	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
 	const { randomBytes } = await import('node:crypto');
 	type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 	type Phone = { deviceId: string; privateKey: CryptoKey; ctx: Awaited<ReturnType<typeof authenticateDevice>>; seq: number };
@@ -175,6 +176,15 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		await db.transaction((tx) => p.updatePatrol(tx, comp.id, id, { members: registration(MARK).members.slice(0, 1) }, organiser()));
 		expect(await db.transaction((tx) => p.removePatrol(tx, comp.id, id, organiser()))).toBe('removed');
 		return made;
+	}
+	/** The organiser's form as the browser sends it, with a leader and a contact who have the mark. */
+	function patrolForm(number: number): FormData {
+		const form = new FormData();
+		const fields = { name: 'Kvar', number: String(number), status: 'registered', statusWas: 'registered', contactName: MARK, contactPhone: '070-1' };
+		for (const [name, value] of Object.entries(fields)) form.set(name, value);
+		form.append('memberFirst', MARK);
+		form.append('memberLast', 'Påhittad');
+		return form;
 	}
 	const pause = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 	/** Runs `second` while `first` has done its work but not committed. */
@@ -419,9 +429,9 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 				'restoring the patrol': () => tx((t) => p.restorePatrol(t, comp.id, r.id)),
 				'restoring a member': () => tx((t) => p.restoreMember(t, comp.id, r.member)),
 				'removing a patrol': () => tx((t) => p.removePatrol(t, comp.id, r.left, organiser())),
-				'the form of a patrol': () => tx((t) => p.updatePatrol(t, comp.id, r.left, values, organiser())),
-				'the form of the removed patrol': () => tx((t) => p.updatePatrol(t, comp.id, r.id, values, organiser())),
-				'a new patrol': () => tx((t) => p.createPatrol(t, comp.id, { name: 'Ny', ...values }, organiser())),
+				'the form of a patrol': () => savePatrol(comp.id, r.left, patrolForm(101), helper),
+				'the form of the removed patrol': () => savePatrol(comp.id, r.id, patrolForm(102), helper),
+				'the form of a new patrol': () => savePatrol(comp.id, null, patrolForm(103), helper),
 				'a registration': () => registerPatrol(comp.id, registration(MARK)),
 				'the manage page': () => updateRegistration(comp.id, r.left, managed(MARK)),
 				'an import that updates': () => tx((t) => p.savePatrols(t, comp.id, [{ id: r.left, values }], importing)),
@@ -474,6 +484,17 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 			await waiting;
 			expect(await stored()).toEqual([]);
 			await nothingLeft('at the same time');
+		});
+
+		it('and a form saved at the same time: both go through, whichever comes first', async () => {
+			const { left } = await setup();
+			// The form holds what it holds before it writes, and the removal comes in between.
+			const saves = Array.from({ length: 6 }, () => savePatrol(comp.id, left, patrolForm(101), helper));
+			const done = await Promise.allSettled([...saves, anonymise(), ...Array.from({ length: 6 }, () => savePatrol(comp.id, left, patrolForm(101), helper))]);
+			// A form that comes after it is told that the competition is archived.
+			const failed = done.flatMap((r) => (r.status === 'rejected' && (r.reason as { status?: number }).status !== 409 ? [r.reason] : []));
+			expect(failed).toEqual([]);
+			await nothingLeft('the form');
 		});
 
 		it('leaves nothing when it arrives while something else runs', async () => {
