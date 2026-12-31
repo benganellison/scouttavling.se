@@ -25,7 +25,6 @@
 	// The form owns its values from here on (seeded once from `initial`): new data, as after a restored member, must not undo what was typed.
 	// svelte-ignore state_referenced_locally
 	const values = $state({ ...initial, contactName: initial.contactIsLeader ? '' : initial.contactName });
-	// svelte-ignore state_referenced_locally
 	let members = $state<PatrolFormData['members']>(values.members.length ? values.members.map((m) => ({ ...m })) : [blank()]);
 	// svelte-ignore state_referenced_locally
 	const seen = new Set([...stored, ...values.members].map((m) => m.id));
@@ -36,7 +35,6 @@
 				members.push({ ...m });
 			}
 	});
-	// svelte-ignore state_referenced_locally
 	let contactIsLeader = $state(values.contactIsLeader);
 	const leader = $derived(leaderIn(members));
 	// svelte-ignore state_referenced_locally
