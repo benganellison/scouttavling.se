@@ -2,6 +2,7 @@ import { and, getTableColumns, getTableName, ne, or, sql, type SQL } from 'drizz
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import * as schema from './db/schema.ts';
 import type { ConflictIncoming } from './db/schema.ts';
+import { contactNameSql } from './contact.ts';
 import type { Queryable, Tx } from './db/index.ts';
 
 /**
@@ -21,6 +22,8 @@ export type ReadAs = 'value' | 'json' | 'user' | 'account' | 'device' | 'patrol'
 export interface Exported {
 	path: string;
 	as: ReadAs;
+	/** Read instead of the column, when what is stored there is not the whole answer. */
+	read?: SQL;
 }
 /** A column that removal empties, or deletes with its row. */
 interface Removed {
@@ -38,6 +41,8 @@ const secret = (): Removed => ({ exported: null });
 /** Ids and counters that go with the rest, but say nothing about a person that the export doesn't say already. */
 const internal = (): Removed => ({ exported: null });
 
+/** A mark that is taken off. */
+const setToFalse: Removed['empty'] = { to: () => sql`false`, left: (c) => sql`${c}` };
 const emptyObject: Removed['empty'] = { to: () => sql`'{}'::jsonb`, left: (c) => sql`${c} <> '{}'::jsonb` };
 
 /** JSON keys that may name or identify a person inside score_conflict.existing/incoming. */
@@ -154,7 +159,9 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		of: inCompetition(s.patrol.competitionId),
 		how: 'empty',
 		removes: {
-			contactName: personal('contact.name'),
+			// The patrol leader's name when they are the contact.
+			contactName: { exported: { ...shown('contact.name'), read: contactNameSql } },
+			contactIsLeader: personal('contact.isPatrolLeader', 'value', setToFalse),
 			contactPhone: personal('contact.phone'),
 			contactEmail: personal('contact.email'),
 			contactMemberNo: personal('contact.memberNo'),
@@ -182,7 +189,14 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 	list(s.member, {
 		of: ofPatrols(s.member.patrolId),
 		how: 'delete',
-		removes: { id: internal(), patrolId: internal(), firstName: personal('firstName'), lastName: personal('lastName'), troopText: personal('troop') },
+		removes: {
+			id: internal(),
+			patrolId: internal(),
+			firstName: personal('firstName'),
+			lastName: personal('lastName'),
+			troopText: personal('troop'),
+			isLeader: personal('patrolLeader')
+		},
 		// Inside its patrol in the export.
 		section: 'members',
 		countedPer: s.member.patrolId

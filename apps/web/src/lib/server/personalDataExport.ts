@@ -48,7 +48,7 @@ export async function personalDataExport(competitionId: string): Promise<Persona
 
 /** The exported columns of a table's rows, by property name, and the patrol's id in `_patrol` for data about the patrol itself. */
 async function rowsOf(tx: Tx, t: PersonalTable, competitionId: string): Promise<Row[]> {
-	const columns = Object.fromEntries(Object.entries(exportOf(t)).map(([key, e]) => [key, e.column]));
+	const columns = Object.fromEntries(Object.entries(exportOf(t)).map(([key, e]) => [key, e.exported.read ?? e.column]));
 	return tx
 		.select({ ...columns, ...(t.countedPer ? { _patrol: t.countedPer } : {}) })
 		.from(t.table)
