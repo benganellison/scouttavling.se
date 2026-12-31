@@ -613,8 +613,9 @@ test('09 patrulledaren', async ({ browser }) => {
 	await ph.goto(`/t/${SLUG}/anmal`);
 	await ph.waitForLoadState('networkidle');
 	await together(hq, ph);
-	await say(hq, 'Till vänster arrangörens patrullista. Till höger anmäler en patrull sig i mobilen.', -2500);
-	await say(ph, 'Först patrullens namn, kår och klass.', -1500);
+	await say(hq, 'Till vänster arrangörens patrullista. Till höger anmäler en patrull sig i mobilen.', -1500);
+	await say(ph, 'Först patrullens namn, kår och klass.', -500);
+	await hush(hq);
 	await type('Patrullens namn', PATROL);
 	await type('Kår', 'Ekbackens scoutkår');
 	await tap(ph, ph.locator('label.option').nth(1), 500);
@@ -639,6 +640,7 @@ test('09 patrulledaren', async ({ browser }) => {
 	await type('E-post', 'alva@example.org');
 	await tap(ph, ph.getByRole('button', { name: 'Skicka anmälan' }), 800);
 	await expect(ph.getByTestId('confirmation')).toContainText(`${PATROL} är anmäld!`);
+	await hush(ph);
 	await contact('Alva Ek');
 	await say(hq, 'Patrullen är anmäld, och Alva Ek står som kontakt.');
 
@@ -646,14 +648,17 @@ test('09 patrulledaren', async ({ browser }) => {
 	await ph.waitForLoadState('networkidle');
 	const scouts = ph.getByRole('heading', { name: 'Scouter' });
 	await scouts.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+	await hush(hq);
 	await say(ph, 'Patrullens egen länk. Efternamnet blev fel, så det rättas.');
 	await type('Efternamn scout 1', 'Eklund');
 	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
 	await expect(ph.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
+	await hush(ph);
 	await contact('Alva Eklund');
 	await say(hq, 'Namnet finns på ett enda ställe. Kontakten heter nu också Alva Eklund.');
 
 	await scouts.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+	await hush(hq);
 	await say(ph, 'Alva får förhinder och tas bort.', -600);
 	await tap(ph, ph.getByRole('button', { name: 'Ta bort scout 1 (Alva)' }), 700);
 	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
@@ -666,10 +671,11 @@ test('09 patrulledaren', async ({ browser }) => {
 	await type('Mobilnummer', '070-765 43 21');
 	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
 	await expect(ph.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
+	await hush(ph);
 	await contact('Noah Lind');
 	await expect(hq.getByRole('row').filter({ hasText: PATROL })).toContainText('070-765 43 21');
 	await say(hq, 'Arrangören ser den nya kontakten och det nya numret.');
-	await hush(ph);
+	await hush(hq);
 
 	await hq.goto(`/admin/${SLUG}/import`);
 	await hq.waitForLoadState('networkidle').catch(() => undefined);
@@ -686,6 +692,7 @@ test('09 patrulledaren', async ({ browser }) => {
 	await say(hq, 'Granskningen säger till när namnet inte finns i patrullen. Patrullen importeras ändå…');
 	await tap(hq, hq.getByRole('button', { name: /^Importera 2 patruller/ }), 700);
 	await expect(hq.getByText('2 patruller importerade.')).toBeVisible();
+	await hush(hq);
 	await list();
 	await hq.getByRole('link', { name: IMPORTED[1] }).click();
 	const missing = hq.getByTestId('leader-missing');

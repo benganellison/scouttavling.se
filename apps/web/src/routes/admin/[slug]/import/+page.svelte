@@ -816,7 +816,8 @@
 		gap: 10px;
 	}
 	.preview {
-		flex: 999 1 520px;
+		/* Its seven columns need this much: otherwise below the issues, at full width. */
+		flex: 999 1 760px;
 		min-width: 0;
 	}
 	.open {

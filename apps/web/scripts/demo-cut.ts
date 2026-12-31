@@ -49,7 +49,8 @@ const clips = [
 	{ out: '06-olika-rapporter.mp4', budget: 700_000 },
 	{ out: '07-kontrollansvarig.mp4', budget: 700_000 },
 	{ out: '08-rollen-och-larmet.mp4', budget: 700_000 },
-	{ out: '09-patrulledare.mp4', budget: 700_000 }
+	// Longer than the others: registration, manage link and import in one story.
+	{ out: '09-patrulledare.mp4', budget: 1_250_000 }
 ];
 const ONLY = process.env.ONLY?.split(',');
 const wanted = (n: number) => !ONLY || ONLY.includes(clips[n - 1].out.slice(0, 2));
