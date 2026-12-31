@@ -27,8 +27,8 @@ export async function load({ params, setHeaders, getClientAddress, depends }) {
 		error(404, 'Länken finns inte eller har slutat gälla');
 	}
 	refuseIfSuspended(row.comp);
+	setHeaders(NO_STORE); // first, so that no browser keeps the answer for a removed patrol
 	refuseIfRemoved(row.patrol);
-	setHeaders(NO_STORE);
 	const { patrol, comp } = row;
 	const compInfo = { name: comp.name, slug: comp.slug, status: comp.status, publicResults: comp.publicResults };
 	// Shared by every follower of the competition (each polls every 10 s): cached per competition.

@@ -42,7 +42,7 @@ type Read = () => Promise<unknown>;
 
 describe.skipIf(!ok)('a removed patrol and a removed member (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
-	const { createPatrol, removePatrol, restoreMember, restorePatrol, updatePatrol } = await import('./patrols.ts');
+	const { createPatrol, removePatrol, removedIn, restoreMember, restorePatrol, updatePatrol } = await import('./patrols.ts');
 	const { registerPatrol } = await import('./registration.ts');
 	const { listConflicts, parkReport, submitReport } = await import('./reports.ts');
 	const { redeemInvite } = await import('./field/join.ts');
@@ -91,6 +91,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	/** Those who may import are asked about removed patrols; everything else on the page is like other places. */
 	const importPage = async () => (await page('admin/[slug]/import')()) as { removed: unknown[] };
 	const PAGES = import.meta.glob<{ load: (e: unknown) => unknown }>('../../routes/**/+page.server.ts');
+	const form101 = page('admin/[slug]/patrols/[nr]/edit', '', { nr: '101' });
 	const phone = (who: keyof typeof grants) =>
 		authenticateDevice(new Request('http://localhost/', { headers: { authorization: `Grant ${grants[who].grant}` } }), slug);
 	const pack =
@@ -118,7 +119,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		'my competitions': page('admin'),
 		overview: page('admin/[slug]'),
 		'patrol list': page('admin/[slug]/patrols'),
-		'form of the patrol whose member is removed': page('admin/[slug]/patrols/[nr]/edit', '', { nr: '101' }),
+		// Its list of removed members is meant to have them: see `includes`.
+		'form of the patrol whose member is removed': async () => ({ ...((await form101()) as object), removedMembers: [] }),
 		'HQ’s page of that patrol': page('admin/[slug]/patrol/[nr]', '', { nr: '101' }),
 		'its manage page': () => page('m/[token]', '', { token: stays.manageToken })(),
 		'follow page of another patrol': () => page('folj/[token]', '', { token: stays.followToken })(),
@@ -150,7 +152,13 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	/** Must have the removed ones too. */
 	const includes: Record<string, Read> = {
 		'the import review’s question about removed patrols': async () => (await importPage()).removed,
-		'export of personal data': async () => (await import('./personalDataExport.ts')).personalDataExport(comp.id)
+		'export of personal data': async () => (await import('./personalDataExport.ts')).personalDataExport(comp.id),
+		Borttagna: page('admin/[slug]/patrols/removed'),
+		'the removed members in their patrol’s form': async () => ((await form101()) as { removedMembers: unknown }).removedMembers,
+		'“Ångra” right after a removal': async () => {
+			const [gone] = (await removedIn(comp.id)).patrols;
+			return ((await page('admin/[slug]/patrols', `?removed=${gone.id}`)()) as { undo: unknown }).undo;
+		}
 	};
 	/** Addresses of the removed patrol itself, and what they answer. Never its name. */
 	const links: Record<string, { read: Read; answer: unknown }> = {
