@@ -259,6 +259,81 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 			expect((await p.removedIn(comp.id)).patrols[0].members.map((m) => m.firstName)).toEqual(['Bo']);
 		});
 
+		describe('of a patrol leader who was the contact, whatever happened before', () => {
+			const tx = <T>(fn: (t: Tx) => Promise<T>) => db.transaction(fn);
+			const scout = (firstName: string, isLeader?: boolean) => ({ firstName, lastName: 'Påhittad', isLeader });
+			const importing = () => ({ via: 'import' as const, userId: helper });
+			/** The leader is the contact, by name or as "Samma som patrulledare". Everything about them has the mark. */
+			async function led(contact: { contactIsLeader: true } | { contactName: string } = { contactIsLeader: true }) {
+				const members = [scout(MARK, true), scout('Bo', false)];
+				const values = { name: 'Kvar', members, ...contact, contactPhone: MARK, contactEmail: `${MARK}@example.org`, contactMemberNo: MARK };
+				const { id } = await tx((t) => p.createPatrol(t, comp.id, values, organiser()));
+				return id;
+			}
+			const remove = (id: string) => tx((t) => p.removePatrol(t, comp.id, id, organiser()));
+			const update = (id: string, values: Parameters<typeof p.updatePatrol>[3]) => tx((t) => p.updatePatrol(t, comp.id, id, values, organiser()));
+			const memberNamed = async (id: string, name: string) =>
+				(await db.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, id))).find((m) => m.firstName === name)!.id;
+			const deleteMember = async (id: string, name = MARK) => {
+				const member = await memberNamed(id, name);
+				return tx((t) => p.deleteMemberForever(t, comp.id, member, actor()));
+			};
+			const contactDetails = ['patrol.contact_email', 'patrol.contact_member_no', 'patrol.contact_phone'];
+
+			const orders: Record<string, (id: string) => Promise<unknown>> = {
+				'removed in the form, and nobody else leads': (id) => update(id, { members: [scout('Bo', false)] }),
+				'removed by an import': (id) => tx((t) => p.savePatrols(t, comp.id, [{ id, values: { members: [scout('Bo')] } }], importing())),
+				'no longer patrol leader, but still a member': (id) => update(id, { members: [scout(MARK, false), scout('Bo', false)] }),
+				'removed, and restored as a member': async (id) => {
+					await update(id, { members: [scout('Bo', false)] });
+					const member = await memberNamed(id, MARK);
+					expect(await tx((t) => p.restoreMember(t, comp.id, member))).toBe('restored');
+				},
+				'removed with a patrol that came back and was removed again': async (id) => {
+					await update(id, { members: [scout('Bo', false)] });
+					await remove(id);
+					await tx((t) => p.restorePatrol(t, comp.id, id));
+				}
+			};
+			it.each(Object.keys(orders))('%s', async (what) => {
+				const id = await led();
+				await orders[what](id);
+				await remove(id);
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+
+			it('named as the contact, and removed before the patrol', async () => {
+				const id = await led({ contactName: `${MARK} Påhittad` });
+				await update(id, { members: [scout('Bo', false)] });
+				await remove(id);
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+
+			it('deleted while the patrol is present: it keeps its contact, and all of it goes with the patrol', async () => {
+				const id = await led();
+				await update(id, { members: [scout('Bo', false)] });
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual(contactDetails.filter((c) => c !== 'patrol.contact_member_no'));
+				await remove(id);
+				expect(await tx((t) => p.deletePatrolForever(t, comp.id, id, actor()))).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+
+			it('somebody else leads now: the contact is theirs, and goes with them', async () => {
+				const id = await led();
+				await update(id, { members: [scout('Bo', true)], contactMemberNo: '' });
+				await remove(id);
+				const contactGoesWith = async () => (await p.removedIn(comp.id)).patrols[0].members.filter((m) => m.contactGoes).map((m) => m.firstName);
+				expect(await contactGoesWith()).toEqual(['Bo']);
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual(['patrol.contact_email', 'patrol.contact_phone']);
+				expect(await deleteMember(id, 'Bo')).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+		});
+
 		it('of a member is not undone by a form or manage page that was open before', async () => {
 			const { id } = await register('Kvar');
 			const members = registration('Kvar', ['Alva', MARK]).members;

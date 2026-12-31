@@ -491,18 +491,32 @@ export async function deletePatrolForever(tx: Tx, competitionId: string, id: str
 }
 
 /**
+ * Whether a removed patrol's contact details go when the member is permanently deleted: they are the contact.
+ * "Samma som patrulledare" without a patrol leader names nobody, and may be about any of them.
+ */
+function contactGoesWith(
+	patrol: Pick<typeof schema.patrolWithRemoved.$inferSelect, 'contactIsLeader' | 'contactName'>,
+	member: { isLeader: boolean; firstName: string; lastName: string },
+	hasLeader: boolean
+): boolean {
+	if (patrol.contactIsLeader) return member.isLeader || !hasLeader;
+	return sameName(patrol.contactName ?? '', fullName(member));
+}
+
+/**
  * Deletes a member for good, who is removed or whose patrol is. When they are the contact of a removed
- * patrol, the contact details go too. A patrol that is present keeps its contact: somebody must be reachable.
- * Owners only: the caller checks that.
+ * patrol, the contact details go too (`contactGoesWith`). A patrol that is present keeps its contact:
+ * somebody must be reachable. Owners only: the caller checks that.
  */
 export async function deleteMemberForever(tx: Tx, competitionId: string, memberId: string, by: Actor): Promise<DeletedForever> {
 	if (!(await holdCompetition(tx, competitionId))) return 'gone';
 	const at = await lockedMember(tx, competitionId, memberId);
 	if (!at) return 'gone';
 	if (!at.member.removedAt && !at.patrol.removedAt) return 'present';
-	await tx.delete(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.id, memberId));
-	const { contactIsLeader, contactName } = at.patrol;
-	if (at.patrol.removedAt && (contactIsLeader ? at.member.isLeader : sameName(contactName ?? '', fullName(at.member))))
+	const m = schema.memberWithRemoved;
+	const leaders = await tx.$count(m, and(eq(m.patrolId, at.patrol.id), m.isLeader));
+	await tx.delete(m).where(eq(m.id, memberId));
+	if (at.patrol.removedAt && contactGoesWith(at.patrol, at.member, leaders > 0))
 		await tx
 			.update(schema.patrolWithRemoved)
 			.set({ contactIsLeader: false, contactName: null, contactPhone: null, contactEmail: null, contactMemberNo: null })
@@ -519,7 +533,8 @@ export async function deleteMemberForever(tx: Tx, competitionId: string, memberI
 
 /**
  * What is removed in a competition, latest first. `patrols` have all their members, those removed earlier
- * marked by their own `removedAt`. `members` are the removed ones of patrols that are present.
+ * marked by their own `removedAt`, and with `contactGoes` when permanent deletion takes the contact details too.
+ * `members` are the removed ones of patrols that are present.
  */
 export async function removedIn(competitionId: string, q: Queryable = db) {
 	const p = schema.patrolWithRemoved;
@@ -534,6 +549,8 @@ export async function removedIn(competitionId: string, q: Queryable = db) {
 			trackId: p.trackId,
 			status: p.status,
 			contactMemberNo: p.contactMemberNo,
+			contactIsLeader: p.contactIsLeader,
+			contactName: p.contactName,
 			removedAt: sql<Date>`${p.removedAt}`.mapWith(p.removedAt),
 			removedBy: schema.appUser.name,
 			removedVia: p.removedVia,
@@ -569,7 +586,11 @@ export async function removedIn(competitionId: string, q: Queryable = db) {
 		(x) => x.patrolId
 	);
 	return {
-		patrols: patrols.map((x) => ({ ...x, members: ofRemoved.get(x.id) ?? [] })),
+		patrols: patrols.map(({ contactIsLeader, contactName, ...x }) => {
+			const own = ofRemoved.get(x.id) ?? [];
+			const hasLeader = own.some((m) => m.isLeader);
+			return { ...x, members: own.map((m) => ({ ...m, contactGoes: contactGoesWith({ contactIsLeader, contactName }, m, hasLeader) })) };
+		}),
 		members: members.flatMap(({ patrolRemoved, removedAt, ...x }) => (patrolRemoved || !removedAt ? [] : [{ ...x, removedAt }]))
 	};
 }

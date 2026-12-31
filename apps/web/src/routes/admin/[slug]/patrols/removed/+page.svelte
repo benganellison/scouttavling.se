@@ -124,7 +124,7 @@
 										'deleteMember',
 										m.id,
 										fullName(m),
-										`${fullName(m)} raderas ur patrullen, och även kontaktuppgifterna om ${fullName(m)} är patrullens kontaktperson. Patrullens poäng och funktionärernas kommentarer finns kvar.`
+										`${fullName(m)} raderas ur patrullen${m.contactGoes ? ', och patrullens kontaktuppgifter raderas också' : ''}. Patrullens poäng och funktionärernas kommentarer finns kvar.${m.contactGoes ? '' : ` Det gör också kontaktuppgifterna. Gäller de ${fullName(m)}? Återställ patrullen och ändra dem i dess formulär först.`}`
 									)}
 								</li>
 							{/each}
