@@ -20,6 +20,8 @@ export async function load(event) {
 				.where(and(eq(schema.patrol.competitionId, comp.id), inArray(schema.patrol.id, patrolIds)))
 		: [];
 	const patrolOf = new Map(patrols.map((p) => [p.id, { patrol: `${p.number} ${p.name}`, patrolNumber: p.number }]));
+	// Without those removed since the conflicts were read.
+	const known = (c: { patrolId: string }) => patrolOf.has(c.patrolId);
 	const stationName = new Map(stations.map((s) => [s.id, `${s.code} ${s.name}`]));
 	const itemName = new Map(
 		stations.flatMap((s) => s.items.map((i) => [i.id, s.items.length > 1 ? `${s.code} ${s.name} · ${i.name}` : `${s.code} ${s.name}`] as const))
@@ -31,7 +33,7 @@ export async function load(event) {
 			conflicts.map((c) => c.checkAt),
 			now
 		),
-		conflicts: conflicts.map(({ createdAt, patrolId, stationId, reports, waitsForLead, hqOnly, alarmAt, checkAt: _, ...c }) => ({
+		conflicts: conflicts.filter(known).map(({ createdAt, patrolId, stationId, reports, waitsForLead, hqOnly, alarmAt, checkAt: _, ...c }) => ({
 			...c,
 			wait: conflictWaitState({ hqOnly, waitsForLead, alarmAt }, now),
 			alarmTime: formatTime(alarmAt),
@@ -40,7 +42,7 @@ export async function load(event) {
 			time: formatTime(createdAt),
 			reports: reports.map(({ reportedAt, ...r }) => ({ ...r, time: formatTime(reportedAt) }))
 		})),
-		parked: parked.map(({ createdAt, patrolId, itemId, ...c }) => ({
+		parked: parked.filter(known).map(({ createdAt, patrolId, itemId, ...c }) => ({
 			...c,
 			...patrolOf.get(patrolId)!,
 			where: itemName.get(itemId) ?? 'Okänd kontroll',

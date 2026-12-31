@@ -9,13 +9,16 @@
 	import { hhmm, shortTroop, useField, type PackItem } from '#lib/field/app.svelte.ts';
 	import type { ServerScore } from '#lib/field/db.ts';
 	import { refusalText } from '#lib/field/lead.ts';
+	import { patrolOnPage } from '#lib/field/patrolOnPage.svelte.ts';
 	import type { LeadConflict } from '#lib/field/protocol.ts';
 	import Icon from '#lib/field/ui/Icon.svelte';
 	import ItemInput from '#lib/field/ui/ItemInput.svelte';
+	import PatrolMissing from '#lib/field/ui/PatrolMissing.svelte';
 
 	const app = useField();
 	const base = `/f/${app.slug}`;
-	const patrol = $derived(app.patrolByNumber.get(Number(page.params.nr)) ?? null);
+	const onPage = patrolOnPage(app, () => Number(page.params.nr));
+	const patrol = $derived(onPage.patrol);
 	const scores = $derived(patrol ? app.leadScores(patrol.id) : []);
 	const conflict = $derived(app.leadConflicts?.find((c) => c.patrolId === patrol?.id && c.stationId === app.stationId));
 	const styleOn = $derived(app.items.some((i) => i.styleEnabled));
@@ -108,10 +111,9 @@
 </script>
 
 {#if !patrol}
-	<main class="missing">
-		<h1>Patrull {page.params.nr} finns inte</h1>
-		<a class="btn btn-primary" href="{base}/log">Tillbaka</a>
-	</main>
+	<PatrolMissing nr={page.params.nr} gone={!!onPage.gone} back="{base}/log">
+		{#if result}<p data-testid="lead-problem">{result.text}</p>{/if}
+	</PatrolMissing>
 {:else}
 	<div class="screen">
 		<header>
@@ -224,14 +226,6 @@
 {/if}
 
 <style>
-	.missing {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		gap: 16px;
-		align-items: center;
-		justify-content: center;
-	}
 	.screen {
 		flex: 1;
 		min-height: 0;

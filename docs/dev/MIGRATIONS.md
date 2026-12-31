@@ -198,6 +198,57 @@ where p.contact_is_leader;
 
 That version also loses the patrol leader when it saves a patrol's members. When the newer version is back, the patrol's page says that the leader is missing. "Samma som patrulledare" is no longer ticked for those contacts and has to be chosen again.
 
+**Back to a version without removed patrols** (before `0006`): that version doesn't know that a patrol or member can be [removed](../../GLOSSARY.md#patrols), and shows them again **with names, also on public pages**. So nothing may be left as removed when it starts.
+
+> **The steps below delete everything that is still removed, for good, with scores and reports.** An owner or organiser must first restore what is wanted, on the competition's page Borttagna, while the newer version is still running. Don't start step 2 before the owners of every competition in step 1's list have answered.
+
+1. See which competitions have anything removed, and ask their owners to restore what they want to keep. This only reads:
+
+   ```sql
+   select c.slug, count(*) filter (where m.id is null) as patrols, count(m.id) as members
+   from competition c
+   join (select competition_id, null::uuid as id from patrol where removed_at is not null
+     union all
+     select p.competition_id, m.id from member m join patrol p on p.id = m.patrol_id
+     where m.removed_at is not null and p.removed_at is null) m on m.competition_id = c.id
+   group by c.slug order by c.slug;
+   ```
+
+2. Permanently delete the rest, just before you start the older version, **and once more as soon as it is running**, for what was removed in between. It can't be undone: the dump that `deploy.sh` takes comes after this, so only older scheduled dumps have the data. It does what "Radera permanent" does, for every competition:
+
+   ```sql
+   begin;
+   insert into audit_log (actor_kind, action, target_type, target_id, competition_id, reason, details)
+     select 'cli', 'patrol.delete_permanently', 'competition', p.competition_id, p.competition_id, 'Going back to the version before 0006',
+       jsonb_build_object('patrolId', p.id,
+         'members', (select count(*) from member m where m.patrol_id = p.id),
+         'scores', (select count(*) from score s where s.patrol_id = p.id),
+         'reports', (select count(*) from report r where r.patrol_id = p.id))
+     from patrol p where p.removed_at is not null;
+   insert into audit_log (actor_kind, action, target_type, target_id, competition_id, reason, details)
+     select 'cli', 'patrol.delete_member_permanently', 'competition', p.competition_id, p.competition_id, 'Going back to the version before 0006',
+       jsonb_build_object('patrolId', p.id, 'memberId', m.id)
+     from member m join patrol p on p.id = m.patrol_id where m.removed_at is not null and p.removed_at is null;
+   insert into retired_patrol_number (competition_id, number)
+     select competition_id, number from patrol where removed_at is not null on conflict do nothing;
+   update command c set payload = '{}', result_detail = null
+     from patrol p
+     where p.removed_at is not null and p.competition_id = c.competition_id
+       and (c.payload->'payload'->>'patrolId' = p.id::text or c.payload->>'patrolId' = p.id::text
+         or c.payload->>'conflictId' in (select id::text from conflict where patrol_id = p.id));
+   delete from patrol where removed_at is not null;
+   delete from member where removed_at is not null;
+   commit;
+   ```
+
+3. Check that both of these are 0:
+
+   ```sql
+   select (select count(*) from patrol where removed_at is not null), (select count(*) from member where removed_at is not null);
+   ```
+
+The older version deletes a patrol at once when somebody removes it, and doesn't know which numbers are retired, so it may give one to a new patrol. What is left as removed in spite of this is hidden again when the newer version is back, together with what was done to it meanwhile.
+
 **Option B: restore the pre-migrate dump.** Only when the migration damaged data. **Everything written after the dump is lost**, so use this before an event starts, or reconcile with paper protocols afterwards.
 
 ```sh

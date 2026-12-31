@@ -108,6 +108,7 @@ dependency-cruiser **18.6.0** fails the build on imports past another module's `
 **Participants**
 - `Patrol`: `id, competition_id, track_id, number (short human number, printed and in QR), name, org_text (as entered), org_id? (normalized kår), status (ANMALD | PA_BANAN | I_MAL | ATERBUD), status_version, paid, note, follow_token (unguessable, for the public "följ patrullen" page), registered_by_account_id?, external_key (import idempotency, see section 7), legacy_id?, created_at`.
 - `Member`: `id, patrol_id, first_name, last_name, org_text, scoutnet_member_no?`. **No birth data at all** (organiser decision 2026-10-15). Birth year, birth date, personnummer and gender are never stored.
+- A patrol or member that has been [removed](../../GLOSSARY.md#patrols) is still stored: §18.
 - `Contact`: `id, patrol_id, name, email, phone_e164, scoutnet_member_no?`. The patrol leader or somebody else (built as columns on `patrol`, §17). "Mina patruller" is a lookup on `scoutnet_member_no`.
 
 **Scoring & progress**
@@ -612,9 +613,9 @@ Machine: 4 cores, 15 GB, load generator on the same machine. Result (production 
 Registration, the organiser's form, import and the manage link each saved the patrol, its contact and members in their own way. They now validate their own input and call one module, `lib/server/patrols.ts`:
 
 - **Not mentioned and empty are different.** A key left out of the values leaves the stored value alone (or gives a new patrol the default); `''`, `null` and `[]` empty it.
-- **Number:** the highest plus one, else 101. Everything that creates patrols takes the competition row first (`lockForNewPatrols`, `FOR NO KEY UPDATE`: creators wait for each other, phones saving scores don't). An edit never takes that lock, so a new patrol whose number an edit takes at the same moment tries the next one. A typed number that is taken throws `PatrolNumberTaken`.
+- **Number:** the highest plus one, else 101. Removed and permanently deleted patrols count too (§18). Everything that creates patrols takes the competition row first (`lockForNewPatrols`, `FOR NO KEY UPDATE`: creators wait for each other, phones saving scores don't). An edit doesn't wait for that lock, so a new patrol whose number an edit takes at the same moment tries the next one. A typed number that is taken throws `PatrolNumberTaken`.
 - **Members** are matched by name (and kår, when two have the same name): one who remains keeps the row's id, so other rows can refer to a member. Their kår stays when it isn't mentioned.
-- **Lock order** as for scores: competition (only when creating), patrol, `change_seq`. An import locks the patrols it updates up front in id order, and records one change last.
+- **Lock order** as for scores: competition, patrol, members, `change_seq`. An edit only takes the competition `FOR KEY SHARE`, which keeps "Ta bort personuppgifter" out and nobody else; what waited for that is refused (409). An import locks the patrols it updates up front in id order, and records one change last.
 - **Importing again** leaves alone what the file has no column for (the payload leaves the field out): kår, contact, member number, members, as before for "Betald". A column that is there but empty still clears the value, except class and members: a row that lists no members keeps the patrol's members, and so its patrol leader. The review step says what is kept.
 
 ## 17. The patrol leader 2026-12-31 (issue #13)
@@ -627,3 +628,20 @@ Registration, the organiser's form, import and the manage link each saved the pa
 - **A new leader who is also the contact** through the manage link: the page says which of the phone number and the email address are still the former contact's.
 - **Import:** an optional column, sent as a name only. It is matched against the patrol's members after the import (the file's, or the ones already there). No column, no match or two members with the same name change nothing. `leaderAfter` (`import/review.ts`) tells the review step the same outcome, also when the contact's name goes with the leader. A contact name in the file that isn't the leader's replaces "samma som patrulledare"; an empty one doesn't.
 - **Migration 0005** adds the two columns (false for every existing row), the index and the check. Existing patrols, contacts and members are unchanged and have no leader until somebody chooses one.
+
+## 18. Removed patrols and members (issue #31)
+
+Why it works this way: [ADR-0016](../adr/0016-removed-patrols-are-kept-until-personal-data-removal.md). What is deleted when: 05 §4.
+
+- **Stored** on `patrol` and `member`: `removed_at`, `removed_by` and `removed_via` (`organiser`, `manage_link` or `import`). Removing a patrol doesn't mark its members, so those removed earlier stay removed after a restore. A removed member is never patrol leader (check `member_leader_present`).
+- **Reading:** `schema.patrol` and `schema.member` are the views `patrol_present` and `member_present`. The tables are `patrolWithRemoved` and `memberWithRemoved`, which only the files listed in `eslint.config.js` may use. The files for personal data may use nothing else. Scores, reports and conflicts that are read without their patrol take the condition `ofPresentPatrol`.
+- **Writing:** `lib/server/patrols.ts` removes, restores and permanently deletes. `removedIn` lists what is removed.
+- **Locks**, in the order in §16: removing, and restoring or permanently deleting a member, take the competition `FOR KEY SHARE`. Restoring and permanently deleting a patrol take it `FOR NO KEY UPDATE`, as creating one does. A phone's command takes the patrol `FOR KEY SHARE` when its result is stored, so nothing about a patrol is kept after its permanent deletion. Code that must see a patrol whether it is removed or not locks it through the table.
+- **Numbers** of permanently deleted patrols are in `retired_patrol_number`. They can't be typed in either.
+- **Saving:** a member who is added again, by id or as the only removed one with that name, gets the old row back, without the role of patrol leader unless the save gives it.
+- **Restoring** a member stops at the 12 that a registration may have. Restoring a patrol into a full competition is asked about first. When a restore has been committed, also one in an import, HQ's acknowledged conflict alarms in the competition are forgotten, so conflicts that are still open alarm again.
+- **Setup in use:** a class that a removed patrol has, or a station where one starts, can't be deleted. The message points to Borttagna.
+- **Reports** about a removed patrol are handled as usual and stored. The result has `patrolRemoved: true` beside `accepted`, `duplicate` or `conflict`. It is kept in the command ledger, so a command that is sent again gets the same answer. What the phone does with it: 03 §3.5.
+- **Links:** `/m/…` and `/folj/…` of a removed patrol answer 410, and `/p/…` 200 with the same message. None of them names the patrol or its people, and none may be cached.
+- **Import:** `matchRows` (`import/validate.ts`) is the one rule for the review step and the commit. A row that fits a removed patrol must be answered with `restore` or `skip`; a present patrol is matched first. The commit matches again under the competition's lock. If a row no longer fits what was reviewed, nothing is imported (409), except that a row reviewed as new updates a patrol that is there by then.
+- **Test:** `removedEverywhere.db.test.ts` reads every page, printout, export and phone answer that shows patrols, before, during and after a removal. It fails when a `+page.server.ts` is neither read there nor excused.

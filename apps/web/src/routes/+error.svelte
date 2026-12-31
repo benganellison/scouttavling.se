@@ -17,7 +17,7 @@
 	<section class="card box" aria-labelledby="err-h">
 		<ScouternaSymbol size={44} />
 		<h1 id="err-h">{message}</h1>
-		<p class="muted">{HELP[status] ?? 'Försök igen om en stund.'}</p>
+		<p class="muted">{page.error?.help ?? HELP[status] ?? 'Försök igen om en stund.'}</p>
 		<p class="muted code">Felkod {status}</p>
 		<a class="btn btn-ghost" href="/">Till startsidan</a>
 	</section>

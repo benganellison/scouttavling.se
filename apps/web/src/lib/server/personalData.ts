@@ -1,8 +1,8 @@
-import { and, getTableColumns, getTableName, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, getTableColumns, getTableName, isNotNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import * as schema from './db/schema.ts';
 import type { ConflictIncoming } from './db/schema.ts';
-import { contactNameSql } from './contact.ts';
+import { patrolColumnsWithRemoved } from './contact.ts';
 import type { Queryable, Tx } from './db/index.ts';
 
 /**
@@ -66,6 +66,8 @@ export interface PersonalTable {
 	/** `empty`: rows stay and `removes` is emptied. `delete`: rows go, or only those that match `only`. */
 	how: 'empty' | 'delete';
 	only?: SQL;
+	/** With `empty`: these rows are deleted all the same, with everything that hangs on them. */
+	butDeletes?: SQL;
 	/** By property name in the schema. */
 	removes: Record<string, Removed>;
 	/** Stays, but is in the export so that a row can be understood. */
@@ -101,15 +103,24 @@ function list<T extends PgTable>(
 
 const s = schema;
 const inCompetition = (column: PgColumn) => (comp: SQL) => sql`${column} = ${comp}`;
-const ofPatrols = (patrolId: PgColumn) => (comp: SQL) => sql`${patrolId} in (select ${s.patrol.id} from ${s.patrol} where ${s.patrol.competitionId} = ${comp})`;
+const ofPatrols = (patrolId: PgColumn) => (comp: SQL) =>
+	sql`${patrolId} in (select ${s.patrolWithRemoved.id} from ${s.patrolWithRemoved} where ${s.patrolWithRemoved.competitionId} = ${comp})`;
 
 /** Patrol links: keep only "this hash belonged to that edition", so that an old link can say it is archived. */
 const retireLinks = (tx: Tx, competitionId: string) =>
 	tx.execute(sql`
 		insert into ${s.retiredLink} (token_hash, competition_id, kind)
 		select l.hash, p.competition_id, l.kind
-		from ${s.patrol} p cross join lateral (values (p.manage_token_hash, 'manage'), (p.follow_token_hash, 'follow')) l (hash, kind)
+		from ${s.patrolWithRemoved} p cross join lateral (values (p.manage_token_hash, 'manage'), (p.follow_token_hash, 'follow')) l (hash, kind)
 		where p.competition_id = ${competitionId} and l.hash is not null
+		on conflict do nothing`);
+
+/** Retires the numbers of the patrols that are deleted (ADR-0016). */
+const retireNumbers = (tx: Tx, competitionId: string) =>
+	tx.execute(sql`
+		insert into ${s.retiredPatrolNumber} (competition_id, number)
+		select p.competition_id, p.number from ${s.patrolWithRemoved} p
+		where p.competition_id = ${competitionId} and p.removed_at is not null
 		on conflict do nothing`);
 
 /** In the order of removal: what points at a row goes before the row. */
@@ -155,19 +166,22 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		allRows: true
 	}),
 	// Patrol names are team names, not personal names.
-	list(s.patrol, {
-		of: inCompetition(s.patrol.competitionId),
+	list(s.patrolWithRemoved, {
+		of: inCompetition(s.patrolWithRemoved.competitionId),
 		how: 'empty',
+		// Removed patrols are in no results: nothing of them needs to stay.
+		butDeletes: isNotNull(s.patrolWithRemoved.removedAt),
 		removes: {
 			// The patrol leader's name when they are the contact.
-			contactName: { exported: { ...shown('contact.name'), read: contactNameSql } },
+			contactName: { exported: { ...shown('contact.name'), read: patrolColumnsWithRemoved.contactName } },
 			contactIsLeader: personal('contact.isPatrolLeader', 'value', setToFalse),
 			contactPhone: personal('contact.phone'),
 			contactEmail: personal('contact.email'),
 			contactMemberNo: personal('contact.memberNo'),
 			manageTokenHash: secret(),
 			followTokenHash: secret(),
-			followTokenEnc: secret()
+			followTokenEnc: secret(),
+			removedBy: personal('removed.by', 'user')
 		},
 		context: {
 			number: shown('number'),
@@ -177,17 +191,22 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 			status: shown('status'),
 			paid: shown('paid'),
 			paidAt: shown('paidAt'),
-			createdAt: shown('registeredAt')
+			createdAt: shown('registeredAt'),
+			removedAt: shown('removed.at'),
+			removedVia: shown('removed.via')
 		},
 		keeps: ['id', 'competitionId', 'startStationId', 'startLocked'],
 		section: 'patrols',
 		allRows: true,
-		order: s.patrol.number,
-		countedPer: s.patrol.id,
-		before: retireLinks
+		order: s.patrolWithRemoved.number,
+		countedPer: s.patrolWithRemoved.id,
+		before: async (tx, competitionId) => {
+			await retireLinks(tx, competitionId);
+			await retireNumbers(tx, competitionId);
+		}
 	}),
-	list(s.member, {
-		of: ofPatrols(s.member.patrolId),
+	list(s.memberWithRemoved, {
+		of: ofPatrols(s.memberWithRemoved.patrolId),
 		how: 'delete',
 		removes: {
 			id: internal(),
@@ -195,11 +214,14 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 			firstName: personal('firstName'),
 			lastName: personal('lastName'),
 			troopText: personal('troop'),
-			isLeader: personal('patrolLeader')
+			isLeader: personal('patrolLeader'),
+			removedAt: personal('removed.at'),
+			removedBy: personal('removed.by', 'user'),
+			removedVia: personal('removed.via')
 		},
 		// Inside its patrol in the export.
 		section: 'members',
-		countedPer: s.member.patrolId
+		countedPer: s.memberWithRemoved.patrolId
 	}),
 	list(s.statusEvent, {
 		of: ofPatrols(s.statusEvent.patrolId),
@@ -420,6 +442,7 @@ const KEPT_TABLES = [
 	keep(s.changeSeq, 'competitionId', 'last'),
 	// What is left of a patrol link: enough to say that the competition is archived.
 	keep(s.retiredLink, 'tokenHash', 'competitionId', 'kind', 'createdAt'),
+	keep(s.retiredPatrolNumber, 'competitionId', 'number'),
 	// Operating the platform. The audit log holds ids only, and must outlive what it is about.
 	keep(s.siteAdmin, 'userId', 'grantedAt', 'grantedBy', 'reason'),
 	keep(s.siteAdminAccess, 'id', 'userId', 'competitionId', 'role', 'reason', 'grantedAt', 'expiresAt', 'endedAt'),
@@ -455,13 +478,21 @@ export function exportedColumns(): PgColumn[] {
 /** True for a row that removal has not been over yet. */
 export function rowHoldsPersonalData(t: PersonalTable): SQL {
 	if (t.how === 'delete') return t.only ?? sql`true`;
-	return or(...Object.entries(t.removes).map(([key, r]) => (r.empty ? r.empty.left(columnOf(t, key)) : sql`${columnOf(t, key)} is not null`)))!;
+	return or(t.butDeletes, ...Object.keys(t.removes).map((key) => holds(t, key)))!;
+}
+const holds = (t: PersonalTable, key: string): SQL => t.removes[key].empty?.left(columnOf(t, key)) ?? sql`${columnOf(t, key)} is not null`;
+
+/** True for a patrol with something on the list about its contact: the columns "contact…". */
+export function patrolHoldsContact(): SQL {
+	const patrols = PERSONAL_DATA.find((t) => t.table === s.patrolWithRemoved)!;
+	const contact = Object.keys(patrols.removes).filter((key) => key.startsWith('contact'));
+	return or(...contact.map((key) => holds(patrols, key)))!;
 }
 
 /**
  * "Is any left?" as SQL, for one competition (`comp` = its id) or inside a query over several
  * (`comp` = the column with the id). `patrols`: how many patrols still have contact details, links or
- * members. `other`: whether there is anything else, such as volunteers, messages or station contacts.
+ * members, or are removed. `other`: whether there is anything else, such as volunteers, messages or station contacts.
  */
 export function personalDataLeftSql(comp: SQL): { patrols: SQL; other: SQL } {
 	const perPatrol = PERSONAL_DATA.filter((t) => t.countedPer);
@@ -475,7 +506,7 @@ export function personalDataLeftSql(comp: SQL): { patrols: SQL; other: SQL } {
 }
 
 export interface PersonalDataLeft {
-	/** Patrols with contact details, patrol links or members. */
+	/** Patrols with contact details, patrol links or members, and removed patrols whatever they have. */
 	patrols: number;
 	/** Anything else: volunteers, reports, messages, invites, contacts, notes, who did what. */
 	other: boolean;
@@ -497,6 +528,7 @@ export async function removePersonalData(tx: Tx, competitionId: string): Promise
 			await tx.delete(t.table).where(and(t.of(comp), t.only));
 			continue;
 		}
+		if (t.butDeletes) await tx.delete(t.table).where(and(t.of(comp), t.butDeletes));
 		const emptied = Object.entries(t.removes).map(([key, r]) => [key, r.empty ? r.empty.to(columnOf(t, key)) : null]);
 		await tx
 			.update(t.table)

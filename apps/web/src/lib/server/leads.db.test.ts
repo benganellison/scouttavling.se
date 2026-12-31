@@ -137,7 +137,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 	async function newPatrol(at: Comp = c) {
 		const n = nextPatrol++;
 		const [p] = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values({ competitionId: at.comp.id, number: n, name: `P${n}`, troop: 'Testkåren' })
 			.returning();
 		const where = (item: number) => ({ competitionId: at.comp.id, patrolId: p.id, itemId: at.items[item - 1] });
@@ -981,8 +981,29 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await db.delete(schema.scoreConflict).where(eq(schema.scoreConflict.id, parkedId));
 		});
 
+		it('comes again when a removed patrol is restored, also when its conflict was acknowledged; meanwhile there is none', async () => {
+			const { acknowledgeAlarm, acknowledged, forgetConflictAcks } = await import('./alarmAcks.ts');
+			const { removePatrol, restorePatrol } = await import('./patrols.ts');
+			await heard(lead, at(0));
+			const first = (await alarm(at(20)))!;
+			acknowledgeAlarm(own.comp.id, first.key);
+			acknowledgeAlarm(own.comp.id, 'offline:x');
+			expect(await alarm(at(20))).toBeUndefined();
+			const mine = async () => (await buildSnapshot(await ctx(lead), null)) as { lead?: { conflicts: { patrolId: string }[] } };
+			const old = await p.decideAct({ use: 'report', deviceId: a1.id });
+			await db.transaction((tx) => removePatrol(tx, own.comp.id, p.id, { via: 'organiser', userId: null }));
+			expect(await openDecisions(own.comp.id, at(20))).toEqual({ due: [], waiting: 0, nextCheckAt: null });
+			expect((await mine()).lead!.conflicts).toEqual([]);
+			expect(await act(lead, old, { competitionId: own.comp.id })).toMatchObject({ status: 404, answer: { ok: false, code: 'gone' } });
+			await db.transaction((tx) => restorePatrol(tx, own.comp.id, p.id));
+			forgetConflictAcks(own.comp.id);
+			expect(await alarm(at(20))).toMatchObject({ title: '1 öppen poängkonflikt' });
+			expect((await mine()).lead!.conflicts).toMatchObject([{ patrolId: p.id }]);
+			expect([...acknowledged(own.comp.id)]).toEqual(['offline:x']);
+		});
+
 		it('one more that becomes due alarms again after the first is acknowledged, and it goes when a lead decides', async () => {
-			const { acknowledgeAlarm } = await import('./dashboard.ts');
+			const { acknowledgeAlarm } = await import('./alarmAcks.ts');
 			await heard(lead, at(30));
 			const q = await newPatrol(own);
 			await open(q, at(10));

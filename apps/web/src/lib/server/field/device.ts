@@ -85,7 +85,7 @@ export async function noteContact(ctx: DeviceContext, now = new Date()) {
 		const [open] = await tx
 			.select({ id: schema.conflict.id })
 			.from(schema.conflict)
-			.where(and(inArray(schema.conflict.stationId, d.stationIds), eq(schema.conflict.status, 'open')))
+			.where(and(inArray(schema.conflict.stationId, d.stationIds), eq(schema.conflict.status, 'open'), schema.ofPresentPatrol(schema.conflict)))
 			.limit(1);
 		// Without the phone's id: no phone need fetch anything.
 		if (open) await recordChange(tx, ctx.comp.id, 'device', null);

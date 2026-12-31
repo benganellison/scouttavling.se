@@ -32,7 +32,7 @@ export async function setPatrolStatus(
 ) {
 	const at = a.at ?? new Date();
 	const ev = (status: PatrolStatusValue, when: Date) => ({ patrolId: a.patrolId, status, deviceId: a.deviceId ?? null, userId: a.userId ?? null, at: when });
-	await tx.update(schema.patrol).set({ status: a.to }).where(eq(schema.patrol.id, a.patrolId));
+	await tx.update(schema.patrolWithRemoved).set({ status: a.to }).where(eq(schema.patrolWithRemoved.id, a.patrolId));
 	// Straight from Anmäld to I läger / I mål: record the start too (follow page "Startade").
 	if (a.from === 'registered' && (a.to === 'camp' || a.to === 'finished')) await tx.insert(schema.statusEvent).values(ev('active', new Date(at.getTime() - 1)));
 	await tx.insert(schema.statusEvent).values(ev(a.to, at));

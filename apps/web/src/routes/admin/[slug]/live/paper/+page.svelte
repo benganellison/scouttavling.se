@@ -18,7 +18,13 @@
 		</div>
 		<button class="btn btn-accent">Öppna patrull</button>
 	</form>
-	{#if form?.message}<p class="error-text">{form.message}</p>{/if}
+	{#if form?.message}
+		<p class="error-text" role="alert">
+			{form.message}
+			{#if form.removed?.mayRestore}Den kan återställas under <a href="/admin/{data.comp.slug}/patrols/removed">Borttagna</a>.
+			{:else if form.removed}En ägare eller arrangör kan återställa den.{/if}
+		</p>
+	{/if}
 </div>
 
 <style>

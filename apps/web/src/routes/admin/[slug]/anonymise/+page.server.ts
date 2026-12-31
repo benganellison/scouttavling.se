@@ -1,8 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { anonymiseCompetition, personalDataLeft } from '#lib/server/anonymise.ts';
+import { anonymiseCompetition, patrolDataCounts } from '#lib/server/anonymise.ts';
 
 const count = (rows: { n: number }[]) => rows[0]?.n ?? 0;
 
@@ -19,10 +19,8 @@ export async function load(event) {
 	if (comp.anonymisedAt || comp.status !== 'closed') redirect(303, `/admin/${comp.slug}`);
 	const cid = comp.id;
 	const n = sql<number>`count(*)::int`;
-	const patrolIds = db.select({ id: schema.patrol.id }).from(schema.patrol).where(eq(schema.patrol.competitionId, cid));
-	const [left, members, devices, messages, invites, team] = await Promise.all([
-		personalDataLeft(cid),
-		db.select({ n }).from(schema.member).where(inArray(schema.member.patrolId, patrolIds)).then(count),
+	const [ofPatrols, devices, messages, invites, team] = await Promise.all([
+		patrolDataCounts(cid),
 		db.select({ n }).from(schema.device).where(eq(schema.device.competitionId, cid)).then(count),
 		db.select({ n }).from(schema.message).where(eq(schema.message.competitionId, cid)).then(count),
 		db.select({ n }).from(schema.invite).where(eq(schema.invite.competitionId, cid)).then(count),
@@ -32,7 +30,7 @@ export async function load(event) {
 			.where(and(eq(schema.competitionMember.competitionId, cid), ne(schema.competitionMember.role, 'owner')))
 			.then(count)
 	]);
-	return { counts: { patrols: left.patrols, members, devices, messages, invites, team } };
+	return { counts: { ...ofPatrols, devices, messages, invites, team } };
 }
 
 export const actions = {

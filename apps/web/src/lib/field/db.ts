@@ -81,6 +81,10 @@ export interface OutboxRow {
 	/** What the score (or status) looked like before this command, for undo. */
 	prevLocal?: LocalValue | null;
 	prevStatus?: PatrolStatus;
+	/** To name the patrol by when it is no longer in the pack. Never its name. Missing in rows from an older app. */
+	patrolNumber?: number;
+	/** The volunteer has read that the patrol is removed (`result.patrolRemoved`), or it is back: not told again. */
+	removalSeen?: true;
 }
 
 export interface ServerScore {

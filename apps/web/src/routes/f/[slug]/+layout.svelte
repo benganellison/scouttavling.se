@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { FieldApp, provideField } from '#lib/field/app.svelte.ts';
 	import ConflictBanner from '#lib/field/ui/ConflictBanner.svelte';
+	import RemovedNotice from '#lib/field/ui/RemovedNotice.svelte';
 	import ScouternaSymbol from '#lib/ui/brand/ScouternaSymbol.svelte';
 	import { accentStyle } from '#lib/brand/branding.ts';
 
@@ -46,6 +47,7 @@
 			<div class="closed" role="alert" data-testid="closed-banner">Tävlingen är avslutad — nya rapporter granskas av tävlingsledningen</div>
 		{/if}
 		<ConflictBanner />
+		<RemovedNotice />
 		<!-- Event accent variables for every field screen (older cached packs have no branding). -->
 		<div class="brandvars" style={app.pack.competition.branding ? accentStyle(app.pack.competition.branding) : '--event-stripe: var(--orange)'}>
 			{@render children()}

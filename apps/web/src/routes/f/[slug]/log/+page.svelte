@@ -109,6 +109,12 @@
 	afterNavigate(showLinked);
 	onMount(showLinked);
 
+	async function dismissGone(patrolId: string) {
+		await app.dismissGone(patrolId);
+		await tick();
+		heading?.focus();
+	}
+
 	/** The volunteer is done: the competition (patrol list, contacts, reports) leaves this phone. */
 	async function forget() {
 		await forgetCompetition(fieldDb(), app.slug, { keepUnsent: false });
@@ -275,6 +281,32 @@
 				<strong>Visa</strong>
 			</a>
 		{/each}
+		{#if app.gone.length}
+			<section class="gone" aria-labelledby="gone-h" data-testid="gone-reports">
+				<h2 id="gone-h">Patruller som inte finns kvar</h2>
+				<ul class="list">
+					{#each app.gone as g (g.patrolId)}
+						<li>
+							<div class="row">
+								<span class="who">
+									<span class="name">{g.number === null ? 'Okänd patrull' : `Patrull ${g.number}`}</span>
+									<span class="track">Borttagen ur tävlingen</span>
+								</span>
+								{#if g.points !== null}<span class="pts">{g.stylePoints ? `${g.points} + ${g.stylePoints}` : g.points}</span>{/if}
+							</div>
+							{#if g.problem}
+								<div class="inline-alert">
+									<p><strong>Nekad:</strong> {g.problem}</p>
+									<div class="actions"><button type="button" class="act ghost" onclick={() => dismissGone(g.patrolId)}>Ta bort från loggen</button></div>
+								</div>
+							{/if}
+							{#if g.review}<p class="review">Rapporten är sparad. Tävlingsledningen granskar den om patrullen återställs.</p>{/if}
+							{#if g.waiting}<p class="review">Väntar på att skickas.</p>{/if}
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 		{#if rows.length}
 			<ul class="list">
 				{#each rows as r (r.p.id)}
@@ -360,7 +392,7 @@
 					</li>
 				{/each}
 			</ul>
-		{:else}
+		{:else if q || !app.gone.length}
 			<p class="empty">{q ? 'Ingen träff.' : 'Inga rapporter ännu. Skanna första patrullen från Kontroll.'}</p>
 		{/if}
 
@@ -519,6 +551,16 @@
 	}
 	.list li + li {
 		border-top: 1px solid var(--tint);
+	}
+	.gone {
+		margin-bottom: 16px;
+	}
+	.gone h2 {
+		margin: 0 0 8px;
+		font-size: 17px;
+	}
+	div.row {
+		cursor: default;
 	}
 	.row {
 		width: 100%;

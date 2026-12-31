@@ -1,10 +1,12 @@
 import { PATROL_STATUSES } from '@scouttavling/domain';
-import { error, fail } from '@sveltejs/kit';
+import { fail } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import * as v from 'valibot';
 import { isLeaderRow } from '#lib/registration/rules.ts';
-import { db, schema } from '#lib/server/db/index.ts';
-import { PatrolNumberTaken, createPatrol, updatePatrol } from '#lib/server/patrols.ts';
+import { db, schema, type Tx } from '#lib/server/db/index.ts';
+import { PatrolNumberTaken, byOrganiser, createPatrol, holdForSaving, updatePatrol } from '#lib/server/patrols.ts';
+import { lockPatrol } from '#lib/server/scores.ts';
+import { patrolMissing } from './removal.server.ts';
 
 /** Server side of the add/edit patrol form. No birth data is ever accepted. */
 
@@ -60,7 +62,12 @@ export function readPatrolForm(form: FormData): PatrolFormValues {
 	};
 }
 
-/** Validates and saves; returns a `fail` on errors or the saved patrol number. */
+async function memberIds(tx: Tx, patrolId: string): Promise<string[]> {
+	const rows = await tx.select({ id: schema.member.id }).from(schema.member).where(eq(schema.member.patrolId, patrolId));
+	return rows.map((m) => m.id);
+}
+
+/** Validates and saves; returns a `fail` on errors, or the patrol number and the ids of members that this save removed (`gone`). */
 export async function savePatrol(competitionId: string, patrolId: string | null, form: FormData, userId: string | null = null) {
 	const values = readPatrolForm(form);
 	const statusWas = String(form.get('statusWas') ?? '');
@@ -85,18 +92,35 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 	if (Object.keys(errors).length) return { error: fail(400, { values, errors }) };
 
 	const { status, ...rest } = data;
+	const by = byOrganiser(userId);
 	const patrol = { ...rest, trackId: data.trackId || null };
+	let gone: string[] = [];
 	try {
-		await db.transaction(async (tx) => {
-			if (!patrolId) return void (await createPatrol(tx, competitionId, { ...patrol, status }, userId));
+		const found = await db.transaction(async (tx) => {
+			if (!patrolId) {
+				await createPatrol(tx, competitionId, { ...patrol, status }, by);
+				return true;
+			}
+			// Locked already here (lock order: patrols.ts), so that a member somebody else removes meanwhile isn't taken for ours.
+			await holdForSaving(tx, competitionId);
+			await lockPatrol(tx, patrolId);
+			const before = await memberIds(tx, patrolId);
 			// The status is live: phones and the desk change it while this form is open, so it is only
 			// mentioned when the organiser changed it here.
 			const changes = { ...patrol, status: status === statusWas ? undefined : status };
-			if (!(await updatePatrol(tx, competitionId, patrolId, changes, userId))) error(404, 'Patrullen finns inte');
+			if (!(await updatePatrol(tx, competitionId, patrolId, changes, by))) return false;
+			const after = await memberIds(tx, patrolId);
+			gone = before.filter((id) => !after.includes(id));
+			return true;
 		});
+		if (!found && patrolId) await patrolMissing(competitionId, { id: patrolId });
 	} catch (e) {
 		if (!(e instanceof PatrolNumberTaken)) throw e;
 		return { error: fail(400, { values, errors: { number: `Nummer ${e.number} används redan` } as Record<string, string> }) };
 	}
-	return { number: data.number };
+	return { number: data.number, ...(gone.length ? { gone } : {}) };
 }
+
+/** The patrol list after a save, which offers to undo it when members were removed (`undoFor`). */
+export const afterSave = (slug: string, res: { number: number; gone?: string[] }) =>
+	`/admin/${slug}/patrols?saved=${res.number}${res.gone ? `&members=${res.gone.join()}` : ''}`;

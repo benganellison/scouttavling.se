@@ -11,15 +11,21 @@ import { noteContact, type DeviceContext } from './device.ts';
 
 function resultFromRow(id: string, row: { result: string; resultDetail: unknown }): CommandResult {
 	// command.result_detail as written below (the parts of a CommandResult beyond id and result).
-	const d = (row.resultDetail ?? {}) as Partial<{ version: number; reason: string; server: Extract<CommandResult, { result: 'conflict' }>['server'] }>;
+	const d = (row.resultDetail ?? {}) as Partial<{
+		version: number;
+		reason: string;
+		server: Extract<CommandResult, { result: 'conflict' }>['server'];
+		patrolRemoved: true;
+	}>;
+	const about = d.patrolRemoved ? { patrolRemoved: true as const } : {};
 	switch (row.result) {
 		case 'accepted':
-			return { commandId: id, result: 'accepted', version: d.version ?? 0 };
+			return { commandId: id, result: 'accepted', version: d.version ?? 0, ...about };
 		case 'duplicate':
-			return { commandId: id, result: 'duplicate', version: d.version };
+			return { commandId: id, result: 'duplicate', version: d.version, ...about };
 		case 'conflict':
 			// Always stored by finish(); without it the phone could not show the conflict.
-			if (d.server) return { commandId: id, result: 'conflict', server: d.server };
+			if (d.server) return { commandId: id, result: 'conflict', server: d.server, ...about };
 			return { commandId: id, result: 'rejected', reason: 'Konflikt' };
 		case 'quarantined':
 			return { commandId: id, result: 'quarantined', reason: d.reason ?? '' };
@@ -41,6 +47,23 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 	const { comp, device } = ctx;
 	// The transaction of the command being processed (see deps.atomic); plain db outside one.
 	let q: Queryable = db;
+
+	/** Adds that the patrol is removed. Called when the command is carried out: the patrol is still locked, so it is so. */
+	async function withPatrol(patrolId: string, r: CommandResult): Promise<CommandResult> {
+		if (r.result === 'rejected' || r.result === 'quarantined') return r;
+		const [p] = await q
+			.select({ removedAt: schema.patrolWithRemoved.removedAt })
+			.from(schema.patrolWithRemoved)
+			.where(eq(schema.patrolWithRemoved.id, patrolId));
+		return p?.removedAt ? { ...r, patrolRemoved: true } : r;
+	}
+
+	/** The competition's own patrol, removed or not. */
+	const patrolRow = (patrolId: string) =>
+		q
+			.select({ id: schema.patrolWithRemoved.id })
+			.from(schema.patrolWithRemoved)
+			.where(and(eq(schema.patrolWithRemoved.id, patrolId), eq(schema.patrolWithRemoved.competitionId, comp.id)));
 
 	const deps: BatchDeps = {
 		atomic: (fn) =>
@@ -85,22 +108,21 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 		},
 		async finish(body, result, detail) {
 			const { commandId: _id, result: r, ...rest } = result;
+			// Nothing is kept about a permanently deleted patrol, also when the phone sends it afterwards. Locked, or a
+			// deletion under way would miss this row: it is not committed yet.
+			const [patrol] = await patrolRow(body.payload.patrolId).for('key share');
 			await q
 				.update(schema.command)
-				.set({ result: r, resultDetail: { ...rest, ...detail } })
+				.set({ result: r, resultDetail: { ...rest, ...detail }, ...(patrol ? {} : { payload: {} }) })
 				.where(eq(schema.command.id, body.commandId));
 		},
 		async lookup(body) {
-			const [p] = await q
-				.select({ id: schema.patrol.id })
-				.from(schema.patrol)
-				.where(and(eq(schema.patrol.id, body.payload.patrolId), eq(schema.patrol.competitionId, comp.id)))
-				.limit(1);
+			const [p] = await patrolRow(body.payload.patrolId);
 			const stationId = body.type === 'SetStatus' ? null : (compItems.get(body.payload.itemId)?.stationId ?? null);
 			return { stationId, patrolOk: !!p };
 		},
 		async apply(body) {
-			if (body.type === 'SetStatus') return setStatus(ctx, body, q);
+			if (body.type === 'SetStatus') return withPatrol(body.payload.patrolId, await setStatus(ctx, body, q));
 			const from = {
 				competitionId: comp.id,
 				patrolId: body.payload.patrolId,
@@ -116,7 +138,7 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 						? await setNote({ ...from, note: body.payload.note }, q)
 						: await withdrawReport(from, q);
 			// Status (På banan / I läger / I mål, incl. C10 AUTO_ON_SCAN) follows with the score.
-			return { commandId: body.commandId, ...r };
+			return withPatrol(body.payload.patrolId, { commandId: body.commandId, ...r });
 		},
 		async quarantine(body, reason) {
 			// Kept in the command ledger only: a comment is no score for HQ to approve.
@@ -182,7 +204,8 @@ export async function syncCommands(ctx: DeviceContext, jwsList: string[]) {
 
 async function setStatus(ctx: DeviceContext, body: Extract<CommandBody, { type: 'SetStatus' }>, q: Queryable = db): Promise<CommandResult> {
 	return q.transaction(async (tx) => {
-		const [p] = await tx.select().from(schema.patrol).where(eq(schema.patrol.id, body.payload.patrolId)).for('update').limit(1);
+		const [p] = await tx.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, body.payload.patrolId)).for('update').limit(1);
+		if (!p) return { commandId: body.commandId, result: 'rejected', reason: 'Okänd patrull' } as const;
 		if (p.status === body.payload.status) return { commandId: body.commandId, result: 'duplicate' } as const;
 		await setPatrolStatus(tx, {
 			competitionId: ctx.comp.id,

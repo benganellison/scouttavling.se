@@ -11,6 +11,8 @@ declare global {
 		}
 		interface Error {
 			message: string;
+			/** What the visitor can do, when the error page's own text for the status doesn't fit. */
+			help?: string;
 		}
 	}
 }

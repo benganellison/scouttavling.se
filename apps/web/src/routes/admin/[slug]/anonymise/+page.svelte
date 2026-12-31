@@ -25,7 +25,20 @@
 		<h2 id="rm-h">Tas bort</h2>
 		<ul class="list rm">
 			<li><strong>Scouternas namn</strong> <span class="muted">{n(k.members, 'scout', 'scouter')}, och vilka som är patrulledare</span></li>
-			<li><strong>Kontaktpersoner</strong> <span class="muted">namn, e-post och telefon för {n(k.patrols, 'patrull', 'patruller')}</span></li>
+			<li><strong>Kontaktpersoner</strong> <span class="muted">namn, e-post och telefon för {n(k.contacts, 'patrull', 'patruller')}</span></li>
+			{#if k.removedPatrols || k.removedMembers}
+				<li data-testid="removed-too">
+					<strong>Borttagna patruller och medlemmar</strong>
+					<span class="muted">
+						{[
+							k.removedPatrols ? `${n(k.removedPatrols, 'borttagen patrull', 'borttagna patruller')} med medlemmar, poäng och rapporter` : '',
+							k.removedMembers ? n(k.removedMembers, 'borttagen medlem', 'borttagna medlemmar') : ''
+						]
+							.filter(Boolean)
+							.join(' och ')}. De har sparats tills nu och kan sedan inte återställas.
+					</span>
+				</li>
+			{/if}
 			<li><strong>Patrullernas länkar</strong> <span class="muted">hantera anmälan och Följ patrullen visar sedan "arkiverad"</span></li>
 			<li>
 				<strong>Funktionärer</strong>
@@ -44,7 +57,10 @@
 	<section class="card col" aria-labelledby="keep-h">
 		<h2 id="keep-h">Sparas</h2>
 		<ul class="list keep">
-			<li><strong>Patruller</strong> <span class="muted">nummer, patrullnamn, kår, klass och status</span></li>
+			<li>
+				<strong>Patruller</strong>
+				<span class="muted">nummer, patrullnamn, kår, klass och status{k.removedPatrols ? '. Av borttagna patruller sparas bara numret' : ''}</span>
+			</li>
 			<li><strong>Poäng</strong> <span class="muted">poäng och stilpoäng per kontroll</span></li>
 			<li><strong>Kontroller, dagar och klasser</strong></li>
 			<li><strong>Resultat</strong> <span class="muted">placeringarna blir identiska; publika resultat och seriens arkiv fortsätter fungera</span></li>
@@ -54,8 +70,12 @@
 
 <section class="card confirm" aria-labelledby="cf-h">
 	<h2 id="cf-h">Bekräfta</h2>
+	<p class="muted backups">
+		Personuppgifterna tas inte bort av sig själva: de finns kvar tills en ägare gör det här. Vill någon att uppgifterna raderas tidigare, till exempel under
+		tävlingen, kan en ägare radera en borttagen patrull eller medlem permanent under Patruller, på sidan Borttagna.
+	</p>
 	<p class="warn" role="note">
-		<strong>Det går inte att ångra.</strong> Appen kan inte ta en egen säkerhetskopia innan, och borttagna uppgifter går inte att få tillbaka här. Exportera
+		<strong>Det går inte att ångra.</strong> Appen kan inte ta en egen säkerhetskopia innan, och raderade uppgifter går inte att få tillbaka här. Exportera
 		resultaten först om du vill ha dem som fil. Behöver du lämna ut eller spara personuppgifterna (till exempel för en begäran från en förälder),
 		<a href="/admin/{c.slug}/personuppgifter.json" download data-testid="export-personal">exportera dem som fil</a> innan.
 	</p>

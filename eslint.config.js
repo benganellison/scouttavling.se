@@ -6,6 +6,22 @@ import globals from 'globals';
 
 const restrict = (patterns) => ['error', { patterns }];
 
+/** The files that may read or write removed patrols and members. A new one needs a reason in the commit message. */
+const WITH_REMOVED = [
+	'apps/web/src/lib/server/db/schema.ts',
+	'apps/web/src/lib/server/contact.ts',
+	'apps/web/src/lib/server/patrols.ts',
+	'apps/web/src/lib/server/patrolStatus.ts',
+	'apps/web/src/lib/server/scores.ts',
+	'apps/web/src/lib/server/reports.ts',
+	'apps/web/src/lib/server/field/commands.ts',
+	'apps/web/src/lib/server/registration.ts',
+	'apps/web/src/lib/server/gokappImport.ts',
+	'apps/web/src/routes/p/[[]code[]]/+page.server.ts'
+];
+/** Personal data: here the removed ones must never be left out. */
+const ONLY_WITH_REMOVED = ['apps/web/src/lib/server/personalData.ts', 'apps/web/src/lib/server/personalDataExport.ts', 'apps/web/src/lib/server/anonymise.ts'];
+
 export default ts.config(
 	{
 		ignores: ['**/node_modules', '**/build', '**/.svelte-kit', '**/drizzle', '.local-data', '**/test-results', '**/playwright-report', 'docs']
@@ -33,6 +49,32 @@ export default ts.config(
 		// Playwright fixtures take an object pattern even when no fixture is used: async ({}, info) => …
 		files: ['apps/web/e2e/**/*.ts'],
 		rules: { 'no-empty-pattern': 'off' }
+	},
+	// Removed patrols and members
+	{
+		files: ['apps/web/src/**/*.{ts,svelte}'],
+		ignores: [...WITH_REMOVED, ...ONLY_WITH_REMOVED, '**/*.test.ts'],
+		rules: {
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector: 'Identifier[name=/WithRemoved$/]',
+					message: 'Read schema.patrol and schema.member, which leave out removed ones. Write through lib/server/patrols.ts.'
+				}
+			]
+		}
+	},
+	{
+		files: ONLY_WITH_REMOVED,
+		rules: {
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector: 'MemberExpression[object.name=/^(s|schema)$/][property.name=/^(patrol|member)$/]',
+					message: 'Personal data includes removed patrols and members: use patrolWithRemoved and memberWithRemoved.'
+				}
+			]
+		}
 	},
 	// Boundaries
 	{

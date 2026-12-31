@@ -1,20 +1,11 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { refuseIfSuspended } from '#lib/server/suspended.ts';
+import { refuseIfRemoved, refuseIfSuspended, removedPatrol } from '#lib/server/suspended.ts';
 import { archivedLinkTarget } from '#lib/server/anonymise.ts';
 import { asc, eq } from 'drizzle-orm';
 import { codeInput, patrolCodeUrl, stationCodes } from '@scouttavling/domain';
 import { db, schema } from '#lib/server/db/index.ts';
-import {
-	NO_STORE,
-	decryptToken,
-	missLimiter,
-	patrolByManageToken,
-	publicOrigin,
-	qrSvg,
-	spotCount,
-	updateRegistration,
-	windowFor
-} from '#lib/server/registration.ts';
+import { NO_STORE, decryptToken, missLimiter, patrolByManageToken, publicOrigin, qrSvg, updateRegistration, windowFor } from '#lib/server/registration.ts';
+import { spotCount } from '#lib/server/patrols.ts';
 import { loadBranding, trackColorFor } from '#lib/server/assets.ts';
 import { LEADER_MISSING, canEditRegistration, dayMonth, readForm, validateManage } from '#lib/registration/rules.ts';
 import { stationsOf } from '#lib/server/queries.ts';
@@ -30,12 +21,13 @@ async function lookup(token: string, ip: string) {
 		error(404, 'Länken finns inte eller har slutat gälla');
 	}
 	refuseIfSuspended(row.comp);
+	refuseIfRemoved(row.patrol);
 	return row;
 }
 
 export async function load({ params, url, setHeaders, getClientAddress }) {
+	setHeaders(NO_STORE); // first, so that no browser keeps the answer for a removed patrol either
 	const { patrol, comp } = await lookup(params.token, getClientAddress());
-	setHeaders(NO_STORE);
 	const origin = publicOrigin(url);
 	const [members, track, stations, days, count] = await Promise.all([
 		db
@@ -104,6 +96,7 @@ export const actions = {
 		const v = validateManage(raw);
 		if (!v.ok) return fail(400, { errors: v.errors, values: raw });
 		const res = await updateRegistration(comp.id, patrol.id, v.data);
+		if (!res.ok && res.reason === 'removed') removedPatrol();
 		if (!res.ok) return fail(400, { errors: { leader: LEADER_MISSING }, values: raw });
 		return { saved: true, check: res.check };
 	}

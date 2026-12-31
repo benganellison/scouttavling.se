@@ -40,6 +40,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'owner.replace': 'Ersatte ägaren',
 	'lead.give': 'Gjorde till kontrollansvarig',
 	'lead.remove': 'Tog bort rollen kontrollansvarig',
+	'patrol.delete_permanently': 'Raderade en borttagen patrull permanent',
+	'patrol.delete_member_permanently': 'Raderade en borttagen medlem permanent',
 	'competition.suspend': 'Stängde av tävlingen',
 	'competition.unsuspend': 'Öppnade tävlingen igen',
 	'competition.anonymise': 'Tog bort personuppgifter',

@@ -1,9 +1,8 @@
 import { fail } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
 import { distribute, expectedAtStations, type DistPatrol, type DistStation, type Strategy } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
-import { db, schema } from '#lib/server/db/index.ts';
+import { db } from '#lib/server/db/index.ts';
+import { setStartStation } from '#lib/server/patrols.ts';
 import { loadPatrols, loadStations, loadTracks } from '#lib/server/prep.ts';
 
 const STRATEGIES: Strategy[] = ['BALANCED', 'ALL', 'PER_TRACK'];
@@ -55,12 +54,7 @@ export const actions = {
 		await db.transaction(async (tx) => {
 			for (const p of distPatrols) {
 				if (p.lockedStationId) continue;
-				const stationId = assignment.get(p.id) ?? null;
-				await tx
-					.update(schema.patrol)
-					.set({ startStationId: stationId })
-					.where(and(eq(schema.patrol.id, p.id), eq(schema.patrol.competitionId, comp.id), eq(schema.patrol.startLocked, false)));
-				await recordChange(tx, comp.id, 'patrol', p.id);
+				await setStartStation(tx, comp.id, p.id, assignment.get(p.id) ?? null);
 				saved++;
 			}
 		});

@@ -1,7 +1,10 @@
 /** The import's review step in the browser: what is sent for a reviewed row, and what will come of it. Pure, no DB. */
 import type { ColumnGuess, ImportRow, TargetField } from '@scouttavling/domain';
 import { fullName, matchMembers, memberNamed, sameName } from '#lib/patrolLeader.ts';
-import type { ImportRowInput } from './validate.ts';
+import type { ImportRowInput, RowMatch } from './validate.ts';
+
+/** What the file says about a patrol. */
+export type FileRow = Omit<ImportRowInput, 'action' | 'patrolId'>;
 
 const PHONE_OK = /^[\d +()-]*$/;
 const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -13,7 +16,7 @@ export const fieldsInFile = (columns: ColumnGuess[]): Set<TargetField> => new Se
  * One reviewed row as the browser sends it: allow-listed fields only. Fields the file has no column
  * for are left out, so that importing again doesn't erase them, and so are the members of a row without any.
  */
-export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): ImportRowInput {
+export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): FileRow {
 	const ifInFile = <T>(field: TargetField, value: T) => (inFile.has(field) ? value : undefined);
 	return {
 		patrolName: r.patrolName.trim(),
@@ -32,6 +35,32 @@ export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): Impo
 		leaderName: ifInFile('leaderName', r.leaderName),
 		paid: r.paid
 	};
+}
+
+export type RemovedChoice = 'restore' | 'skip';
+
+/**
+ * The row together with what the review step says will happen to it. Null while it matches a removed patrol
+ * and nobody has chosen. Of a skipped row only what finds the patrol again is sent.
+ */
+export function decidedRow(row: FileRow, match: RowMatch<{ id: string }, { id: string }>, choice: RemovedChoice | undefined): ImportRowInput | null {
+	if (match.present) return { ...row, action: 'update', patrolId: match.present.id };
+	if (!match.removed) return { ...row, action: 'create', patrolId: null };
+	if (!choice) return null;
+	const patrolId = match.removed.id;
+	if (choice === 'restore') return { ...row, action: 'restore', patrolId };
+	const { patrolName, troop, contactMemberNo } = row;
+	return { patrolName, troop, contactMemberNo, trackText: '', paid: null, action: 'skip', patrolId };
+}
+
+/**
+ * How many patrols take a spot after the import, when that is more than the limit and a restored one is
+ * among them. Otherwise null.
+ */
+export function overLimit(spots: { max: number | null; taken: number }, created: number, restored: readonly { takesSpot: boolean }[]): number | null {
+	const back = restored.filter((p) => p.takesSpot).length;
+	const total = spots.taken + created + back;
+	return back && spots.max !== null && total > spots.max ? total : null;
 }
 
 type Member = { firstName: string; lastName: string; troopText: string };

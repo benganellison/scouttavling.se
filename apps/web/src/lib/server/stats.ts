@@ -106,7 +106,7 @@ export async function loadStats(comp: CompRow, opts: { internal?: boolean } = {}
 				scoredAt: schema.score.scoredAt
 			})
 			.from(schema.score)
-			.where(and(eq(schema.score.competitionId, comp.id), eq(schema.score.state, 'active')))
+			.where(and(eq(schema.score.competitionId, comp.id), eq(schema.score.state, 'active'), schema.ofPresentPatrol(schema.score)))
 	]);
 
 	const stationOfItem = new Map(stations.flatMap((s) => s.items.map((it) => [it.id, s.id] as const)));

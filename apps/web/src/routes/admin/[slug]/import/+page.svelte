@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { fieldsInFile, leaderAfter, payloadRow } from './review.ts';
-	import { matchAll } from './validate.ts';
+	import { decidedRow, fieldsInFile, leaderAfter, overLimit, payloadRow, type LeaderAfter, type RemovedChoice } from './review.ts';
+	import { matchRows } from './validate.ts';
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { listed } from '#lib/words.ts';
 	import {
 		FIELD_LABELS,
 		buildImport,
@@ -67,10 +68,22 @@
 	let memberFix = $state<Record<number, ParsedMember[]>>({});
 	let memberDraft = $state<Record<number, string>>({});
 	let membersOpen = $state(false);
+	/** What to do with a row that matches a removed patrol. By row and patrol: another match is another question. */
+	let removedChoice = $state<Record<string, RemovedChoice>>({});
 
 	let submitting = $state(false);
 	let submitError = $state('');
-	let done = $state<{ imported: number; created: number; updated: number; linked: number; members: number } | null>(null);
+	let done = $state<{
+		imported: number;
+		created: number;
+		updated: number;
+		restored: number;
+		skipped: number;
+		linked: number;
+		members: number;
+		membersRemoved: number;
+		overFull: boolean;
+	} | null>(null);
 
 	const scoutnet = $derived(table.length > 0 && isScoutnetExport(table[0]));
 	const sensitive = $derived(columns.filter((c) => c.sensitive));
@@ -122,17 +135,28 @@
 
 	// The commit's own matching (validate.ts), on the rows as they will be sent.
 	const matches = $derived.by(() => {
-		const hits = matchAll(
+		const hits = matchRows(
 			importable.map((r) => ({ patrolName: r.patrolName.trim(), contactMemberNo: r.contactMemberNo.slice(0, 10), troop: r.troop.trim() })),
-			data.existing
+			data.existing,
+			data.removed
 		);
 		return new Map(importable.map((r, i) => [r._i, hits[i]]));
 	});
-	const matchStatus = (r: { _i: number }) => (matches.get(r._i) ? 'update' : 'new');
+	type Row = { _i: number };
+	const presentOf = (r: Row) => matches.get(r._i)?.present ?? null;
+	const removedOf = (r: Row) => matches.get(r._i)?.removed ?? null;
+	const choiceKey = (r: Row) => `${r._i} ${removedOf(r)?.id}`;
+	const choiceOf = (r: Row): RemovedChoice | undefined => removedChoice[choiceKey(r)];
+	const matchStatus = (r: Row) => (presentOf(r) ? 'update' : removedOf(r) ? (choiceOf(r) ?? 'undecided') : 'new');
+	/** Rows that match a removed patrol: the organiser must choose for each of them. */
+	const removedRows = $derived(importable.filter((r) => removedOf(r)));
+	const undecided = $derived(removedRows.filter((r) => !choiceOf(r)));
+	const toImport = $derived(importable.filter((r) => matchStatus(r) !== 'skip'));
 
 	/** Who will be patrol leader, row by row. A patrol is imported without one too. */
-	const leaders = $derived(new Map(importable.map((r) => [r._i, leaderAfter(payloadRow(r, inFile), matches.get(r._i) ?? null)])));
-	const named = (pick: (l: ReturnType<typeof leaderAfter>) => unknown) => importable.filter((r) => pick(leaders.get(r._i)!)).map((r) => r.patrolName.trim());
+	const leaders = $derived(new Map(importable.map((r) => [r._i, leaderAfter(payloadRow(r, inFile), presentOf(r))])));
+	/** Not for removed patrols: who their members are is not sent to the browser. */
+	const named = (pick: (l: LeaderAfter) => unknown) => importable.filter((r) => !removedOf(r) && pick(leaders.get(r._i)!)).map((r) => r.patrolName.trim());
 	const withoutLeader = $derived(named((l) => !l.name));
 	const leaderNoMatch = $derived(named((l) => l.unmatched));
 	const leaderGone = $derived(named((l) => l.gone));
@@ -142,16 +166,20 @@
 	const numberCanGo = $derived(
 		!inFile.has('contactMemberNo') &&
 			(['contactName', 'leaderName', 'members'] as const).some((f) => inFile.has(f)) &&
-			[...matches.values()].some((m) => m?.contactMemberNo)
+			toImport.some((r) => (presentOf(r) ?? removedOf(r))?.contactMemberNo)
 	);
-	const listed = (names: string[]) => new Intl.ListFormat('sv').format(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
+	const firstFive = (names: string[]) => listed(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
 
 	type RowStatus = { label: string; cls: string };
 	function rowStatus(r: (typeof rows)[number]): RowStatus {
 		if (!r.patrolName.trim()) return { label: 'Hoppas över', cls: 'pill-bad' };
+		const status = matchStatus(r);
+		if (status === 'undecided') return { label: 'Borttagen: välj', cls: 'pill-bad' };
+		if (status === 'skip') return { label: 'Hoppas över', cls: '' };
 		if (r._unknown) return { label: 'Okänd klass', cls: 'pill-bad' };
 		if (!memberFix[r._i] && r.members.some((m) => m.uncertain)) return { label: 'Granska', cls: 'pill-warn' };
-		return matchStatus(r) === 'update' ? { label: 'Uppdateras', cls: '' } : { label: 'Ny', cls: 'pill-ok' };
+		if (status === 'restore') return { label: 'Återställs', cls: 'pill-ok' };
+		return status === 'update' ? { label: 'Uppdateras', cls: '' } : { label: 'Ny', cls: 'pill-ok' };
 	}
 
 	const counts = $derived.by(() => {
@@ -159,11 +187,17 @@
 		let updated = 0;
 		for (const r of importable) {
 			if (matchStatus(r) === 'update') updated++;
-			else created++;
+			else if (matchStatus(r) === 'new') created++;
 		}
+		const restored = removedRows.filter((r) => choiceOf(r) === 'restore');
 		// A patrol that is updated keeps its members when the row has none.
-		const members = importable.reduce((a, r) => a + (r.members.length || (matches.get(r._i)?.members.length ?? 0)), 0);
-		return { created, updated, members };
+		const members = toImport.reduce((a, r) => a + (r.members.length || (presentOf(r)?.members.length ?? 0)), 0);
+		const over = overLimit(
+			data.spots,
+			created,
+			restored.map((r) => removedOf(r)!)
+		);
+		return { created, updated, restored: restored.length, members, over };
 	});
 	const unresolvedTracks = $derived(base.issues.filter((i) => i.kind === 'unknownTrack' && !trackFix[i.values[0]]).length);
 	const unclearRows = $derived(base.rows.map((r, i) => ({ r, i })).filter(({ r }) => r.members.some((m) => m.uncertain)));
@@ -176,7 +210,7 @@
 					: i.kind === 'members'
 						? unclearRows.some(({ i: ix }) => !memberFix[ix])
 						: i.kind === 'missingName'
-		).length
+		).length + undecided.length
 	);
 
 	function isMerged(values: string[]) {
@@ -224,6 +258,7 @@
 		merged = [];
 		memberFix = {};
 		memberDraft = {};
+		removedChoice = {};
 		done = null;
 		submitError = '';
 		step = 2;
@@ -259,6 +294,9 @@
 	function mergeGroup(values: string[]) {
 		if (!isMerged(values)) merged.push([...values]);
 	}
+	function chooseFor(rows: Row[], choice: RemovedChoice) {
+		for (const r of rows) removedChoice[choiceKey(r)] = choice;
+	}
 	function membersToText(ms: ParsedMember[]) {
 		return ms.map((m) => [`${m.firstName} ${m.lastName}`.trim(), m.troopText].filter(Boolean).join(', ')).join('\n');
 	}
@@ -286,7 +324,7 @@
 		const createTracks = Object.entries(trackFix)
 			.filter(([, f]) => 'create' in f)
 			.map(([name]) => name);
-		return { rows: importable.map((r) => payloadRow(r, inFile)), createTracks };
+		return { rows: importable.map((r) => decidedRow(payloadRow(r, inFile), matches.get(r._i)!, choiceOf(r))), createTracks };
 	}
 
 	async function commit() {
@@ -303,6 +341,8 @@
 				await invalidateAll();
 			} else if (result.type === 'failure') {
 				submitError = String(result.data?.message ?? 'Importen misslyckades');
+				// The file and the choices are kept, and the rows are matched again.
+				if (result.data?.changed) await invalidateAll();
 			} else {
 				submitError = 'Importen misslyckades. Försök igen.';
 			}
@@ -456,9 +496,10 @@
 		{#if !columns.some((c) => c.field === 'patrolName')}<p class="error-text end-text">Koppla en kolumn till Patrullnamn för att fortsätta.</p>{/if}
 	{:else if step === 3}
 		<div class="kpis">
-			<div class="kpi"><span>Att importera</span><strong>{importable.length}</strong></div>
+			<div class="kpi"><span>Att importera</span><strong>{toImport.length}</strong></div>
 			<div class="kpi"><span>Nya</span><strong class="good">{counts.created}</strong></div>
 			<div class="kpi"><span>Uppdateras</span><strong>{counts.updated}</strong></div>
+			{#if removedRows.length}<div class="kpi"><span>Återställs</span><strong>{counts.restored}</strong></div>{/if}
 			<div class="kpi"><span>Scouter</span><strong>{inFile.has('members') ? counts.members : '–'}</strong></div>
 		</div>
 		<div class="split">
@@ -466,6 +507,42 @@
 				<h2 id="fix-h">
 					Att titta på {#if openIssues}<span class="open">· {openIssues}</span>{/if}
 				</h2>
+				{#if counts.over}
+					<p class="notice notice-warn" role="status" data-testid="import-over-limit">
+						Tävlingen har plats för {data.spots.max} patruller. Med de återställda blir det {counts.over}. Du kan importera ändå.
+					</p>
+				{/if}
+				{#if undecided.length > 1}
+					<div class="issue">
+						<strong>{undecided.length} rader matchar borttagna patruller</strong>
+						<span class="muted">Välj för varje patrull, eller för alla på en gång.</span>
+						<div class="row">
+							<button type="button" class="btn" onclick={() => chooseFor(undecided, 'restore')}>Återställ alla {undecided.length}</button>
+							<button type="button" class="btn" onclick={() => chooseFor(undecided, 'skip')}>Hoppa över alla {undecided.length}</button>
+						</div>
+					</div>
+				{/if}
+				{#each removedRows as r (r._i)}
+					{@const patrol = removedOf(r)!}
+					{@const choice = choiceOf(r)}
+					<div class="issue" class:resolved={!!choice} data-testid="import-removed">
+						<strong>Patrull {patrol.number} {patrol.name}{patrol.troop ? `, ${patrol.troop},` : ''} är borttagen</strong>
+						{#if !choice}
+							<span class="muted">Återställ patrullen med poäng och rapporter och uppdatera den från filen, eller hoppa över raden.</span>
+							<div class="row">
+								<button type="button" class="btn" aria-label="Återställ {patrol.name}" onclick={() => chooseFor([r], 'restore')}>Återställ</button>
+								<button type="button" class="btn" aria-label="Hoppa över raden: {patrol.name}" onclick={() => chooseFor([r], 'skip')}>Hoppa över raden</button>
+							</div>
+						{:else}
+							<span class="ok">
+								{choice === 'restore' ? 'Återställs och uppdateras vid importen.' : 'Raden hoppas över. Patrullen är fortfarande borttagen.'}
+								<button type="button" class="btn btn-ghost" aria-label="Ändra valet för {patrol.name}" onclick={() => delete removedChoice[choiceKey(r)]}
+									>Ändra valet</button
+								>
+							</span>
+						{/if}
+					</div>
+				{/each}
 				{#each base.issues as issue (issue.kind + issue.values.join('|'))}
 					{#if issue.kind === 'unknownTrack'}
 						{@const name = issue.values[0]}
@@ -542,14 +619,14 @@
 						{#if !inFile.has('leaderName')}
 							<strong>Filen har ingen kolumn för patrulledare</strong>
 						{:else if leaderNoMatch.length}
-							<strong>Patrulledaren i filen hittades inte bland medlemmarna: {listed(leaderNoMatch)}</strong>
+							<strong>Patrulledaren i filen hittades inte bland medlemmarna: {firstFive(leaderNoMatch)}</strong>
 						{:else}
 							<strong>Alla patruller får inte någon patrulledare</strong>
 						{/if}
-						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {listed(leaderGone)}.</span>{/if}
+						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {firstFive(leaderGone)}.</span>{/if}
 						{#if contactGone.length}
 							<span data-testid="import-contact-gone">
-								Patrulledaren var också kontaktperson. Kontaktpersonens namn försvinner för {listed(contactGone)}: skriv ett nytt under Patruller.
+								Patrulledaren var också kontaktperson. Kontaktpersonens namn försvinner för {firstFive(contactGone)}: skriv ett nytt under Patruller.
 							</span>
 						{/if}
 						<span class="muted">
@@ -560,16 +637,16 @@
 							En patrulledare som redan är vald behålls så länge scouten är kvar i patrullen.
 						</span>
 					</div>
-				{:else if !base.issues.length}
+				{:else if !base.issues.length && !removedRows.length}
 					<p class="muted">Inget att anmärka. Snyggt!</p>
 				{/if}
 			</section>
 
 			<section class="card preview" aria-labelledby="pv-h">
 				<h2 id="pv-h">Patrullerna</h2>
-				{#if counts.updated && notInFile.length}
+				{#if counts.updated + counts.restored && notInFile.length}
 					<p class="muted small">
-						Filen har ingen kolumn för {new Intl.ListFormat('sv').format(notInFile)}. Patruller som uppdateras behåller det de redan har.
+						Filen har ingen kolumn för {listed(notInFile)}. Patruller som uppdateras{counts.restored ? ' eller återställs' : ''} behåller det de redan har.
 						{#if numberCanGo}Men får en patrull en annan kontaktperson, eller ingen, tas den förra kontaktpersonens medlemsnummer bort.{/if}
 					</p>
 				{/if}
@@ -585,7 +662,7 @@
 						<tbody>
 							{#each rows as r (r._i)}
 								{@const st = rowStatus(r)}
-								{@const update = matchStatus(r) === 'update'}
+								{@const update = !!presentOf(r) || !!removedOf(r)}
 								{@const leader = leaders.get(r._i)}
 								<tr>
 									<td class="strong">{r.patrolName || '—'}</td>
@@ -599,7 +676,9 @@
 									>
 									<td class="num">{update && !(inFile.has('members') && r.members.length) ? 'Behålls' : r.members.length}</td>
 									<td
-										>{#if leader?.name}{leader.name}{leader.from === 'kept' ? ' (behålls)' : ''}{:else}<span class="muted">Saknas</span>{/if}</td
+										>{#if leader?.name}{leader.name}{leader.from === 'kept' ? ' (behålls)' : ''}{:else if removedOf(r)}<span class="muted"
+												>{matchStatus(r) === 'skip' ? '–' : 'Syns efter importen'}</span
+											>{:else}<span class="muted">Saknas</span>{/if}</td
 									>
 									<td><span class="pill {st.cls}">{st.label}</span></td>
 								</tr>
@@ -612,18 +691,34 @@
 		{#if submitError}<p class="error-text" role="alert">{submitError}</p>{/if}
 		<div class="row end">
 			<button type="button" class="btn" onclick={() => (step = 2)}>Tillbaka</button>
-			<button type="button" class="btn btn-accent" disabled={submitting || unresolvedTracks > 0 || importable.length === 0} onclick={commit}>
-				{submitting ? 'Importerar…' : `Importera ${importable.length} patruller`}
+			<button
+				type="button"
+				class="btn btn-accent"
+				disabled={submitting || unresolvedTracks > 0 || undecided.length > 0 || toImport.length === 0}
+				onclick={commit}
+			>
+				{submitting ? 'Importerar…' : `Importera ${toImport.length} patruller`}
 			</button>
 		</div>
 		{#if unresolvedTracks}<p class="muted end-text">Välj vad som ska hända med okända klasser först.</p>{/if}
+		{#if undecided.length}<p class="muted end-text">Välj vad som ska hända med borttagna patruller först.</p>{/if}
 	{:else if step === 4 && done}
 		<section class="donebox" role="status">
 			<h2>{done.imported} patruller importerade.</h2>
 			<p>
-				{done.created} nya, {done.updated} uppdaterade, {done.members} scouter.
+				{done.created} nya, {done.updated} uppdaterade{done.restored ? `, ${done.restored} återställda` : ''}, {done.members} scouter.
+				{#if done.skipped}{done.skipped} {done.skipped === 1 ? 'rad' : 'rader'} hoppades över.{/if}
 				{#if done.linked}{done.linked} kontaktpersoner är kopplade till ScoutID via medlemsnummer.{/if}
 			</p>
+			{#if done.membersRemoved}
+				<p data-testid="import-members-removed">
+					{done.membersRemoved === 1
+						? '1 medlem som inte finns i filen är nu borttagen'
+						: `${done.membersRemoved} medlemmar som inte finns i filen är nu borttagna`}. Blev det fel? Återställ under
+					<a href="{base_}/patrols/removed">Borttagna</a>.
+				</p>
+			{/if}
+			{#if done.overFull}<p data-testid="import-over-limit">Tävlingen har nu fler patruller än de {data.spots.max} den har plats för.</p>{/if}
 			<div class="row">
 				<a class="btn btn-accent" href="{base_}/distribution">Fördela startkontroller</a>
 				<a class="btn btn-onforest" href="{base_}/patrols">Patruller</a>
@@ -902,6 +997,10 @@
 		margin: 0;
 		color: var(--on-brand);
 		font-size: 16px;
+	}
+	.donebox p a {
+		color: inherit;
+		font-weight: 700;
 	}
 	.donebox .small {
 		font-size: 13px;
