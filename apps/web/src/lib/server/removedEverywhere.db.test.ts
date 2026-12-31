@@ -7,7 +7,7 @@
  * 1 and 3 must be equal, 2 must differ (or the place shows nothing about them, and proves nothing), and
  * after a restore it must be as in 2. So a count that includes a removed patrol fails too, not only a name.
  *
- * A NEW PLACE: add it to `places` below. One that must show removed ones (such as the export of personal
+ * A NEW PLACE: add it to `places` below. A page that is nowhere here fails the test “every page is listed”, unless it is excused there. One that must show removed ones (such as the export of personal
  * data) goes in `includes`, one whose address belongs to the removed patrol in `links`, and an answer to a
  * phone in `replies`. All data is invented and removed afterwards.
  */
@@ -81,13 +81,16 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		} as any;
 	}
 	const admin = `../../routes/admin/[slug]`;
+	/** The folders of the pages that this file reads. */
+	const folders = new Set<string>();
 	/** A page's load by its folder under src/routes. */
-	const page =
-		(folder: string, query = '', params: Record<string, string> = {}, as?: () => string): Read =>
-		async () => {
+	const page = (folder: string, query = '', params: Record<string, string> = {}, as?: () => string): Read => {
+		folders.add(folder);
+		return async () => {
 			const { load } = await PAGES[`../../routes/${folder}/+page.server.ts`]();
 			return load(event(`/${folder}${query}`, params, as?.()));
 		};
+	};
 	/** Those who may import are asked about removed patrols; everything else on the page is like other places. */
 	const importPage = async () => (await page('admin/[slug]/import')()) as { removed: unknown[] };
 	const PAGES = import.meta.glob<{ load: (e: unknown) => unknown }>('../../routes/**/+page.server.ts');
@@ -134,6 +137,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		statistics: page('admin/[slug]/stats'),
 		classes: page('admin/[slug]/settings'),
 		'station editor': page('admin/[slug]/stations'),
+		'what there is to print': page('admin/[slug]/print'),
 		'paper protocols': page('admin/[slug]/print/protocol'),
 		'score cards': page('admin/[slug]/print/scorecards'),
 		'start lists': page('admin/[slug]/print/startlists'),
@@ -145,6 +149,11 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		'registration form': page('t/[slug]/anmal'),
 		'series page': () => page('t/[slug]', '', { slug: `serie-${run}` })(),
 		'search for site admins': page('site-admin', `?q=${slug}`),
+		'the competition for site admins, apart from what is left of personal data': async () => ({
+			...((await page('site-admin/c/[slug]')()) as object),
+			personalDataLeft: null
+		}),
+		'the series for site admins': () => page('site-admin/s/[slug]', '', { slug: `serie-${run}` })(),
 		'a station’s phone': pack('station'),
 		'a station lead’s phone': pack('lead'),
 		'the start & finish desk': pack('desk')
@@ -160,6 +169,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			return ((await page('admin/[slug]/patrols', `?removed=${gone.id}`)()) as { undo: unknown }).undo;
 		}
 	};
+	/** For organisers: says why it isn't there. */
+	const REMOVED = { status: 404, body: { message: expect.stringContaining('Patrullen är borttagen') } };
 	/** Addresses of the removed patrol itself, and what they answer. Never its name. */
 	const links: Record<string, { read: Read; answer: unknown }> = {
 		'manage link': { read: () => page('m/[token]', '', { token: leaves.manageToken })(), answer: { status: 410 } },
@@ -171,8 +182,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			},
 			answer: { patrol: null, removed: true }
 		},
-		form: { read: page('admin/[slug]/patrols/[nr]/edit', '', { nr: '103' }), answer: { status: 404 } },
-		'HQ’s page': { read: page('admin/[slug]/patrol/[nr]', '', { nr: '103' }), answer: { status: 404 } }
+		form: { read: page('admin/[slug]/patrols/[nr]/edit', '', { nr: '103' }), answer: REMOVED },
+		'HQ’s page': { read: page('admin/[slug]/patrol/[nr]', '', { nr: '103' }), answer: REMOVED }
 	};
 
 	/** What phones that have not heard about the removal send, and the answers. They say what is so already, so nothing changes. */
@@ -369,6 +380,32 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		for (const name of Object.keys(places)) expect(restored[name], name).toEqual(present[name]);
 		for (const [name, l] of Object.entries(links)) expect(await shown(l.read), name).toEqual(presentLinks[name]);
 	}, 60_000);
+
+	it('every page is listed here, or excused', () => {
+		const PATROLLESS: Record<string, string> = {
+			'[slug]': 'goes on to /t',
+			'admin/new': 'a competition that isn’t there yet',
+			'admin/[slug]/anonymise': 'counts removed ones on purpose (nothingLeft.db.test.ts)',
+			'admin/[slug]/invites': 'phones and codes',
+			'admin/[slug]/live/paper': 'asks for a number (removed.db.test.ts)',
+			'admin/[slug]/messages': 'messages and phones',
+			'admin/[slug]/next-edition': 'dates and the setup',
+			'admin/[slug]/patrols/new': 'an empty form; its number counts removed ones on purpose (removal.db.test.ts)',
+			'admin/[slug]/print/leads': 'codes for station leads',
+			'admin/[slug]/print/signs': 'codes for stations',
+			'arkiverad/[slug]': 'after the removal of personal data: the competition’s name',
+			'j/[secret]': 'an invite',
+			login: 'no competition',
+			personuppgifter: 'the competition’s name',
+			'site-admin/audit': 'the audit log has no names',
+			'site-admin/u/[memberNo]': 'a user and their roles'
+		};
+		const listed = [...folders];
+		const all = Object.keys(PAGES).map((file) => file.slice('../../routes/'.length, -'/+page.server.ts'.length));
+		expect(all.filter((folder) => !listed.includes(folder) && !(folder in PATROLLESS))).toEqual([]);
+		// No excuse for what is listed, or gone.
+		expect(Object.keys(PATROLLESS).filter((folder) => listed.includes(folder) || !all.includes(folder))).toEqual([]);
+	});
 
 	it('keep a class and a station from being deleted, and the message says where to look', async () => {
 		const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
