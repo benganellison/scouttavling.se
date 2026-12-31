@@ -55,20 +55,20 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 
 	const run = randomBytes(4).toString('hex');
 	const slug = `removed-${run}`;
-	let user: string, seriesId: string, comp: typeof schema.competition.$inferSelect;
+	let user: string, hq: string, seriesId: string, comp: typeof schema.competition.$inferSelect;
 	let trackId: string, stationId: string, itemId: string, spareTrack: string;
 	let stays: Extract<Awaited<ReturnType<typeof registerPatrol>>, { ok: true }>;
 	let leaves: typeof stays;
 	const grants: Record<'station' | 'lead' | 'desk', { grant: string; deviceId: string }> = {} as never;
 
 	/** What SvelteKit gives a load function or an endpoint, as far as these use it. */
-	function event(path: string, params: Record<string, string> = {}) {
+	function event(path: string, params: Record<string, string> = {}, as?: string) {
 		const url = new URL(`http://localhost${path}`);
 		return {
 			url,
 			params: { slug, ...params },
 			request: new Request(url),
-			locals: { user: { id: user, name: 'Ägare Påhittad', siteAdmin: true, groups: [], memberNo: `t-re-${run}` } },
+			locals: { user: { id: as ?? user, name: 'Ägare Påhittad', siteAdmin: !as, groups: [], memberNo: `t-re-${run}` } },
 			depends: () => {},
 			setHeaders: () => {},
 			getClientAddress: () => '127.0.0.1',
@@ -80,11 +80,13 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	const admin = `../../routes/admin/[slug]`;
 	/** A page's load by its folder under src/routes. */
 	const page =
-		(folder: string, query = '', params: Record<string, string> = {}): Read =>
+		(folder: string, query = '', params: Record<string, string> = {}, as?: () => string): Read =>
 		async () => {
 			const { load } = await PAGES[`../../routes/${folder}/+page.server.ts`]();
-			return load(event(`/${folder}${query}`, params));
+			return load(event(`/${folder}${query}`, params, as?.()));
 		};
+	/** Those who may import are asked about removed patrols; everything else on the page is like other places. */
+	const importPage = async () => (await page('admin/[slug]/import')()) as { removed: unknown[] };
 	const PAGES = import.meta.glob<{ load: (e: unknown) => unknown }>('../../routes/**/+page.server.ts');
 	const pack =
 		(who: keyof typeof grants): Read =>
@@ -103,7 +105,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		'its manage page': () => page('m/[token]', '', { token: stays.manageToken })(),
 		'follow page of another patrol': () => page('folj/[token]', '', { token: stays.followToken })(),
 		'start distribution': page('admin/[slug]/distribution'),
-		'import review': page('admin/[slug]/import'),
+		'import review, apart from the question about removed patrols': async () => ({ ...(await importPage()), removed: null }),
+		'import review for the hq role': page('admin/[slug]/import', '', {}, () => hq),
 		'HQ’s dashboard': page('admin/[slug]/live'),
 		conflicts: page('admin/[slug]/conflicts'),
 		'live results for organisers': page('admin/[slug]/results'),
@@ -128,6 +131,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	};
 	/** Must have the removed ones too. */
 	const includes: Record<string, Read> = {
+		'the import review’s question about removed patrols': async () => (await importPage()).removed,
 		'export of personal data': async () => (await import('./personalDataExport.ts')).personalDataExport(comp.id)
 	};
 	/** Addresses of the removed patrol itself, and what they answer. Never its name. */
@@ -213,6 +217,11 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			})
 			.returning();
 		await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: user, role: 'owner' });
+		[{ id: hq }] = await db
+			.insert(schema.appUser)
+			.values({ memberNo: `t-re-hq-${run}`, name: 'Ledning Påhittad' })
+			.returning();
+		await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: hq, role: 'hq' });
 		[{ id: trackId }, { id: spareTrack }] = await db
 			.insert(schema.track)
 			.values(['Spårare', 'Upptäckare'].map((name, i) => ({ competitionId: comp.id, name, sort: i + 1 })))
@@ -243,6 +252,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	afterAll(async () => {
 		if (comp) await db.delete(schema.competition).where(eq(schema.competition.id, comp.id));
 		if (seriesId) await db.delete(schema.series).where(eq(schema.series.id, seriesId));
+		if (hq) await db.delete(schema.appUser).where(eq(schema.appUser.id, hq));
 		if (user) await db.delete(schema.appUser).where(eq(schema.appUser.id, user));
 	});
 
