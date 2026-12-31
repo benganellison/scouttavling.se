@@ -60,7 +60,7 @@ Only on a **closed** edition, and only by its **owners** (organisers see who to 
 | Local dumps on the server (`backup` service, every 15 min; pre-migrate dumps share the folder and the rotation) | newest **96** dumps ≈ **24 hours** | `compose.prod.yaml`: `BACKUP_INTERVAL` 900 s, `BACKUP_KEEP` 96 |
 | Offsite copies (restic) | 14 daily + 8 weekly ≈ **8 weeks** | 04 §6.4 / §7.10: `restic forget --keep-daily 14 --keep-weekly 8` |
 
-So removed personal data is gone from every copy **at most ~8 weeks** after "Ta bort personuppgifter". A restore from an older backup brings it back: after a restore, run the removal again for every edition with `anonymised_at` set in the live database before the restore. Changing `BACKUP_KEEP`, `BACKUP_INTERVAL` or the restic policy changes this promise; update this table, the confirm page text and the privacy policy together.
+So removed personal data is gone from every copy **at most ~8 weeks** after "Ta bort personuppgifter". A restore from an older backup brings it back: after a restore, run the removal again for every edition with `anonymised_at` set in the live database before the restore. Changing `BACKUP_KEEP`, `BACKUP_INTERVAL` or the restic policy changes this promise; update this table, the confirm page text, the page Borttagna ("högst åtta veckor") and the privacy policy together.
 
 **One list.** What is personal, and how each item is removed, is listed once, in `apps/web/src/lib/server/personalData.ts`. Four things are worked out from it: "is any left?" (`personalDataLeft`), removal, the site admin's overdue list (`personalDataOverdue`) and the export (`personalDataExport.ts`, `/admin/<slug>/personuppgifter.json`). A new personal column is added there and in the table below. `personalData.test.ts` fails while any column in the schema is missing from the list, also in tables that are kept whole. Everything removal clears counts as data left. Owners' memberships and the audit log do not. The export has everything that says something about a person, and the owners; it never has link tokens, their hashes, invite secrets or phones' keys.
 
@@ -71,7 +71,7 @@ Implementation: `anonymiseCompetition()` is the only entry point. It works in on
 - **With the rest:** "Ta bort personuppgifter" deletes removed patrols as rows, with their members, scores, reports, conflicts and history (`butDeletes` in the list). Patrols that are not removed are emptied, as in the table below. Their removed members are deleted with the others.
 - **"Is any left?"** and the overdue list count every removed patrol, also one without contact, links or members.
 - **The export** says for each patrol and member when, by whom and which way it was removed (`removed`, with nulls when it isn't).
-- **One at a time:** an owner deletes a removed patrol or member permanently on the page Borttagna, also while the competition runs (`deletePatrolForever`, `deleteMemberForever` in `patrols.ts`). For a patrol, what phones sent about it is emptied in `command` too. For a member of a removed patrol who is also its contact, the contact details go as well. A form that was open before the deletion can't bring the member back: the id is looked up in the audit log.
+- **One at a time:** an owner deletes a removed patrol or member permanently on the page Borttagna, also while the competition runs (`deletePatrolForever`, `deleteMemberForever` in `patrols.ts`). For a patrol, what phones sent about it is emptied in `command` too. For a member of a removed patrol, the patrol's contact details go as well if they are that person's, or if the contact is the patrol leader and nobody leads. The confirmation says which. A form that was open before the deletion can't bring the member back: the id is looked up in the audit log.
 
 **Where a name can remain.** After "Ta bort personuppgifter":
 
@@ -84,7 +84,7 @@ Implementation: `anonymiseCompetition()` is the only entry point. It works in on
 After a permanent deletion of one patrol or member, also:
 
 - a volunteer's own reports and comments, in the log on their phone;
-- when only a member is deleted: volunteers' comments about the patrol, and the contact details of a patrol that is not removed, if they are that person's. The page says so;
+- when only a member is deleted: volunteers' comments about the patrol, and the contact details of a patrol that is not removed, if they are that person's. The page says so, and that they are changed in the patrol's form;
 - in messages to volunteers;
 - where the person is stored a second time, in another patrol or under another spelling.
 
