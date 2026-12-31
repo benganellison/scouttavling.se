@@ -712,6 +712,10 @@ test('09 patrulledaren', async ({ browser }) => {
 test('10 ta bort och återställ', async ({ browser }) => {
 	const [NR, NEXT] = [123, 115];
 	await noConflicts([NR]);
+	// What clips 2 and 3 scored in the same class, or another patrol leads. The results are cached until something changes.
+	await clearScores([137], 'Repstegen');
+	await clearScores([119], 'Mål');
+	await sql`insert into change_log (competition_id, kind) values (${await compId()}, 'patrol')`;
 	await sql`update patrol set removed_at = null, removed_by = null, removed_via = null where competition_id = ${await compId()}`;
 	const { page: hq } = await actor(browser, 'demo-10-hq', DESKTOP);
 	const { page: ph, ctx } = await actor(browser, 'demo-10-phone', PHONE, true);
