@@ -8,8 +8,8 @@
 	import CopyLink from '#lib/ui/public/CopyLink.svelte';
 	import StatusPill from '#lib/ui/patrols/StatusPill.svelte';
 	import { dateRange } from '#lib/ui/admin/format.ts';
-	import { fullName, sameName } from '#lib/patrolLeader.ts';
-	import type { FormErrors, RawMember, RawRegistration } from '#lib/registration/rules.ts';
+	import { blankMember, fullName, leaderIn, sameName } from '#lib/patrolLeader.ts';
+	import { CONTACT_DETAILS, contactNotice, type ContactDetail, type FormErrors, type RawMember, type RawRegistration } from '#lib/registration/rules.ts';
 
 	let { data, form } = $props();
 	const p = $derived(data.patrol);
@@ -19,14 +19,14 @@
 		const init = (form && 'values' in form ? form.values : null) as RawRegistration | null;
 		const rows: RawMember[] = init?.members.length ? init.members : data.members.map((m) => ({ ...m }));
 		return {
-			members: rows.length ? rows : [{ firstName: '', lastName: '', isLeader: false }],
+			members: rows.length ? rows : [blankMember()],
 			contactIsLeader: init?.contactIsLeader ?? data.patrol.contactIsLeader,
 			contactName: init?.contactName ?? (data.patrol.contactIsLeader ? '' : data.patrol.contactName),
 			contactPhone: init?.contactPhone ?? data.patrol.contactPhone,
 			contactEmail: init?.contactEmail ?? data.patrol.contactEmail
 		};
 	});
-	let members = $state(seed.members);
+	let members = $state<RawMember[]>(seed.members);
 	let contactIsLeader = $state(seed.contactIsLeader);
 	let contactName = $state(seed.contactName);
 	let contactPhone = $state(seed.contactPhone);
@@ -36,14 +36,15 @@
 	const saved = $derived(Boolean(form && 'saved' in form && form.saved));
 
 	const marked = $derived(members.find((m) => m.isLeader));
-	const leader = $derived(marked ? fullName(marked) : '');
+	const leader = $derived(leaderIn(members));
 	const savedLeader = $derived(data.members.find((m) => m.isLeader));
-	/** Somebody else is becoming the contact (or just became): the phone number may still be the old contact's. */
-	const checkPhone = $derived(
-		contactIsLeader &&
-			leader !== '' &&
-			(savedLeader && p.contactIsLeader && marked?.id !== savedLeader.id ? true : Boolean(form && 'checkPhone' in form && form.checkPhone))
-	);
+	/** Somebody else is becoming the contact, or just became: what is still the former contact's. */
+	const contactLeft = $derived.by((): readonly ContactDetail[] => {
+		if (!contactIsLeader || !leader) return [];
+		if (!savedLeader || !p.contactIsLeader || marked?.id === savedLeader.id) return (form && 'check' in form && form.check) || [];
+		const same = { phone: contactPhone.trim() === p.contactPhone, email: contactEmail.trim().toLowerCase() === p.contactEmail };
+		return CONTACT_DETAILS.filter((d) => same[d]);
+	});
 
 	/** Rows that were new are members now: without their id, a new name for one of them would be a new member. */
 	function learnIds() {
@@ -154,6 +155,7 @@
 					{#if errors.contactName}<span class="error-text" id="err-contactName">{errors.contactName}</span>{/if}
 				</div>
 			{/if}
+			{#if contactLeft.length}<p class="check" role="status" data-testid="check-contact">{contactNotice(leader, contactLeft)}</p>{/if}
 			<div class="field">
 				<label for="contactPhone">Mobilnummer</label>
 				<input
@@ -167,8 +169,6 @@
 					aria-describedby={errors.contactPhone ? 'err-contactPhone' : undefined}
 				/>
 				{#if errors.contactPhone}<span class="error-text" id="err-contactPhone">{errors.contactPhone}</span>{/if}
-				{#if checkPhone}<span class="check" role="status" data-testid="check-phone">Kontaktpersonen är nu {leader}. Kontrollera att mobilnumret stämmer.</span
-					>{/if}
 			</div>
 			<div class="field">
 				<label for="contactEmail">E-post</label>

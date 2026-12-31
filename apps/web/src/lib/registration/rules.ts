@@ -139,6 +139,16 @@ export type RegistrationData = v.InferOutput<ReturnType<typeof registrationSchem
 export type ManageData = v.InferOutput<ReturnType<typeof manageSchema>>;
 export type FormErrors = Record<string, string>;
 
+/** What a new contact takes over from the former one unless it is changed. */
+export const CONTACT_DETAILS = ['phone', 'email'] as const;
+export type ContactDetail = (typeof CONTACT_DETAILS)[number];
+
+/** For a patrol whose contact is now `name`, with details that are still the former contact's. */
+export function contactNotice(name: string, left: readonly ContactDetail[]): string {
+	const [what, it] = left.length > 1 ? ['Mobilnumret och e-postadressen', 'de'] : left[0] === 'phone' ? ['Mobilnumret', 'det'] : ['E-postadressen', 'den'];
+	return `Kontaktpersonen är nu ${name}. ${what} är kvar från den förra kontaktpersonen. Kontrollera att ${it} stämmer.`;
+}
+
 export const LEADER_MISSING = 'Välj vem av scouterna som är patrulledare';
 
 export interface RawMember {

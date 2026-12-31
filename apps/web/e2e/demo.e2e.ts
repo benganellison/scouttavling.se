@@ -665,10 +665,12 @@ test('09 patrulledaren', async ({ browser }) => {
 	await expect(ph.getByRole('alert')).toHaveText('Välj vem av scouterna som är patrulledare');
 	await say(ph, 'Det går inte att spara förrän någon annan är patrulledare.');
 	await tap(ph, ph.getByRole('radio', { name: 'Patrulledare: Noah Lind' }), 700);
-	await expect(ph.getByTestId('check-phone')).toContainText('Kontaktpersonen är nu Noah Lind.');
-	await ph.getByTestId('check-phone').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-	await say(ph, 'Noah blir också kontaktperson, och appen påminner om mobilnumret.');
+	await expect(ph.getByTestId('check-contact')).toContainText('Kontaktpersonen är nu Noah Lind. Mobilnumret och e-postadressen är kvar');
+	await ph.getByTestId('check-contact').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await say(ph, 'Noah blir också kontaktperson. Appen säger vad som är kvar från Alva.');
 	await type('Mobilnummer', '070-765 43 21');
+	await type('E-post', 'noah@example.org');
+	await expect(ph.getByTestId('check-contact')).toHaveCount(0);
 	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
 	await expect(ph.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
 	await hush(ph);

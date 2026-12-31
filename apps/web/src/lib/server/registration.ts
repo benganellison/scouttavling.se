@@ -15,7 +15,8 @@ import { createPatrol, lockForNewPatrols, updatePatrol } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { lockPatrol } from './scores.ts';
-import { registrationWindow, type ManageData, type RegistrationData } from '#lib/registration/rules.ts';
+import { matchMembers } from '#lib/patrolLeader.ts';
+import { CONTACT_DETAILS, registrationWindow, type ContactDetail, type ManageData, type RegistrationData } from '#lib/registration/rules.ts';
 import { todayIso } from '#lib/time.ts';
 import { trackColors } from '#lib/brand/colors.ts';
 import { classColorTemplate } from './assets.ts';
@@ -148,8 +149,8 @@ export const patrolByManageToken = (token: string) => byHash('manageTokenHash', 
 export const patrolByFollowToken = (token: string) => byHash('followTokenHash', token);
 
 export type UpdateResult =
-	/** `checkPhone`: somebody else is now patrol leader and thereby the contact, with the same phone number as before. */
-	| { ok: true; checkPhone: boolean }
+	/** `check`: somebody else is now patrol leader and thereby the contact, and these details are still the former contact's. */
+	| { ok: true; check: ContactDetail[] }
 	/** The patrol has a patrol leader, and the change would leave it without. */
 	| { ok: false; reason: 'leader' };
 
@@ -157,20 +158,24 @@ export type UpdateResult =
 export async function updateRegistration(compId: string, patrolId: string, data: ManageData): Promise<UpdateResult> {
 	return db.transaction(async (tx) => {
 		await lockPatrol(tx, patrolId);
-		const read = async () => {
+		const contact = async () => {
 			const [p] = await tx
-				.select({ leaderId: schema.member.id, contactIsLeader: schema.patrol.contactIsLeader, phone: schema.patrol.contactPhone })
+				.select({ isLeader: schema.patrol.contactIsLeader, phone: schema.patrol.contactPhone, email: schema.patrol.contactEmail })
 				.from(schema.patrol)
-				.leftJoin(schema.member, and(eq(schema.member.patrolId, schema.patrol.id), eq(schema.member.isLeader, true)))
 				.where(eq(schema.patrol.id, patrolId));
 			return p;
 		};
-		const before = await read();
-		if (before?.leaderId && !data.members.some((m) => m.isLeader)) return { ok: false, reason: 'leader' } as const;
-		if (!(await updatePatrol(tx, compId, patrolId, data))) throw new Error('The patrol is gone');
-		const after = await read();
-		const newContact = before.contactIsLeader && after.contactIsLeader && before.leaderId !== null && before.leaderId !== after.leaderId;
-		return { ok: true, checkPhone: newContact && before.phone === after.phone } as const;
+		const before = await contact();
+		const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
+		const leader = members.find((m) => m.isLeader);
+		const next = data.members.findIndex((m) => m.isLeader);
+		if (leader && next < 0) return { ok: false, reason: 'leader' } as const;
+		const replaced = leader !== undefined && before.isLeader && data.contactIsLeader && matchMembers(data.members, members)[next].old?.id !== leader.id;
+		// The page doesn't show the member number: left as it is, it would tie the patrol to the former contact's ScoutID.
+		if (!(await updatePatrol(tx, compId, patrolId, replaced ? { ...data, contactMemberNo: '' } : data))) throw new Error('The patrol is gone');
+		if (!replaced) return { ok: true, check: [] };
+		const after = await contact();
+		return { ok: true, check: CONTACT_DETAILS.filter((d) => before[d] === after[d]) };
 	});
 }
 
