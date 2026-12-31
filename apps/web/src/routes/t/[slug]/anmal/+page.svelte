@@ -6,7 +6,7 @@
 	import MembersEditor from '#lib/ui/public/MembersEditor.svelte';
 	import SameAsLeader from '#lib/ui/patrols/SameAsLeader.svelte';
 	import CopyLink from '#lib/ui/public/CopyLink.svelte';
-	import { fullName } from '#lib/patrolLeader.ts';
+	import { blankMember, leaderIn } from '#lib/patrolLeader.ts';
 	import { stepOf, validateRegistration, type FormErrors, type RawMember, type RawRegistration } from '#lib/registration/rules.ts';
 
 	let { data, form } = $props();
@@ -16,9 +16,8 @@
 	let patrolName = $state(init?.patrolName ?? '');
 	let troop = $state(init?.troop ?? '');
 	let trackId = $state(init?.trackId ?? '');
-	const blank = (): RawMember => ({ firstName: '', lastName: '', isLeader: false });
-	let members = $state(init?.members.length ? init.members : [blank(), blank(), blank()]);
-	const leader = $derived(fullName(members.find((m) => m.isLeader) ?? blank()));
+	let members = $state<RawMember[]>(init?.members.length ? init.members : [blankMember(), blankMember(), blankMember()]);
+	const leader = $derived(leaderIn(members));
 	let contactIsLeader = $state(init?.contactIsLeader ?? false);
 	let contactName = $state(init?.contactName ?? '');
 	let contactPhone = $state(init?.contactPhone ?? '');
@@ -43,7 +42,7 @@
 
 	function compact() {
 		const rows = members.filter((m) => m.firstName.trim() || m.lastName.trim());
-		members = rows.length ? rows : [blank()];
+		members = rows.length ? rows : [blankMember()];
 	}
 
 	function check(upTo: 1 | 2 | 3, quiet = false): boolean {

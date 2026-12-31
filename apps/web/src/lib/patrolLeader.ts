@@ -7,6 +7,15 @@ interface Named {
 
 export const fullName = (m: Named) => `${m.firstName} ${m.lastName}`.trim();
 
+/** An empty row in a form's member list. */
+export const blankMember = () => ({ firstName: '', lastName: '', isLeader: false });
+
+/** The marked patrol leader's name in a form's member list, '' without one. */
+export function leaderIn(members: readonly (Named & { isLeader: boolean })[]): string {
+	const leader = members.find((m) => m.isLeader);
+	return leader ? fullName(leader) : '';
+}
+
 const key = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 export const sameName = (a: string, b: string) => key(a) === key(b);
 
