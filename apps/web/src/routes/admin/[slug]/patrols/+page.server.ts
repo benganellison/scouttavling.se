@@ -3,10 +3,16 @@ import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { updatePatrol } from '#lib/server/patrols.ts';
 import { loadPatrols, loadStations, loadTracks } from '#lib/server/prep.ts';
+import { mayRestore, restoreActions, undoFor } from './removal.server.ts';
 
 export async function load(event) {
-	const { comp } = await requireCompetition(event, event.params.slug);
-	const [tracks, { stations }, patrols] = await Promise.all([loadTracks(comp.id), loadStations(comp.id), loadPatrols(comp.id)]);
+	const { comp, roles } = await requireCompetition(event, event.params.slug);
+	const [tracks, { stations }, patrols, undo] = await Promise.all([
+		loadTracks(comp.id),
+		loadStations(comp.id),
+		loadPatrols(comp.id),
+		undoFor(comp.id, event.url.searchParams, roles)
+	]);
 	const ids = patrols.map((p) => p.id);
 	const counts = ids.length
 		? await db
@@ -20,6 +26,8 @@ export async function load(event) {
 	const station = new Map(stations.map((s) => [s.id, s]));
 	return {
 		competition: { slug: comp.slug, name: comp.name },
+		undo,
+		mayRestore: mayRestore(roles),
 		tracks: tracks.map((t) => ({ id: t.id, name: t.name })),
 		patrols: patrols.map((p) => ({
 			id: p.id,
@@ -40,6 +48,7 @@ export async function load(event) {
 }
 
 export const actions = {
+	...restoreActions,
 	togglePaid: async (event) => {
 		const { comp, user } = await requireCompetition(event, event.params.slug);
 		const form = await event.request.formData();

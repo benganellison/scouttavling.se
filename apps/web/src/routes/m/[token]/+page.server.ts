@@ -35,8 +35,8 @@ async function lookup(token: string, ip: string) {
 }
 
 export async function load({ params, url, setHeaders, getClientAddress }) {
+	setHeaders(NO_STORE); // first, so that no browser keeps the answer for a removed patrol either
 	const { patrol, comp } = await lookup(params.token, getClientAddress());
-	setHeaders(NO_STORE);
 	const origin = publicOrigin(url);
 	const [members, track, stations, days, count] = await Promise.all([
 		db

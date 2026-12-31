@@ -10,21 +10,37 @@
 		tracks,
 		errors = {},
 		submitLabel,
-		cancelHref
+		cancelHref,
+		stored = []
 	}: {
 		initial: PatrolFormData;
 		tracks: { id: string; name: string }[];
 		errors?: Record<string, string>;
 		submitLabel: string;
 		cancelHref: string;
+		/** The members as they are on the server now. One who comes back while the form is open gets a row, or saving would remove them again. */
+		stored?: PatrolFormData['members'];
 	} = $props();
 
-	// The form owns its values from here on (seeded once from `initial`).
+	// The form owns its values from here on (seeded once from `initial`): new data, as after a restored member, must not undo what was typed.
 	// svelte-ignore state_referenced_locally
-	let members = $state<PatrolFormData['members']>(initial.members.length ? initial.members.map((m) => ({ ...m })) : [blank()]);
+	const values = $state({ ...initial, contactName: initial.contactIsLeader ? '' : initial.contactName });
 	// svelte-ignore state_referenced_locally
-	let contactIsLeader = $state(initial.contactIsLeader);
+	let members = $state<PatrolFormData['members']>(values.members.length ? values.members.map((m) => ({ ...m })) : [blank()]);
+	// svelte-ignore state_referenced_locally
+	const seen = new Set([...stored, ...values.members].map((m) => m.id));
+	$effect(() => {
+		for (const m of stored)
+			if (!seen.has(m.id)) {
+				seen.add(m.id);
+				members.push({ ...m });
+			}
+	});
+	// svelte-ignore state_referenced_locally
+	let contactIsLeader = $state(values.contactIsLeader);
 	const leader = $derived(leaderIn(members));
+	// svelte-ignore state_referenced_locally
+	const initialStatus = initial.status;
 	let submitting = $state(false);
 
 	function blank(): PatrolFormData['members'][number] {
@@ -65,7 +81,7 @@
 					id="name"
 					name="name"
 					type="text"
-					value={initial.name}
+					bind:value={values.name}
 					required
 					aria-invalid={!!err('name')}
 					aria-describedby={err('name') ? 'name-err' : undefined}
@@ -80,7 +96,7 @@
 					type="number"
 					inputmode="numeric"
 					min="1"
-					value={initial.number}
+					bind:value={values.number}
 					aria-invalid={!!err('number')}
 					aria-describedby={err('number') ? 'number-err' : undefined}
 				/>
@@ -88,7 +104,7 @@
 			</div>
 			<div class="field">
 				<label for="trackId">Klass</label>
-				<select id="trackId" name="trackId" value={initial.trackId} aria-invalid={!!err('trackId')}>
+				<select id="trackId" name="trackId" bind:value={values.trackId} aria-invalid={!!err('trackId')}>
 					<option value="">Ingen klass</option>
 					{#each tracks as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
 				</select>
@@ -96,18 +112,18 @@
 			</div>
 			<div class="field span2">
 				<label for="troop">Kår</label>
-				<input id="troop" name="troop" type="text" value={initial.troop} />
+				<input id="troop" name="troop" type="text" bind:value={values.troop} />
 			</div>
 			<div class="field">
 				<label for="status">Status</label>
-				<select id="status" name="status" value={initial.status}>
+				<select id="status" name="status" bind:value={values.status}>
 					{#each STATUS_ORDER as s (s)}<option value={s}>{PATROL_STATUS_LABEL[s]}</option>{/each}
 				</select>
 				<!-- The status when this page was loaded: the server only changes the live status if you did. -->
-				<input type="hidden" name="statusWas" value={initial.status} />
+				<input type="hidden" name="statusWas" value={initialStatus} />
 			</div>
 			<label class="check">
-				<input type="checkbox" name="paid" checked={initial.paid} />
+				<input type="checkbox" name="paid" bind:checked={values.paid} />
 				Avgiften är betald
 			</label>
 		</div>
@@ -119,7 +135,7 @@
 			<div class="field span2">
 				{#if !contactIsLeader}
 					<label for="contactName">Namn</label>
-					<input id="contactName" name="contactName" type="text" autocomplete="off" value={initial.contactIsLeader ? '' : initial.contactName} />
+					<input id="contactName" name="contactName" type="text" autocomplete="off" bind:value={values.contactName} />
 				{/if}
 				<SameAsLeader bind:checked={contactIsLeader} {leader} />
 			</div>
@@ -129,7 +145,7 @@
 					id="contactPhone"
 					name="contactPhone"
 					type="tel"
-					value={initial.contactPhone}
+					bind:value={values.contactPhone}
 					aria-invalid={!!err('contactPhone')}
 					aria-describedby={err('contactPhone') ? 'phone-err' : undefined}
 				/>
@@ -141,7 +157,7 @@
 					id="contactEmail"
 					name="contactEmail"
 					type="email"
-					value={initial.contactEmail}
+					bind:value={values.contactEmail}
 					aria-invalid={!!err('contactEmail')}
 					aria-describedby={err('contactEmail') ? 'email-err' : undefined}
 				/>
@@ -154,7 +170,7 @@
 					name="contactMemberNo"
 					type="text"
 					inputmode="numeric"
-					value={initial.contactMemberNo}
+					bind:value={values.contactMemberNo}
 					aria-invalid={!!err('contactMemberNo')}
 					aria-describedby="memberno-help"
 				/>
