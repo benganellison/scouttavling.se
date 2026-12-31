@@ -1,8 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { anonymiseCompetition } from '#lib/server/anonymise.ts';
+import { anonymiseCompetition, patrolDataCounts } from '#lib/server/anonymise.ts';
 
 const count = (rows: { n: number }[]) => rows[0]?.n ?? 0;
 
@@ -19,23 +19,8 @@ export async function load(event) {
 	if (comp.anonymisedAt || comp.status !== 'closed') redirect(303, `/admin/${comp.slug}`);
 	const cid = comp.id;
 	const n = sql<number>`count(*)::int`;
-	const p = schema.patrolWithRemoved;
-	const m = schema.memberWithRemoved;
-	const ofComp = eq(p.competitionId, cid);
-	const [contacts, members, removedPatrols, removedMembers, devices, messages, invites, team] = await Promise.all([
-		db.$count(
-			p,
-			and(ofComp, or(p.contactIsLeader, isNotNull(p.contactName), isNotNull(p.contactPhone), isNotNull(p.contactEmail), isNotNull(p.contactMemberNo)))
-		),
-		db.select({ n }).from(m).innerJoin(p, eq(p.id, m.patrolId)).where(ofComp).then(count),
-		db.$count(p, and(ofComp, isNotNull(p.removedAt))),
-		// Those of removed patrols go with their patrol.
-		db
-			.select({ n })
-			.from(m)
-			.innerJoin(p, eq(p.id, m.patrolId))
-			.where(and(ofComp, isNull(p.removedAt), isNotNull(m.removedAt)))
-			.then(count),
+	const [ofPatrols, devices, messages, invites, team] = await Promise.all([
+		patrolDataCounts(cid),
 		db.select({ n }).from(schema.device).where(eq(schema.device.competitionId, cid)).then(count),
 		db.select({ n }).from(schema.message).where(eq(schema.message.competitionId, cid)).then(count),
 		db.select({ n }).from(schema.invite).where(eq(schema.invite.competitionId, cid)).then(count),
@@ -45,7 +30,7 @@ export async function load(event) {
 			.where(and(eq(schema.competitionMember.competitionId, cid), ne(schema.competitionMember.role, 'owner')))
 			.then(count)
 	]);
-	return { counts: { contacts, members, removedPatrols, removedMembers, devices, messages, invites, team } };
+	return { counts: { ...ofPatrols, devices, messages, invites, team } };
 }
 
 export const actions = {

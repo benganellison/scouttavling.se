@@ -20,12 +20,7 @@ const WITH_REMOVED = [
 	'apps/web/src/routes/p/[[]code[]]/+page.server.ts'
 ];
 /** Personal data: here the removed ones must never be left out. */
-const ONLY_WITH_REMOVED = [
-	'apps/web/src/lib/server/personalData.ts',
-	'apps/web/src/lib/server/personalDataExport.ts',
-	'apps/web/src/lib/server/anonymise.ts',
-	'apps/web/src/routes/admin/[[]slug[]]/anonymise/+page.server.ts'
-];
+const ONLY_WITH_REMOVED = ['apps/web/src/lib/server/personalData.ts', 'apps/web/src/lib/server/personalDataExport.ts', 'apps/web/src/lib/server/anonymise.ts'];
 
 export default ts.config(
 	{
