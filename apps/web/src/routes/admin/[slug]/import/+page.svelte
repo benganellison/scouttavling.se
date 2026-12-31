@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { fieldsInFile, leaderAfter, matchAll, payloadRow } from './validate.ts';
+	import { fieldsInFile, leaderAfter, payloadRow } from './review.ts';
+	import { matchAll } from './validate.ts';
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';

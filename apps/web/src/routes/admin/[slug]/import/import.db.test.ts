@@ -5,7 +5,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildImport, guessColumns, parseCsv } from '@scouttavling/domain';
 import { databaseReady, databaseUrl } from '#lib/server/testing/dbTestEnv.ts';
-import { fieldsInFile, payloadRow } from './validate.ts';
+import { fieldsInFile, payloadRow } from './review.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
