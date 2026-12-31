@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { isRemoved, mayRestore } from '../../patrols/removal.server.ts';
+import { isRemoved } from '#lib/server/patrols.ts';
+import { mayRestore } from '../../patrols/removal.server.ts';
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);

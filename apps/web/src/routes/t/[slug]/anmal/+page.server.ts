@@ -1,16 +1,8 @@
 import { loadBranding } from '#lib/server/assets.ts';
 import { refuseIfSuspended } from '#lib/server/suspended.ts';
 import { error, fail } from '@sveltejs/kit';
-import {
-	competitionBySlug,
-	isMember,
-	publicOrigin,
-	registerLimiter,
-	registerPatrol,
-	spotCount,
-	tracksWithCounts,
-	windowFor
-} from '#lib/server/registration.ts';
+import { competitionBySlug, isMember, publicOrigin, registerLimiter, registerPatrol, tracksWithCounts, windowFor } from '#lib/server/registration.ts';
+import { spotCount } from '#lib/server/patrols.ts';
 import { readForm, validateRegistration, windowText } from '#lib/registration/rules.ts';
 
 async function loadComp(slug: string, userId: string | undefined) {

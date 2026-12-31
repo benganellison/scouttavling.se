@@ -5,6 +5,7 @@
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { listed } from '#lib/words.ts';
 	import {
 		FIELD_LABELS,
 		buildImport,
@@ -80,6 +81,7 @@
 		skipped: number;
 		linked: number;
 		members: number;
+		membersRemoved: number;
 		overFull: boolean;
 	} | null>(null);
 
@@ -166,7 +168,7 @@
 			(['contactName', 'leaderName', 'members'] as const).some((f) => inFile.has(f)) &&
 			toImport.some((r) => (presentOf(r) ?? removedOf(r))?.contactMemberNo)
 	);
-	const listed = (names: string[]) => new Intl.ListFormat('sv').format(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
+	const firstFive = (names: string[]) => listed(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
 
 	type RowStatus = { label: string; cls: string };
 	function rowStatus(r: (typeof rows)[number]): RowStatus {
@@ -515,8 +517,8 @@
 						<strong>{undecided.length} rader matchar borttagna patruller</strong>
 						<span class="muted">Välj för varje patrull, eller för alla på en gång.</span>
 						<div class="row">
-							<button type="button" class="btn btn-sm" onclick={() => chooseFor(undecided, 'restore')}>Återställ alla {undecided.length}</button>
-							<button type="button" class="btn btn-sm" onclick={() => chooseFor(undecided, 'skip')}>Hoppa över alla {undecided.length}</button>
+							<button type="button" class="btn" onclick={() => chooseFor(undecided, 'restore')}>Återställ alla {undecided.length}</button>
+							<button type="button" class="btn" onclick={() => chooseFor(undecided, 'skip')}>Hoppa över alla {undecided.length}</button>
 						</div>
 					</div>
 				{/if}
@@ -528,15 +530,13 @@
 						{#if !choice}
 							<span class="muted">Återställ patrullen med poäng och rapporter och uppdatera den från filen, eller hoppa över raden.</span>
 							<div class="row">
-								<button type="button" class="btn btn-sm" aria-label="Återställ {patrol.name}" onclick={() => chooseFor([r], 'restore')}>Återställ</button>
-								<button type="button" class="btn btn-sm" aria-label="Hoppa över raden: {patrol.name}" onclick={() => chooseFor([r], 'skip')}
-									>Hoppa över raden</button
-								>
+								<button type="button" class="btn" aria-label="Återställ {patrol.name}" onclick={() => chooseFor([r], 'restore')}>Återställ</button>
+								<button type="button" class="btn" aria-label="Hoppa över raden: {patrol.name}" onclick={() => chooseFor([r], 'skip')}>Hoppa över raden</button>
 							</div>
 						{:else}
 							<span class="ok">
 								{choice === 'restore' ? 'Återställs och uppdateras vid importen.' : 'Raden hoppas över. Patrullen är fortfarande borttagen.'}
-								<button type="button" class="link" aria-label="Ändra valet för {patrol.name}" onclick={() => delete removedChoice[choiceKey(r)]}
+								<button type="button" class="btn btn-ghost" aria-label="Ändra valet för {patrol.name}" onclick={() => delete removedChoice[choiceKey(r)]}
 									>Ändra valet</button
 								>
 							</span>
@@ -619,14 +619,14 @@
 						{#if !inFile.has('leaderName')}
 							<strong>Filen har ingen kolumn för patrulledare</strong>
 						{:else if leaderNoMatch.length}
-							<strong>Patrulledaren i filen hittades inte bland medlemmarna: {listed(leaderNoMatch)}</strong>
+							<strong>Patrulledaren i filen hittades inte bland medlemmarna: {firstFive(leaderNoMatch)}</strong>
 						{:else}
 							<strong>Alla patruller får inte någon patrulledare</strong>
 						{/if}
-						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {listed(leaderGone)}.</span>{/if}
+						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {firstFive(leaderGone)}.</span>{/if}
 						{#if contactGone.length}
 							<span data-testid="import-contact-gone">
-								Patrulledaren var också kontaktperson. Kontaktpersonens namn försvinner för {listed(contactGone)}: skriv ett nytt under Patruller.
+								Patrulledaren var också kontaktperson. Kontaktpersonens namn försvinner för {firstFive(contactGone)}: skriv ett nytt under Patruller.
 							</span>
 						{/if}
 						<span class="muted">
@@ -646,8 +646,7 @@
 				<h2 id="pv-h">Patrullerna</h2>
 				{#if counts.updated + counts.restored && notInFile.length}
 					<p class="muted small">
-						Filen har ingen kolumn för {new Intl.ListFormat('sv').format(notInFile)}. Patruller som uppdateras{counts.restored ? ' eller återställs' : ''} behåller
-						det de redan har.
+						Filen har ingen kolumn för {listed(notInFile)}. Patruller som uppdateras{counts.restored ? ' eller återställs' : ''} behåller det de redan har.
 						{#if numberCanGo}Men får en patrull en annan kontaktperson, eller ingen, tas den förra kontaktpersonens medlemsnummer bort.{/if}
 					</p>
 				{/if}
@@ -711,6 +710,14 @@
 				{#if done.skipped}{done.skipped} {done.skipped === 1 ? 'rad' : 'rader'} hoppades över.{/if}
 				{#if done.linked}{done.linked} kontaktpersoner är kopplade till ScoutID via medlemsnummer.{/if}
 			</p>
+			{#if done.membersRemoved}
+				<p data-testid="import-members-removed">
+					{done.membersRemoved === 1
+						? '1 medlem som inte finns i filen är nu borttagen'
+						: `${done.membersRemoved} medlemmar som inte finns i filen är nu borttagna`}. Blev det fel? Återställ under
+					<a href="{base_}/patrols/removed">Borttagna</a>.
+				</p>
+			{/if}
 			{#if done.overFull}<p data-testid="import-over-limit">Tävlingen har nu fler patruller än de {data.spots.max} den har plats för.</p>{/if}
 			<div class="row">
 				<a class="btn btn-accent" href="{base_}/distribution">Fördela startkontroller</a>
@@ -990,6 +997,10 @@
 		margin: 0;
 		color: var(--on-brand);
 		font-size: 16px;
+	}
+	.donebox p a {
+		color: inherit;
+		font-weight: 700;
 	}
 	.donebox .small {
 		font-size: 13px;

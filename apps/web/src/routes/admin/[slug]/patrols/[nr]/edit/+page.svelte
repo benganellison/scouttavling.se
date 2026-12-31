@@ -4,7 +4,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import RemovalNotice from '#lib/ui/patrols/RemovalNotice.svelte';
 	import { fullName } from '#lib/patrolLeader.ts';
-	import { counted, removedText, type RemovalAnswer } from '#lib/ui/patrols/removal.ts';
+	import { counted } from '#lib/words.ts';
+	import { KEPT_UNTIL, removedText, type RemovalAnswer } from '#lib/ui/patrols/removal.ts';
 	import PatrolForm from '#lib/ui/patrols/PatrolForm.svelte';
 	import type { PatrolFormData } from '#lib/ui/patrols/labels.ts';
 
@@ -48,7 +49,7 @@
 								}}
 						>
 							<input type="hidden" name="id" value={m.id} />
-							<button class="btn btn-sm" aria-label="Återställ {fullName(m)}">Återställ</button>
+							<button class="btn" aria-label="Återställ {fullName(m)}">Återställ</button>
 						</form>
 					</li>
 				{/each}
@@ -69,8 +70,7 @@
 					: ''}
 			</p>
 			<p class="muted" data-testid="kept-until">
-				Uppgifterna finns kvar tills en ägare tar bort tävlingens personuppgifter. Det görs för hand efter tävlingen. Har någon bett om att bli raderad tidigare
-				kan en ägare radera permanent under Borttagna.
+				{KEPT_UNTIL} Har någon bett om att bli raderad tidigare kan en ägare radera permanent under Borttagna.
 			</p>
 			{#if !confirmOpen}
 				<div><button type="button" class="btn" onclick={() => (confirmOpen = true)}>Ta bort patrull…</button></div>

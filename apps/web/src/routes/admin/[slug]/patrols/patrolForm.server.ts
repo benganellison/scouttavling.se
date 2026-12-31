@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import * as v from 'valibot';
 import { isLeaderRow } from '#lib/registration/rules.ts';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
-import { PatrolNumberTaken, createPatrol, updatePatrol } from '#lib/server/patrols.ts';
+import { PatrolNumberTaken, byOrganiser, createPatrol, holdForSaving, updatePatrol } from '#lib/server/patrols.ts';
 import { lockPatrol } from '#lib/server/scores.ts';
 import { patrolMissing } from './removal.server.ts';
 
@@ -92,7 +92,7 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 	if (Object.keys(errors).length) return { error: fail(400, { values, errors }) };
 
 	const { status, ...rest } = data;
-	const by = { via: 'organiser' as const, userId };
+	const by = byOrganiser(userId);
 	const patrol = { ...rest, trackId: data.trackId || null };
 	let gone: string[] = [];
 	try {
@@ -101,7 +101,8 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 				await createPatrol(tx, competitionId, { ...patrol, status }, by);
 				return true;
 			}
-			// Locked first, so that a member somebody else removes meanwhile isn't taken for ours.
+			// Locked already here (lock order: patrols.ts), so that a member somebody else removes meanwhile isn't taken for ours.
+			await holdForSaving(tx, competitionId);
 			await lockPatrol(tx, patrolId);
 			const before = await memberIds(tx, patrolId);
 			// The status is live: phones and the desk change it while this form is open, so it is only

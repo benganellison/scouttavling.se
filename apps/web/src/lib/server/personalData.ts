@@ -115,7 +115,7 @@ const retireLinks = (tx: Tx, competitionId: string) =>
 		where p.competition_id = ${competitionId} and l.hash is not null
 		on conflict do nothing`);
 
-/** Nobody gets the number of a patrol that is deleted, as with permanent deletion of one (patrols.ts). */
+/** Retires the numbers of the patrols that are deleted (ADR-0016). */
 const retireNumbers = (tx: Tx, competitionId: string) =>
 	tx.execute(sql`
 		insert into ${s.retiredPatrolNumber} (competition_id, number)
@@ -478,7 +478,15 @@ export function exportedColumns(): PgColumn[] {
 /** True for a row that removal has not been over yet. */
 export function rowHoldsPersonalData(t: PersonalTable): SQL {
 	if (t.how === 'delete') return t.only ?? sql`true`;
-	return or(t.butDeletes, ...Object.entries(t.removes).map(([key, r]) => (r.empty ? r.empty.left(columnOf(t, key)) : sql`${columnOf(t, key)} is not null`)))!;
+	return or(t.butDeletes, ...Object.keys(t.removes).map((key) => holds(t, key)))!;
+}
+const holds = (t: PersonalTable, key: string): SQL => t.removes[key].empty?.left(columnOf(t, key)) ?? sql`${columnOf(t, key)} is not null`;
+
+/** True for a patrol with something on the list about its contact: the columns "contact…". */
+export function patrolHoldsContact(): SQL {
+	const patrols = PERSONAL_DATA.find((t) => t.table === s.patrolWithRemoved)!;
+	const contact = Object.keys(patrols.removes).filter((key) => key.startsWith('contact'));
+	return or(...contact.map((key) => holds(patrols, key)))!;
 }
 
 /**

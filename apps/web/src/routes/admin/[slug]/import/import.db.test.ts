@@ -94,7 +94,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 			.where(eq(schema.patrol.competitionId, comp.id))
 			.orderBy(asc(schema.member.firstName));
 
-	const NONE = { imported: 0, created: 0, updated: 0, restored: 0, skipped: 0, linked: 0, members: 0, overFull: false };
+	const NONE = { imported: 0, created: 0, updated: 0, restored: 0, skipped: 0, linked: 0, members: 0, membersRemoved: 0, overFull: false };
 	const FILE = [
 		'Patrullnamn;Klass;Kår;Kontaktperson;Mobil;E-post;Medlemsnummer;Betald;Medlemmar',
 		'Ekorrarna;Spårare;Testkåren;Kim Testsson;070-123 45 67;kim@example.org;3900101;Ja;"Alva Påhittad, Testkåren\nBo Påhittad"',
@@ -120,8 +120,8 @@ describe.skipIf(!ok)('import (database)', async () => {
 		await importCsv(FILE);
 		expect(await removed()).toEqual([]);
 		const without = FILE.replace('\nBo Påhittad', '');
-		await importCsv(without);
-		await importCsv(without);
+		expect((await importCsv(without)).membersRemoved).toBe(1);
+		expect((await importCsv(without)).membersRemoved).toBe(0);
 		expect(await removed()).toEqual([['Bo', userId, 'import']]);
 		await importCsv(FILE);
 		expect([await removed(), await members()]).toEqual([[], scouts]);
@@ -342,6 +342,18 @@ describe.skipIf(!ok)('import (database)', async () => {
 			expect(await members()).toEqual(scouts);
 		});
 
+		it('makes acknowledged conflict alarms sound again when it is restored, and not otherwise', async () => {
+			const { acknowledgeAlarm, acknowledged } = await import('#lib/server/alarmAcks.ts');
+			acknowledgeAlarm(comp.id, 'conflict:x');
+			acknowledgeAlarm(comp.id, 'offline:x');
+			await importCsv(FILE);
+			await remove(ekorrarna);
+			await importCsv(FILE, 'skip');
+			expect([...acknowledged(comp.id)]).toEqual(['conflict:x', 'offline:x']);
+			await importCsv(FILE, 'restore');
+			expect([...acknowledged(comp.id)]).toEqual(['offline:x']);
+		});
+
 		it('is left alone when it is skipped, also its class; the rest of the file is imported', async () => {
 			await remove(ekorrarna);
 			const before = await everything();
@@ -358,12 +370,14 @@ describe.skipIf(!ok)('import (database)', async () => {
 		it('members removed before the patrol was stay removed, unless the file has them', async () => {
 			await importCsv(FILE.replace('\nBo Påhittad', ''));
 			await remove(ekorrarna);
-			await importCsv('Patrullnamn;Kår\nEkorrarna;Testkåren', 'restore');
+			expect(await importCsv('Patrullnamn;Kår\nEkorrarna;Testkåren', 'restore')).toMatchObject({ restored: 1, membersRemoved: 0 });
 			expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Cleo']);
 			await remove(ekorrarna);
 			await importCsv(FILE, 'restore');
 			expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Bo', 'Cleo']);
 			expect((await everything()).members).toHaveLength(3);
+			await remove(ekorrarna);
+			expect(await importCsv(FILE.replace('\nBo Påhittad', ''), 'restore')).toMatchObject({ restored: 1, membersRemoved: 1 });
 		});
 
 		it('from an old page is refused, and nothing changes, whatever the rows match', async () => {

@@ -1,5 +1,5 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { recordChange } from '#lib/server/changes.ts';
@@ -7,6 +7,7 @@ import { ASSET_KINDS, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { parseHex } from '#lib/brand/colors.ts';
 import type { AssetKind } from '#lib/brand/branding.ts';
+import { patrolsWith } from '#lib/server/patrols.ts';
 import { listMembers, type OwnershipActor } from '#lib/server/ownership.ts';
 import { memberAction, type MemberAction } from '#lib/server/memberActions.ts';
 import { listAudit } from '#lib/server/audit.ts';
@@ -294,17 +295,21 @@ export const actions = {
 			.where(and(eq(schema.track.id, id), eq(schema.track.competitionId, comp.id)))
 			.limit(1);
 		if (!t) return fail(404, { section: 'tracks', errors: { tracks: 'Klassen finns inte.' } as Errors });
-		// A removed patrol would come back without its class.
-		const [{ n, removed }] = await db
-			.select({ n: count(), removed: count(schema.patrolWithRemoved.removedAt) })
-			.from(schema.patrolWithRemoved)
-			.where(eq(schema.patrolWithRemoved.trackId, id));
-		if (n > 0 && n === removed)
+		const { present, removed } = await patrolsWith({ trackId: id });
+		if (present)
 			return fail(400, {
 				section: 'tracks',
-				errors: { tracks: `${t.name} används av ${n === 1 ? 'en borttagen patrull' : `${n} borttagna patruller`}. Se Borttagna under Patruller.` } as Errors
+				errors: {
+					tracks: `${t.name} har ${present} ${present === 1 ? 'patrull' : 'patruller'}. Flytta ${present === 1 ? 'den' : 'dem'} till en annan klass först.`
+				} as Errors
 			});
-		if (n > 0) return fail(400, { section: 'tracks', errors: { tracks: `${t.name} har ${n} patruller. Flytta dem till en annan klass först.` } as Errors });
+		if (removed)
+			return fail(400, {
+				section: 'tracks',
+				errors: {
+					tracks: `${t.name} används av ${removed === 1 ? 'en borttagen patrull' : `${removed} borttagna patruller`}. Se Borttagna under Patruller.`
+				} as Errors
+			});
 		await db.transaction(async (tx) => {
 			await tx.delete(schema.track).where(eq(schema.track.id, id));
 			await recordChange(tx, comp.id, 'competition', comp.id);

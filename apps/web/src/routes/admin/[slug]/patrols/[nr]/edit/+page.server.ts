@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { patrolColumns } from '#lib/server/contact.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { removePatrol, removedIn } from '#lib/server/patrols.ts';
+import { byOrganiser, removePatrol, removedIn } from '#lib/server/patrols.ts';
 import { loadTracks } from '#lib/server/prep.ts';
 import { afterSave, savePatrol } from '../../patrolForm.server.ts';
 import { RESTORERS, mayRestore, patrolMissing, restoreActions } from '../../removal.server.ts';
@@ -24,14 +24,14 @@ export async function load(event) {
 		loadTracks(comp.id),
 		db.select().from(schema.member).where(eq(schema.member.patrolId, p.id)).orderBy(asc(schema.member.lastName), asc(schema.member.firstName)),
 		db.select({ id: schema.score.id }).from(schema.score).where(eq(schema.score.patrolId, p.id)),
-		mayRestore(roles) ? removedIn(comp.id) : null
+		mayRestore(roles) ? removedIn(comp.id, { patrolId: p.id }) : null
 	]);
 	return {
 		competition: { slug: comp.slug, name: comp.name },
 		tracks: tracks.map((t) => ({ id: t.id, name: t.name })),
 		closed: comp.status === 'closed',
 		mayRestore: mayRestore(roles),
-		removedMembers: (removed?.members ?? []).filter((m) => m.patrolId === p.id),
+		removedMembers: removed?.members ?? [],
 		scoreCount: scores.length,
 		patrol: {
 			name: p.name,
@@ -62,7 +62,7 @@ export const actions = {
 	delete: async (event) => {
 		const { comp, user } = await requireCompetition(event, event.params.slug, RESTORERS);
 		const p = await findPatrol(comp.id, event.params.nr);
-		await db.transaction((tx) => removePatrol(tx, comp.id, p.id, { via: 'organiser', userId: user.id }));
+		await db.transaction((tx) => removePatrol(tx, comp.id, p.id, byOrganiser(user.id)));
 		redirect(303, `/admin/${comp.slug}/patrols?removed=${p.id}`);
 	}
 };

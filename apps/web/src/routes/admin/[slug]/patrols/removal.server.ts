@@ -1,11 +1,15 @@
 import { error, fail } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
+import * as v from 'valibot';
 import { fullName } from '#lib/patrolLeader.ts';
 import { MAX_MEMBERS } from '#lib/registration/rules.ts';
+import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { deleteMemberForever, deletePatrolForever, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
+import { checkField, formInput, parseForm } from '#lib/server/forms.ts';
+import { deleteMemberForever, deletePatrolForever, isRemoved, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
+import { listed } from '#lib/words.ts';
 import type { RemovalAnswer, Undo } from '#lib/ui/patrols/removal.ts';
 
 /**
@@ -21,8 +25,11 @@ const DELETERS: CompetitionRole[] = ['owner'];
 export const mayRestore = (roles: CompetitionRole[]) => roles.some((r) => RESTORERS.includes(r));
 export const mayDelete = (roles: CompetitionRole[]) => roles.some((r) => DELETERS.includes(r));
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const uuids = (values: unknown[]) => values.map(String).filter((v) => UUID.test(v));
+const idField = v.pipe(v.string(), v.uuid());
+/** `anyway`: also into a full competition. */
+const RestorePatrolSchema = v.object({ id: idField, anyway: v.optional(v.literal('1')) });
+const RestoreMembersSchema = v.object({ id: v.array(idField) });
+const DeleteSchema = v.object({ id: idField });
 
 const ok = (text: string) => ({ removal: { tone: 'ok', text } satisfies RemovalAnswer as RemovalAnswer });
 const warn = (text: string, full?: string) => fail(409, { removal: { tone: 'warn', text, full } satisfies RemovalAnswer as RemovalAnswer });
@@ -38,17 +45,18 @@ class Full extends Error {}
 export const restoreActions = {
 	restorePatrol: async (event: RequestEvent) => {
 		const { comp } = await requireCompetition(event, event.params.slug!, RESTORERS);
-		const form = await event.request.formData();
-		const [id] = uuids([form.get('id')]);
-		if (!id) return warn(PATROL_GONE);
-		const which = (await removedIn(comp.id)).patrols.find((p) => p.id === id);
+		const form = parseForm(RestorePatrolSchema, formInput(await event.request.formData()));
+		if (!form.ok) return warn(PATROL_GONE);
+		const { id, anyway } = form.data;
+		const [which] = (await removedIn(comp.id, { patrolId: id })).patrols;
 		const name = which ? `${which.number} ${which.name}` : '';
 		try {
 			const { result, overFull } = await db.transaction(async (tx) => {
 				const res = await restorePatrol(tx, comp.id, id);
-				if (res.overFull && form.get('anyway') !== '1') throw new Full();
+				if (res.overFull && !anyway) throw new Full();
 				return res;
 			});
+			if (result === 'restored') forgetConflictAcks(comp.id);
 			if (result === 'gone') return warn(PATROL_GONE);
 			if (result === 'already') return ok('Patrullen är redan återställd.');
 			if (overFull)
@@ -64,7 +72,9 @@ export const restoreActions = {
 	/** One or several `id`, all brought back or, where the patrol is full, said not to be. */
 	restoreMembers: async (event: RequestEvent) => {
 		const { comp } = await requireCompetition(event, event.params.slug!, RESTORERS);
-		const ids = uuids((await event.request.formData()).getAll('id'));
+		const form = parseForm(RestoreMembersSchema, formInput(await event.request.formData(), ['id']));
+		if (!form.ok) return warn(MEMBER_GONE);
+		const ids = form.data.id;
 		const removed = new Map((await removedIn(comp.id)).members.map((m) => [m.id, m]));
 		const results = await db.transaction(async (tx) => {
 			const out: { id: string; result: Awaited<ReturnType<typeof restoreMember>> }[] = [];
@@ -103,8 +113,8 @@ export const deleteActions = {
 
 async function toDelete(event: RequestEvent) {
 	const { comp, user } = await requireCompetition(event, event.params.slug!, DELETERS);
-	const [id] = uuids([(await event.request.formData()).get('id')]);
-	return { comp, user, id };
+	const form = parseForm(DeleteSchema, formInput(await event.request.formData()));
+	return { comp, user, id: form.ok ? form.data.id : null };
 }
 
 async function hasLeader(patrolId: string) {
@@ -115,17 +125,16 @@ async function hasLeader(patrolId: string) {
 	return rows.length > 0;
 }
 
-const listed = (names: string[]) => new Intl.ListFormat('sv').format(names);
-
 /**
  * What the patrol list can offer to undo, from its address right after a removal: `?removed=<patrol>` or
- * `?members=<member>,…`. Only what is still removed. HQ may remove members but not restore them, so they
+ * `?members=<member>,…`. Only what is still removed. The hq role may remove members but not restore them, so they
  * are only told how many.
  */
 export async function undoFor(competitionId: string, search: URLSearchParams, roles: CompetitionRole[]): Promise<Undo | null> {
-	const [patrolId] = uuids([search.get('removed')]);
-	const memberIds = uuids((search.get('members') ?? '').split(','));
-	if (!patrolId && !memberIds.length) return null;
+	const isId = (value: unknown) => checkField(idField, value) === null;
+	const patrolId = search.get('removed');
+	const memberIds = (search.get('members') ?? '').split(',').filter(isId);
+	if (!isId(patrolId) && !memberIds.length) return null;
 	const removed = await removedIn(competitionId);
 	const patrol = removed.patrols.find((p) => p.id === patrolId);
 	const members = removed.members.filter((m) => memberIds.includes(m.id));
@@ -135,12 +144,8 @@ export async function undoFor(competitionId: string, search: URLSearchParams, ro
 	return { kind: 'members', ids: members.map((m) => m.id), number: members[0].patrolNumber, name: members[0].patrolName, members: members.map(fullName) };
 }
 
-export async function isRemoved(competitionId: string, which: { id?: string; number?: number }): Promise<boolean> {
-	return (await removedIn(competitionId)).patrols.some((p) => p.id === which.id || p.number === which.number);
-}
-
 /** 404 for a patrol that isn't there, and where to look when it is removed. */
-export async function patrolMissing(competitionId: string, which: { id?: string; number?: number }): Promise<never> {
+export async function patrolMissing(competitionId: string, which: { id: string } | { number: number }): Promise<never> {
 	const removed = await isRemoved(competitionId, which);
 	error(404, removed ? 'Patrullen är borttagen. Ägare och arrangörer hittar den under Patruller → Borttagna.' : 'Patrullen finns inte');
 }

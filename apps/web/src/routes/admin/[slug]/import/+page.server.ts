@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { takesSpot } from '@scouttavling/domain';
 import { count, eq, inArray } from 'drizzle-orm';
+import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { PatrolGone, lockForNewPatrols, removedIn, savePatrols, spotCount } from '#lib/server/patrols.ts';
@@ -83,7 +84,7 @@ export const actions = {
 				.where(eq(schema.patrol.competitionId, comp.id));
 			// Only patrols that existed before this import, each matched at most once (matchRows): a file
 			// with two "Vargarna" must not turn into one patrol overwritten by the second row.
-			const removed = (await removedIn(comp.id, tx)).patrols;
+			const removed = (await removedIn(comp.id, { q: tx })).patrols;
 			const matches = matchRows(rows, existing, removed);
 			if (!rows.every((r, i) => stillAsReviewed(r, matches[i]))) return null;
 			const saved = rows.flatMap((row, i) => (row.action === 'skip' ? [] : [{ row, match: matches[i] }]));
@@ -98,7 +99,7 @@ export const actions = {
 				byName.set(name.toLowerCase(), t.id);
 			}
 
-			const ids = saved.length
+			const { ids, membersRemoved } = saved.length
 				? await savePatrols(
 						tx,
 						comp.id,
@@ -118,7 +119,7 @@ export const actions = {
 						}),
 						{ via: 'import', userId: user.id }
 					)
-				: [];
+				: { ids: [], membersRemoved: 0 };
 			const updated = saved.filter(({ match }) => match.present).length;
 			const back = saved.flatMap(({ match }) => match.removed ?? []);
 			const [members] = await tx.select({ n: count() }).from(schema.member).where(inArray(schema.member.patrolId, ids));
@@ -130,11 +131,13 @@ export const actions = {
 				skipped: rows.length - saved.length,
 				linked: saved.filter(({ row }) => row.contactMemberNo).length,
 				members: members.n,
+				membersRemoved,
 				overFull: maxPatrols !== null && back.some((p) => takesSpot(p.status)) && (await spotCount(comp.id, tx)) > maxPatrols
 			};
 		};
 		try {
 			const done = await db.transaction(commit);
+			if (done?.restored) forgetConflictAcks(comp.id);
 			return done ? { done } : changed();
 		} catch (e) {
 			// Removing doesn't wait for the lock above: a patrol can go between the matching and the saving.

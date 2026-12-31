@@ -11,7 +11,7 @@ import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { patrolColumnsWithRemoved } from './contact.ts';
-import { createPatrol, holdForSaving, lockForNewPatrols, spotCount, updatePatrol, type RemovedBy } from './patrols.ts';
+import { createPatrol, holdForSaving, lockForNewPatrols, spotCount, updatePatrol, type SavedBy } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { lockPatrol } from './scores.ts';
@@ -36,10 +36,8 @@ export { publicOrigin } from './origin.ts';
 
 export { qrSvg } from './qr.ts';
 
-export { spotCount } from './patrols.ts';
-
 /** The contact has no account. */
-const BY_CONTACT: RemovedBy = { via: 'manage_link', userId: null };
+const BY_CONTACT: SavedBy = { via: 'manage_link', userId: null };
 
 export const encryptToken = (patrolCodeKey: string, token: string) => seal(patrolCodeKey, FOLLOW_KEY_CONTEXT, token);
 export const decryptToken = (patrolCodeKey: string, enc: string | null) => unseal(patrolCodeKey, FOLLOW_KEY_CONTEXT, enc);
