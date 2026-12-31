@@ -41,7 +41,7 @@
 {#snippet confirmDelete(action: string, id: string, name: string, what: string)}
 	{#if deleting === id}
 		<div class="confirm" role="group" aria-label="Radera {name} permanent">
-			<p>{what} <strong>Det går inte att ångra.</strong></p>
+			<p>{what} <strong>Det går inte att ångra.</strong> I säkerhetskopiorna finns uppgifterna kvar i högst åtta veckor.</p>
 			<form
 				method="POST"
 				action="?/{action}"
@@ -68,6 +68,12 @@
 			<h1>Borttagna</h1>
 			<p>Det som är borttaget syns inte i listor, resultat eller på telefoner, men kan återställas här.</p>
 			{#if data.closed && data.patrols.length}<p>Tävlingen är avslutad. Att återställa en patrull ändrar slutresultatet.</p>{/if}
+			{#if data.patrols.length || data.members.length}
+				<p data-testid="kept-until">
+					Uppgifterna finns kvar tills en ägare tar bort tävlingens personuppgifter. Det görs för hand efter tävlingen.
+					{#if data.mayDelete}Har någon bett om att bli raderad tidigare? Använd Radera permanent.{/if}
+				</p>
+			{/if}
 			{#if !data.mayDelete && (data.patrols.length || data.members.length)}<p>Bara tävlingens ägare kan radera permanent.</p>{/if}
 		</div>
 	</header>
@@ -114,7 +120,12 @@
 										</span>
 										{@render askDelete(m.id, fullName(m))}
 									</div>
-									{@render confirmDelete('deleteMember', m.id, fullName(m), `${fullName(m)} raderas ur patrullen. Patrullens poäng finns kvar.`)}
+									{@render confirmDelete(
+										'deleteMember',
+										m.id,
+										fullName(m),
+										`${fullName(m)} raderas ur patrullen, och även kontaktuppgifterna om ${fullName(m)} är patrullens kontaktperson. Patrullens poäng och funktionärernas kommentarer finns kvar.`
+									)}
 								</li>
 							{/each}
 						</ul>
@@ -145,7 +156,7 @@
 					'deleteMember',
 					m.id,
 					fullName(m),
-					`${fullName(m)} raderas ur patrull ${m.patrolNumber} ${m.patrolName}. Patrullens poäng finns kvar.`
+					`${fullName(m)} raderas ur patrull ${m.patrolNumber} ${m.patrolName}. Patrullens poäng, funktionärernas kommentarer och kontaktuppgifterna finns kvar. Gäller kontaktuppgifterna ${fullName(m)}? Ändra dem i patrullens formulär.`
 				)}
 			</article>
 		{:else}

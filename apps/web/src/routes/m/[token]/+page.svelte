@@ -138,6 +138,11 @@
 			<h2>Scouter</h2>
 			<p class="muted">Ändra fram till att anmälan stänger {data.closesText}.</p>
 			<p class="muted">Har en scout tagits bort av misstag? Kontakta arrangören, som kan ångra det.</p>
+			<p class="muted" data-testid="kept-until">
+				Den du tar bort här syns inte längre i patrullen, men uppgifterna sparas tills en av tävlingens ägare tar bort alla personuppgifter. Det görs för hand
+				efter tävlingen. Vill du att de raderas tidigare? Kontakta arrangören.
+				<a href="/personuppgifter?t={data.comp.slug}">Så hanterar vi personuppgifter</a>
+			</p>
 			<MembersEditor bind:members {errors} />
 			{#if !leader && !errors.leader}<p class="check" data-testid="leader-missing">Patrulledare saknas. Markera vem av scouterna som är det.</p>{/if}
 			<h2 class="mt">Kontaktperson</h2>
@@ -204,6 +209,9 @@
 					Anmälan är stängd. Kontakta arrangören{data.comp.hqPhone ? ` (${data.comp.hqPhone})` : ''} om något behöver ändras.
 				</p>
 			{/if}
+			<p class="muted small">
+				Vill du att uppgifterna raderas? Kontakta arrangören. <a href="/personuppgifter?t={data.comp.slug}">Så hanterar vi personuppgifter</a>
+			</p>
 		</section>
 	{/if}
 </PublicShell>

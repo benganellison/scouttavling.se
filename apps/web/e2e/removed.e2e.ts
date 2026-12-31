@@ -102,6 +102,7 @@ test('"Ångra" right after a removal brings the patrol back, with its points', a
 	await open(hq, `${ADMIN}/patrols/${number}/edit`);
 	await expect(hq.getByText('Ändra hellre status till Återbud')).toBeVisible();
 	await expect(hq.getByText('med 1 registrerad poäng')).toBeVisible();
+	await expect(hq.getByTestId('kept-until')).toContainText('tills en ägare tar bort tävlingens personuppgifter');
 	await shot(hq, 'form');
 	await removePatrol(hq);
 	await expect(inList(hq)).toHaveCount(0);
@@ -172,6 +173,9 @@ test("a removed patrol's links say so without its name, and work again after a r
 test('a scout the contact removes can be restored by an organiser, in the form that is open', async ({ page }) => {
 	await open(page, manage);
 	await expect(page.getByText('Har en scout tagits bort av misstag? Kontakta arrangören, som kan ångra det.')).toBeVisible();
+	await expect(page.getByTestId('kept-until')).toContainText('sparas tills en av tävlingens ägare tar bort alla personuppgifter');
+	await shot(page, 'manage-kept-phone');
+	await fits(page);
 	await page.getByRole('button', { name: /Ta bort scout \d \(Noah\)/ }).click();
 	await page.getByRole('button', { name: 'Spara ändringar' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
@@ -261,6 +265,7 @@ test('HQ staff, and people who are not signed in, do not get to Borttagna', asyn
 test('an owner deletes a member and then the patrol permanently', async ({ page }) => {
 	await removePatrol(hq);
 	await open(hq, `${ADMIN}/patrols/removed`);
+	await expect(hq.getByTestId('kept-until')).toContainText('Använd Radera permanent');
 	const item = hq.getByRole('article', { name: `Patrull ${number} ${PATROL}` });
 	await item.getByText('3 medlemmar', { exact: true }).click();
 	await item.getByRole('button', { name: 'Radera Selma Berg permanent' }).click();
@@ -279,7 +284,7 @@ test('an owner deletes a member and then the patrol permanently', async ({ page 
 	expect(await sql`select id from patrol where id = ${id}`).toHaveLength(0);
 	expect((await page.request.get(manage)).status()).toBe(404);
 	await open(hq, `${ADMIN}/settings`);
-	await expect(hq.getByTestId('audit-row').filter({ hasText: 'Raderade en borttagen patrull permanent' })).toHaveCount(1);
+	await expect(hq.getByTestId('audit-row').filter({ hasText: 'Raderade en borttagen patrull permanent: 2 medlemmar, 1 poäng, 0 rapporter' })).toHaveCount(1);
 	await open(hq, `${ADMIN}/patrols/new`);
 	await expect(hq.getByLabel('Nummer', { exact: true })).toHaveValue(String(number + 1));
 });

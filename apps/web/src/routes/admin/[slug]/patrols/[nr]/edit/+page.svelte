@@ -68,6 +68,10 @@
 					? ' Tävlingen är avslutad: slutresultatet ändras.'
 					: ''}
 			</p>
+			<p class="muted" data-testid="kept-until">
+				Uppgifterna finns kvar tills en ägare tar bort tävlingens personuppgifter. Det görs för hand efter tävlingen. Har någon bett om att bli raderad tidigare
+				kan en ägare radera permanent under Borttagna.
+			</p>
 			{#if !confirmOpen}
 				<div><button type="button" class="btn" onclick={() => (confirmOpen = true)}>Ta bort patrull…</button></div>
 			{:else}
