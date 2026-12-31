@@ -16,6 +16,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 	const { PatrolNumberTaken, createPatrol, lockForNewPatrols, savePatrols, updatePatrol } = await import('./patrols.ts');
 	const { registerPatrol, updateRegistration } = await import('./registration.ts');
 	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
+	const { loadPatrols } = await import('./prep.ts');
 	const { asc, eq, inArray } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 
@@ -231,6 +232,115 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 				['Alva', 'Testkåren'],
 				['Nya', '']
 			]);
+		});
+	});
+
+	describe('the patrol leader', () => {
+		/** What every page, printout and search reads. */
+		const shown = async (id: string) => {
+			const p = (await loadPatrols(comp.id)).find((p) => p.id === id)!;
+			return { leader: p.leaderName, contact: p.contactName, same: p.contactIsLeader };
+		};
+		const leading = (firstName: string, lastName = 'Påhittad') => ({ ...scout(firstName, lastName), isLeader: true });
+		const following = (firstName: string, lastName = 'Påhittad') => ({ ...scout(firstName, lastName), isLeader: false });
+
+		it('is one of the members, or nobody', async () => {
+			const { id } = await create({ name: 'Ekorrarna', members: [following('Alva'), leading('Bo')] });
+			expect(await shown(id)).toEqual({ leader: 'Bo Påhittad', contact: null, same: false });
+			await update(id, { members: [leading('Alva'), following('Bo')] });
+			expect((await shown(id)).leader).toBe('Alva Påhittad');
+			await update(id, { members: [following('Alva'), following('Bo')] });
+			expect((await shown(id)).leader).toBeNull();
+		});
+
+		it('stays when members are saved again without a word about it, and goes with the member', async () => {
+			const { id } = await create({ name: 'Ekorrarna', members: [scout('Alva'), leading('Bo')] });
+			await update(id, { members: [scout('Cleo'), scout('bo'), scout('Alva')] });
+			expect((await shown(id)).leader).toBe('bo Påhittad');
+			await update(id, { name: 'Ekorrungarna' });
+			expect((await shown(id)).leader).toBe('bo Påhittad');
+			await update(id, { members: [scout('Alva')] });
+			expect((await shown(id)).leader).toBeNull();
+		});
+
+		it('as the contact: a new name for the scout is the contact\'s new name, and it is stored once', async () => {
+			const { id } = await create({ name: 'Ekorrarna', contactIsLeader: true, contactName: 'Skrivs aldrig', contactPhone: '070-1', members: [leading('Alva', 'Ek')] });
+			expect(await shown(id)).toEqual({ leader: 'Alva Ek', contact: 'Alva Ek', same: true });
+			const [alva] = await membersOf(id);
+			await update(id, { members: [{ id: alva.id, ...leading('Alva', 'Eklund') }] });
+			expect(await shown(id)).toEqual({ leader: 'Alva Eklund', contact: 'Alva Eklund', same: true });
+			expect(await patrolOf(id)).toMatchObject({ contactName: null, contactPhone: '070-1' });
+		});
+
+		it('as the contact: a new leader becomes the contact, and without a leader the contact has no name', async () => {
+			const { id } = await create({ name: 'Ekorrarna', contactIsLeader: true, members: [leading('Alva'), following('Bo')] });
+			await update(id, { members: [leading('Bo')] });
+			expect((await shown(id)).contact).toBe('Bo Påhittad');
+			await update(id, { members: [following('Bo')] });
+			expect(await shown(id)).toEqual({ leader: null, contact: null, same: true });
+		});
+
+		it('is no longer the contact when the contact gets a name of their own', async () => {
+			const { id } = await create({ name: 'Ekorrarna', contactIsLeader: true, members: [leading('Alva')] });
+			await update(id, { contactIsLeader: false, contactName: 'Kim Testsson' });
+			expect(await shown(id)).toEqual({ leader: 'Alva Påhittad', contact: 'Kim Testsson', same: false });
+			await update(id, { contactIsLeader: true });
+			expect((await shown(id)).contact).toBe('Alva Påhittad');
+		});
+
+		it('a contact name from somewhere that knows nothing about leaders: the same person stays the same, another replaces', async () => {
+			const { id } = await create({ name: 'Ekorrarna', contactIsLeader: true, members: [leading('Alva')] });
+			await update(id, { contactName: ' alva  påhittad' });
+			expect((await shown(id)).same).toBe(true);
+			await update(id, { contactName: '' });
+			expect((await shown(id)).same).toBe(true);
+			await update(id, { contactName: 'Kim Testsson' });
+			expect(await shown(id)).toEqual({ leader: 'Alva Påhittad', contact: 'Kim Testsson', same: false });
+		});
+
+		it('by name: the one member called that, otherwise whoever leads already', async () => {
+			const { id } = await create({ name: 'Ekorrarna', leaderName: ' bo påhittad ', members: [scout('Alva'), scout('Bo')] });
+			expect((await shown(id)).leader).toBe('Bo Påhittad');
+			await update(id, { leaderName: 'Alva Påhittad' }); // members not mentioned
+			expect((await shown(id)).leader).toBe('Alva Påhittad');
+			await update(id, { leaderName: 'Okänd Person' });
+			await update(id, { leaderName: '' });
+			expect((await shown(id)).leader).toBe('Alva Påhittad');
+			await update(id, { leaderName: 'Bo Påhittad', members: [scout('Alva'), scout('Bo'), scout('Bo')] }); // which Bo?
+			expect((await shown(id)).leader).toBe('Alva Påhittad');
+		});
+	});
+
+	describe('members with their id', () => {
+		it('stay the same members under a new name, with their kår', async () => {
+			const { id } = await create({ name: 'Ekorrarna', members: [scout('Alva', 'Ek', 'Testkåren'), scout('Bo')] });
+			const [alva, bo] = await membersOf(id);
+			await update(id, { members: [{ id: alva.id, ...scout('Bo') }, { id: bo.id, ...scout('Alva', 'Ek') }] }); // swapped names: the id decides
+			expect(await membersOf(id)).toEqual([
+				{ ...bo, firstName: 'Alva', lastName: 'Ek' },
+				{ ...alva, firstName: 'Bo', lastName: 'Påhittad' }
+			]);
+		});
+
+		it("another patrol's member, an unknown id or the same id twice is a new member, and the other patrol is untouched", async () => {
+			const { id: other } = await create({ name: 'Vargarna', members: [{ ...scout('Cleo'), isLeader: true }] });
+			const [cleo] = await membersOf(other);
+			const { id } = await create({ name: 'Ekorrarna', members: [scout('Alva')] });
+			const [alva] = await membersOf(id);
+			await update(id, {
+				members: [
+					{ id: cleo.id, ...scout('Kapad'), isLeader: true },
+					{ id: alva.id, ...scout('Alva') },
+					{ id: alva.id, ...scout('Dubbel') },
+					{ id: 'inte-ett-id', ...scout('Okänd') }
+				]
+			});
+			expect(await membersOf(other)).toEqual([cleo]);
+			const mine = await membersOf(id);
+			expect(mine.map((m) => m.firstName)).toEqual(['Alva', 'Dubbel', 'Kapad', 'Okänd']);
+			expect(mine[0].id).toBe(alva.id);
+			expect(mine.some((m) => m.id === cleo.id)).toBe(false);
+			expect(mine.filter((m) => m.isLeader).map((m) => m.firstName)).toEqual(['Kapad']);
 		});
 	});
 

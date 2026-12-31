@@ -1,8 +1,8 @@
 /**
  * The one way to save a patrol with its contact and members: registration, the organiser's form,
  * import and the manage link each validate their own input and then come here. This module owns the
- * patrol number, the date paid, the members (who keep their row, and their kår, while they remain)
- * and the change notice to phones. Status changes go through setPatrolStatus.
+ * patrol number, the date paid, the members (who keep their row, and their kår, while they remain),
+ * who of them is patrol leader, and the change notice to phones. Status changes go through setPatrolStatus.
  *
  * A key that is absent means "not mentioned": an update leaves the value alone, a new patrol gets the
  * default. `''`, `null` and `[]` mean "empty" and are saved as such.
@@ -10,17 +10,23 @@
  * Lock order: the competition (only when patrols are created, for the numbers), then the patrol, then
  * change_seq in recordChange (see scores.ts). An edit never locks the competition.
  */
+import { randomUUID } from 'node:crypto';
 import type { PatrolStatusValue } from '@scouttavling/domain';
 import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
+import { fullName, memberNamed, sameName } from '../patrolLeader.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
 import { setPatrolStatus } from './patrolStatus.ts';
 import { lockPatrol } from './scores.ts';
 
 export interface MemberValues {
+	/** The member this was when it was read, so that a new name is not a new member. Only the patrol's own members count. */
+	id?: string;
 	firstName: string;
 	lastName: string;
 	troopText?: string;
+	/** Patrol leader. When no member mentions it, the one who leads already still does, if they remain. */
+	isLeader?: boolean;
 }
 
 /** What a way in can say about a patrol. Contact fields: `''` is empty. */
@@ -30,13 +36,18 @@ export interface PatrolValues {
 	troop?: string;
 	/** null = no class. */
 	trackId?: string | null;
+	/** For a contact who is the patrol leader: another name means another person, unless `contactIsLeader` says otherwise. */
 	contactName?: string;
+	/** The contact is the patrol leader, whoever that is: `contactName` is then not stored. */
+	contactIsLeader?: boolean;
 	contactPhone?: string;
 	contactEmail?: string;
 	contactMemberNo?: string;
 	paid?: boolean;
 	status?: PatrolStatusValue;
 	members?: MemberValues[];
+	/** The patrol leader by name, among the members as they are after the save. No match changes nothing. */
+	leaderName?: string;
 }
 
 /** The private links registration makes together with the patrol (hashes only, see registration.ts). */
@@ -121,14 +132,17 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, us
 	}
 	if (values.status && values.status !== 'registered')
 		await setPatrolStatus(tx, { competitionId, patrolId: created.id, from: 'registered', to: values.status, userId, feed: false });
-	if (values.members) await saveMembers(tx, created.id, values.members);
+	await saveMembers(tx, created.id, values);
 	return created;
 }
 
 async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, userId: string | null): Promise<boolean> {
 	const mine = and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId));
-	const [cur] = await tx.select({ status: schema.patrol.status }).from(schema.patrol).where(mine);
+	const [cur] = await tx.select({ status: schema.patrol.status, contactIsLeader: schema.patrol.contactIsLeader }).from(schema.patrol).where(mine);
 	if (!cur) return false;
+	const leader = await saveMembers(tx, id, values);
+	if (cur.contactIsLeader && values.contactIsLeader === undefined && values.contactName)
+		values = leader && sameName(values.contactName, fullName(leader)) ? { ...values, contactName: undefined } : { ...values, contactIsLeader: false };
 	const set = {
 		...columns(values),
 		// Set the first time "Betald" is ticked (saving again keeps the date), cleared when unticked.
@@ -145,22 +159,40 @@ async function changePatrol(tx: Tx, competitionId: string, id: string, values: P
 	}
 	if (values.status && values.status !== cur.status)
 		await setPatrolStatus(tx, { competitionId, patrolId: id, from: cur.status, to: values.status, userId, feed: false });
-	if (values.members) await saveMembers(tx, id, values.members);
 	return true;
 }
 
+/** Saves the members and who of them leads the patrol, where `values` mentions it. Returns the patrol leader. */
+async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues) {
+	const ids = values.members && (await replaceMembers(tx, patrolId, values.members));
+	const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
+	const now = members.find((m) => m.isLeader);
+	let next = now;
+	if (ids && values.members?.some((m) => m.isLeader !== undefined)) {
+		const chosen = ids[values.members.findIndex((m) => m.isLeader)];
+		next = members.find((m) => m.id === chosen);
+	} else if (values.leaderName) next = memberNamed(values.leaderName, members) ?? now;
+	if (next?.id !== now?.id) {
+		// The old one first: a patrol has one at most.
+		if (now) await tx.update(schema.member).set({ isLeader: false }).where(eq(schema.member.id, now.id));
+		if (next) await tx.update(schema.member).set({ isLeader: true }).where(eq(schema.member.id, next.id));
+	}
+	return next;
+}
+
 /**
- * Makes `wanted` the patrol's members. A member who remains (same name) keeps their row, so anything
- * that refers to a member still does after the save, and their kår when it isn't mentioned.
+ * Makes `wanted` the patrol's members, and returns their ids in the same order. A member who remains
+ * (same id, otherwise same name) keeps their row, and their kår when it isn't mentioned.
  */
-async function saveMembers(tx: Tx, patrolId: string, wanted: MemberValues[]) {
+async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[]): Promise<string[]> {
 	const left = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
 	const key = (s: string) => s.trim().toLowerCase();
-	const sameName = (a: MemberValues, b: MemberValues) => key(a.firstName) === key(b.firstName) && key(a.lastName) === key(b.lastName);
+	const sameMember = (a: MemberValues, b: MemberValues) => key(a.firstName) === key(b.firstName) && key(a.lastName) === key(b.lastName);
 	const take = (i: number) => (i < 0 ? undefined : left.splice(i, 1)[0]);
-	// Name and kår first: two members can have the same name.
-	const exact = wanted.map((m) => take(left.findIndex((o) => sameName(o, m) && o.troopText === m.troopText)));
-	const kept = wanted.map((m, i) => exact[i] ?? take(left.findIndex((o) => sameName(o, m))));
+	// The id first: names change. Then name and kår: two members can have the same name.
+	const byId = wanted.map((m) => take(m.id ? left.findIndex((o) => o.id === m.id) : -1));
+	const exact = wanted.map((m, i) => byId[i] ?? take(left.findIndex((o) => sameMember(o, m) && o.troopText === m.troopText)));
+	const kept = wanted.map((m, i) => exact[i] ?? take(left.findIndex((o) => sameMember(o, m))));
 
 	if (left.length)
 		await tx.delete(schema.member).where(
@@ -170,13 +202,16 @@ async function saveMembers(tx: Tx, patrolId: string, wanted: MemberValues[]) {
 			)
 		);
 	const added: (typeof schema.member.$inferInsert)[] = [];
+	const ids: string[] = [];
 	for (const [i, { firstName, lastName, troopText }] of wanted.entries()) {
 		const old = kept[i];
-		if (!old) added.push({ patrolId, firstName, lastName, troopText });
+		ids.push(old?.id ?? randomUUID());
+		if (!old) added.push({ id: ids[i], patrolId, firstName, lastName, troopText });
 		else if (old.firstName !== firstName || old.lastName !== lastName || (troopText !== undefined && old.troopText !== troopText))
 			await tx.update(schema.member).set({ firstName, lastName, troopText }).where(eq(schema.member.id, old.id));
 	}
 	if (added.length) await tx.insert(schema.member).values(added);
+	return ids;
 }
 
 /** The mentioned values as columns (undefined = left out of the statement). */
@@ -187,7 +222,8 @@ function columns(v: PatrolValues) {
 		name: v.name,
 		troop: v.troop,
 		trackId: v.trackId,
-		contactName: contact(v.contactName),
+		contactName: v.contactIsLeader ? null : contact(v.contactName),
+		contactIsLeader: v.contactIsLeader,
 		contactPhone: contact(v.contactPhone),
 		contactEmail: contact(v.contactEmail?.toLowerCase()),
 		contactMemberNo: contact(v.contactMemberNo),
