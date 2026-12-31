@@ -17,7 +17,7 @@ import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
-import { contactNameSql } from './contact.ts';
+import { patrolColumns } from './contact.ts';
 import { setPatrolStatus } from './patrolStatus.ts';
 import { lockPatrol } from './scores.ts';
 
@@ -54,7 +54,7 @@ export interface PatrolValues {
 }
 
 /** The private links registration makes together with the patrol (hashes only, see registration.ts). */
-type PatrolLinks = Pick<typeof schema.patrol.$inferInsert, 'manageTokenHash' | 'followTokenHash' | 'followTokenEnc'>;
+type PatrolLinks = Pick<typeof schema.patrolWithRemoved.$inferInsert, 'manageTokenHash' | 'followTokenHash' | 'followTokenEnc'>;
 export type NewPatrol = PatrolValues & { name: string; links?: PatrolLinks };
 
 /** Another patrol in the competition already has the number. */
@@ -67,9 +67,9 @@ export class PatrolNumberTaken extends Error {
 /** The number the next new patrol gets (withdrawn patrols keep theirs). */
 export async function nextPatrolNumber(competitionId: string, q: Queryable = db): Promise<number> {
 	const [row] = await q
-		.select({ n: max(schema.patrol.number) })
-		.from(schema.patrol)
-		.where(eq(schema.patrol.competitionId, competitionId));
+		.select({ n: max(schema.patrolWithRemoved.number) })
+		.from(schema.patrolWithRemoved)
+		.where(eq(schema.patrolWithRemoved.competitionId, competitionId));
 	return row?.n ? row.n + 1 : 101;
 }
 
@@ -109,7 +109,12 @@ export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSa
 	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
 	const known = saves.flatMap((s) => (s.id === null ? [] : [s.id]));
 	if (known.length)
-		await tx.select({ id: schema.patrol.id }).from(schema.patrol).where(inArray(schema.patrol.id, known)).orderBy(asc(schema.patrol.id)).for('update');
+		await tx
+			.select({ id: schema.patrolWithRemoved.id })
+			.from(schema.patrolWithRemoved)
+			.where(inArray(schema.patrolWithRemoved.id, known))
+			.orderBy(asc(schema.patrolWithRemoved.id))
+			.for('update');
 	const ids: string[] = [];
 	for (const s of saves) {
 		if (s.id === null) ids.push((await insertPatrol(tx, competitionId, s.values, userId)).id);
@@ -127,10 +132,10 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, us
 		// An edit can take the number at this moment (it doesn't wait for us): then try the next one.
 		const number = values.number ?? (await nextPatrolNumber(competitionId, tx));
 		[created] = await tx
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values({ ...row, number })
-			.onConflictDoNothing({ target: [schema.patrol.competitionId, schema.patrol.number] })
-			.returning({ id: schema.patrol.id, number: schema.patrol.number });
+			.onConflictDoNothing({ target: [schema.patrolWithRemoved.competitionId, schema.patrolWithRemoved.number] })
+			.returning({ id: schema.patrolWithRemoved.id, number: schema.patrolWithRemoved.number });
 		if (!created && values.number !== undefined) throw new PatrolNumberTaken(number);
 	}
 	if (values.status && values.status !== 'registered')
@@ -140,12 +145,16 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, us
 }
 
 async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, userId: string | null): Promise<boolean> {
-	const mine = and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId));
 	const [cur] = await tx
-		.select({ status: schema.patrol.status, contactIsLeader: schema.patrol.contactIsLeader, contactName: contactNameSql, leaderId: schema.member.id })
+		.select({
+			status: schema.patrol.status,
+			contactIsLeader: schema.patrol.contactIsLeader,
+			contactName: patrolColumns.contactName,
+			leaderId: schema.member.id
+		})
 		.from(schema.patrol)
 		.leftJoin(schema.member, and(eq(schema.member.patrolId, schema.patrol.id), eq(schema.member.isLeader, true)))
-		.where(mine);
+		.where(and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId)));
 	if (!cur) return false;
 	const leader = await saveMembers(tx, id, values);
 	if (cur.contactIsLeader && values.contactIsLeader === undefined && values.contactName)
@@ -155,11 +164,11 @@ async function changePatrol(tx: Tx, competitionId: string, id: string, values: P
 	const set = {
 		...columns(values),
 		// Set the first time "Betald" is ticked (saving again keeps the date), cleared when unticked.
-		paidAt: values.paid === undefined ? undefined : values.paid ? sql`coalesce(${schema.patrol.paidAt}, now())` : null
+		paidAt: values.paid === undefined ? undefined : values.paid ? sql`coalesce(${schema.patrolWithRemoved.paidAt}, now())` : null
 	};
 	if (Object.values(set).some((v) => v !== undefined)) {
 		try {
-			await tx.update(schema.patrol).set(set).where(mine);
+			await tx.update(schema.patrolWithRemoved).set(set).where(eq(schema.patrolWithRemoved.id, id));
 		} catch (e) {
 			const cause = (e as { cause?: { constraint_name?: string } }).cause;
 			if (values.number !== undefined && cause?.constraint_name === 'patrol_comp_number') throw new PatrolNumberTaken(values.number);
@@ -200,8 +209,8 @@ async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues) {
 	} else if (values.leaderName) next = memberNamed(values.leaderName, members) ?? now;
 	if (next?.id !== now?.id) {
 		// The old one first: a patrol has one at most.
-		if (now) await tx.update(schema.member).set({ isLeader: false }).where(eq(schema.member.id, now.id));
-		if (next) await tx.update(schema.member).set({ isLeader: true }).where(eq(schema.member.id, next.id));
+		if (now) await tx.update(schema.memberWithRemoved).set({ isLeader: false }).where(eq(schema.memberWithRemoved.id, now.id));
+		if (next) await tx.update(schema.memberWithRemoved).set({ isLeader: true }).where(eq(schema.memberWithRemoved.id, next.id));
 	}
 	return next;
 }
@@ -215,17 +224,17 @@ async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[]):
 	const matched = matchMembers(wanted, stored);
 	const kept = new Set(matched.map((m) => m.old?.id));
 	const gone = stored.filter((m) => !kept.has(m.id)).map((m) => m.id);
-	if (gone.length) await tx.delete(schema.member).where(inArray(schema.member.id, gone));
-	const added: (typeof schema.member.$inferInsert)[] = [];
+	if (gone.length) await tx.delete(schema.memberWithRemoved).where(inArray(schema.memberWithRemoved.id, gone));
+	const added: (typeof schema.memberWithRemoved.$inferInsert)[] = [];
 	const ids: string[] = [];
 	for (const [i, { old, firstName, lastName }] of matched.entries()) {
 		const { troopText } = wanted[i];
 		ids.push(old?.id ?? randomUUID());
 		if (!old) added.push({ id: ids[i], patrolId, firstName, lastName, troopText });
 		else if (old.firstName !== firstName || old.lastName !== lastName || (troopText !== undefined && old.troopText !== troopText))
-			await tx.update(schema.member).set({ firstName, lastName, troopText }).where(eq(schema.member.id, old.id));
+			await tx.update(schema.memberWithRemoved).set({ firstName, lastName, troopText }).where(eq(schema.memberWithRemoved.id, old.id));
 	}
-	if (added.length) await tx.insert(schema.member).values(added);
+	if (added.length) await tx.insert(schema.memberWithRemoved).values(added);
 	return ids;
 }
 

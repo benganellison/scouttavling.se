@@ -44,7 +44,7 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 			.values(stations.map((s) => ({ stationId: s.id, sort: 1, name: s.name, mode: 'RANGE' as const, min: 0, max: 20, styleEnabled: false })))
 			.returning();
 		const patrols = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values([1, 2, 3].map((n) => ({ competitionId: comp.id, number: 100 + n, name: `Patrull ${n}`, troop: 'Testkåren' })))
 			.returning();
 		const at = (hhmm: string) => new Date(`2027-05-15T${hhmm}:00+02:00`);

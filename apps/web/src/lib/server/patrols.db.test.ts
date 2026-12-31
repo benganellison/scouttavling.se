@@ -216,7 +216,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			const other = await newCompetition();
 			expect(await db.transaction((tx) => updatePatrol(tx, other.id, id, { name: 'Kapad', members: [] }))).toBe(false);
 			expect((await patrolOf(id)).name).toBe('Ekorrarna');
-			await db.delete(schema.patrol).where(eq(schema.patrol.id, id));
+			await db.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id));
 			expect(await update(id, { name: 'Borta', members: [scout('Alva')] })).toBe(false);
 		});
 	});

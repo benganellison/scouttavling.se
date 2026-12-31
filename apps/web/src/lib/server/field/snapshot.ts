@@ -84,7 +84,8 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 						inArray(
 							schema.score.itemId,
 							myItems.map((i) => i.id)
-						)
+						),
+						schema.ofPresentPatrol(schema.score)
 					)
 				)
 		: [];
@@ -119,7 +120,7 @@ export async function buildSnapshot(ctx: DeviceContext, since: number | null): P
 				at: schema.score.updatedAt
 			})
 			.from(schema.score)
-			.where(and(eq(schema.score.competitionId, comp.id), eq(schema.score.state, 'active')));
+			.where(and(eq(schema.score.competitionId, comp.id), eq(schema.score.state, 'active'), schema.ofPresentPatrol(schema.score)));
 		const events = await db
 			.select({ patrolId: schema.statusEvent.patrolId, status: schema.statusEvent.status, at: schema.statusEvent.at })
 			.from(schema.statusEvent)

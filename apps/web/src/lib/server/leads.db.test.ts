@@ -137,7 +137,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 	async function newPatrol(at: Comp = c) {
 		const n = nextPatrol++;
 		const [p] = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values({ competitionId: at.comp.id, number: n, name: `P${n}`, troop: 'Testkåren' })
 			.returning();
 		const where = (item: number) => ({ competitionId: at.comp.id, patrolId: p.id, itemId: at.items[item - 1] });

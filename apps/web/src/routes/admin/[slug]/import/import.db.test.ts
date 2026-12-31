@@ -183,10 +183,10 @@ describe.skipIf(!ok)('import (database)', async () => {
 			await importCsv(FILE);
 			const [p] = await patrols();
 			await db
-				.update(schema.member)
+				.update(schema.memberWithRemoved)
 				.set({ isLeader: true })
-				.where(eq(schema.member.id, (await members())[0].id));
-			await db.update(schema.patrol).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrol.id, p.id));
+				.where(eq(schema.memberWithRemoved.id, (await members())[0].id));
+			await db.update(schema.patrolWithRemoved).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrolWithRemoved.id, p.id));
 			for (const csv of [
 				file(['', '']),
 				file(['Okänd Person', '']),
@@ -209,10 +209,10 @@ describe.skipIf(!ok)('import (database)', async () => {
 		/** One patrol whose contact is its leader, if it has one; then what the review step says about the file, and the patrol afterwards. */
 		async function both(stored: Member[], csv: string) {
 			const [p] = await db
-				.insert(schema.patrol)
+				.insert(schema.patrolWithRemoved)
 				.values({ competitionId: comp.id, number: 101, name: 'Ekorrarna', troop: 'Testkåren', contactIsLeader: true, contactPhone: '070-123 45 67' })
 				.returning();
-			await db.insert(schema.member).values(stored.map((s) => ({ ...s, patrolId: p.id })));
+			await db.insert(schema.memberWithRemoved).values(stored.map((s) => ({ ...s, patrolId: p.id })));
 			const event = {
 				params: { slug: comp.slug },
 				request: new Request('http://localhost/'),

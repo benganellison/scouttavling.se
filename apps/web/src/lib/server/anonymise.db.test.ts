@@ -87,7 +87,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			.values(stations.map((s) => ({ stationId: s.id, sort: 1, name: s.name, mode: 'RANGE' as const, min: 0, max: 20 })))
 			.returning();
 		const patrols = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values(
 				[1, 2, 3, 4, 5, 6].map((n) => ({
 					competitionId: comp.id,
@@ -108,8 +108,10 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 				}))
 			)
 			.returning();
-		await db.insert(schema.member).values(patrols.flatMap((p) => [{ patrolId: p.id, firstName: 'Scout', lastName: 'Påhittad', troopText: 'Testkåren' }]));
-		await db.insert(schema.member).values({ patrolId: patrols[1].id, firstName: 'Ledande', lastName: 'Påhittad', isLeader: true });
+		await db
+			.insert(schema.memberWithRemoved)
+			.values(patrols.flatMap((p) => [{ patrolId: p.id, firstName: 'Scout', lastName: 'Påhittad', troopText: 'Testkåren' }]));
+		await db.insert(schema.memberWithRemoved).values({ patrolId: patrols[1].id, firstName: 'Ledande', lastName: 'Påhittad', isLeader: true });
 		const [invite] = await db
 			.insert(schema.invite)
 			.values({ competitionId: comp.id, role: 'station_volunteer', stationId: stations[0].id, secretHash: sha(slug) })
@@ -399,7 +401,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: owner.id, role: 'owner' });
 		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 1, name: 'Knopar' }).returning();
 		const [item] = await db.insert(schema.scoreItem).values({ stationId: station.id, sort: 1, name: 'Råbandsknop', mode: 'RANGE' }).returning();
-		const [patrol] = await db.insert(schema.patrol).values({ competitionId: comp.id, number: 101, name: 'Lommarna' }).returning();
+		const [patrol] = await db.insert(schema.patrolWithRemoved).values({ competitionId: comp.id, number: 101, name: 'Lommarna' }).returning();
 		const [score] = await db
 			.insert(schema.score)
 			.values({ competitionId: comp.id, patrolId: patrol.id, itemId: item.id, points: 7, raw: { value: 7, style: null }, origin: 'admin' })
@@ -432,39 +434,39 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	/** What the spec says the check covers: how to add it, how many patrols it counts for, and what the export then says. */
 	const ITEMS: Record<string, { add: (b: Bare) => Promise<unknown>; patrols?: number; exported: unknown }> = {
 		"a contact's name": {
-			add: (b) => db.update(schema.patrol).set({ contactName: 'Förälder Påhittad' }).where(eq(schema.patrol.id, b.patrol.id)),
+			add: (b) => db.update(schema.patrolWithRemoved).set({ contactName: 'Förälder Påhittad' }).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: { patrols: [{ number: 101, contact: { name: 'Förälder Påhittad' } }] }
 		},
 		"a contact's member number": {
-			add: (b) => db.update(schema.patrol).set({ contactMemberNo: '4711' }).where(eq(schema.patrol.id, b.patrol.id)),
+			add: (b) => db.update(schema.patrolWithRemoved).set({ contactMemberNo: '4711' }).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: { patrols: [{ contact: { memberNo: '4711' } }] }
 		},
 		'an encrypted follow link': {
 			add: (b) =>
 				db
-					.update(schema.patrol)
+					.update(schema.patrolWithRemoved)
 					.set({ followTokenEnc: `enc-${b.mark}` })
-					.where(eq(schema.patrol.id, b.patrol.id)),
+					.where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: {}
 		},
 		'a member': {
-			add: (b) => db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad' }),
+			add: (b) => db.insert(schema.memberWithRemoved).values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad' }),
 			patrols: 1,
 			exported: { patrols: [{ members: [{ firstName: 'Scout', lastName: 'Påhittad', troop: '' }] }] }
 		},
 		'a patrol leader who is the contact': {
 			add: async (b) => {
-				await db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
-				await db.update(schema.patrol).set({ contactIsLeader: true }).where(eq(schema.patrol.id, b.patrol.id));
+				await db.insert(schema.memberWithRemoved).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
+				await db.update(schema.patrolWithRemoved).set({ contactIsLeader: true }).where(eq(schema.patrolWithRemoved.id, b.patrol.id));
 			},
 			patrols: 1,
 			exported: { patrols: [{ contact: { name: 'Alva Påhittad', isPatrolLeader: true }, members: [{ firstName: 'Alva', patrolLeader: true }] }] }
 		},
 		'that the contact is the patrol leader': {
-			add: (b) => db.update(schema.patrol).set({ contactIsLeader: true }).where(eq(schema.patrol.id, b.patrol.id)),
+			add: (b) => db.update(schema.patrolWithRemoved).set({ contactIsLeader: true }).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: { patrols: [{ contact: { name: null, isPatrolLeader: true } }] }
 		},

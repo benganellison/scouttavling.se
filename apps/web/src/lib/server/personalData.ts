@@ -2,7 +2,7 @@ import { and, getTableColumns, getTableName, ne, or, sql, type SQL } from 'drizz
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import * as schema from './db/schema.ts';
 import type { ConflictIncoming } from './db/schema.ts';
-import { contactNameSql } from './contact.ts';
+import { patrolColumnsWithRemoved } from './contact.ts';
 import type { Queryable, Tx } from './db/index.ts';
 
 /**
@@ -101,14 +101,15 @@ function list<T extends PgTable>(
 
 const s = schema;
 const inCompetition = (column: PgColumn) => (comp: SQL) => sql`${column} = ${comp}`;
-const ofPatrols = (patrolId: PgColumn) => (comp: SQL) => sql`${patrolId} in (select ${s.patrol.id} from ${s.patrol} where ${s.patrol.competitionId} = ${comp})`;
+const ofPatrols = (patrolId: PgColumn) => (comp: SQL) =>
+	sql`${patrolId} in (select ${s.patrolWithRemoved.id} from ${s.patrolWithRemoved} where ${s.patrolWithRemoved.competitionId} = ${comp})`;
 
 /** Patrol links: keep only "this hash belonged to that edition", so that an old link can say it is archived. */
 const retireLinks = (tx: Tx, competitionId: string) =>
 	tx.execute(sql`
 		insert into ${s.retiredLink} (token_hash, competition_id, kind)
 		select l.hash, p.competition_id, l.kind
-		from ${s.patrol} p cross join lateral (values (p.manage_token_hash, 'manage'), (p.follow_token_hash, 'follow')) l (hash, kind)
+		from ${s.patrolWithRemoved} p cross join lateral (values (p.manage_token_hash, 'manage'), (p.follow_token_hash, 'follow')) l (hash, kind)
 		where p.competition_id = ${competitionId} and l.hash is not null
 		on conflict do nothing`);
 
@@ -155,19 +156,20 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		allRows: true
 	}),
 	// Patrol names are team names, not personal names.
-	list(s.patrol, {
-		of: inCompetition(s.patrol.competitionId),
+	list(s.patrolWithRemoved, {
+		of: inCompetition(s.patrolWithRemoved.competitionId),
 		how: 'empty',
 		removes: {
 			// The patrol leader's name when they are the contact.
-			contactName: { exported: { ...shown('contact.name'), read: contactNameSql } },
+			contactName: { exported: { ...shown('contact.name'), read: patrolColumnsWithRemoved.contactName } },
 			contactIsLeader: personal('contact.isPatrolLeader', 'value', setToFalse),
 			contactPhone: personal('contact.phone'),
 			contactEmail: personal('contact.email'),
 			contactMemberNo: personal('contact.memberNo'),
 			manageTokenHash: secret(),
 			followTokenHash: secret(),
-			followTokenEnc: secret()
+			followTokenEnc: secret(),
+			removedBy: personal('removed.by', 'user')
 		},
 		context: {
 			number: shown('number'),
@@ -177,17 +179,19 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 			status: shown('status'),
 			paid: shown('paid'),
 			paidAt: shown('paidAt'),
-			createdAt: shown('registeredAt')
+			createdAt: shown('registeredAt'),
+			removedAt: shown('removed.at'),
+			removedVia: shown('removed.via')
 		},
 		keeps: ['id', 'competitionId', 'startStationId', 'startLocked'],
 		section: 'patrols',
 		allRows: true,
-		order: s.patrol.number,
-		countedPer: s.patrol.id,
+		order: s.patrolWithRemoved.number,
+		countedPer: s.patrolWithRemoved.id,
 		before: retireLinks
 	}),
-	list(s.member, {
-		of: ofPatrols(s.member.patrolId),
+	list(s.memberWithRemoved, {
+		of: ofPatrols(s.memberWithRemoved.patrolId),
 		how: 'delete',
 		removes: {
 			id: internal(),
@@ -195,11 +199,14 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 			firstName: personal('firstName'),
 			lastName: personal('lastName'),
 			troopText: personal('troop'),
-			isLeader: personal('patrolLeader')
+			isLeader: personal('patrolLeader'),
+			removedAt: personal('removed.at'),
+			removedBy: personal('removed.by', 'user'),
+			removedVia: personal('removed.via')
 		},
 		// Inside its patrol in the export.
 		section: 'members',
-		countedPer: s.member.patrolId
+		countedPer: s.memberWithRemoved.patrolId
 	}),
 	list(s.statusEvent, {
 		of: ofPatrols(s.statusEvent.patrolId),
@@ -420,6 +427,7 @@ const KEPT_TABLES = [
 	keep(s.changeSeq, 'competitionId', 'last'),
 	// What is left of a patrol link: enough to say that the competition is archived.
 	keep(s.retiredLink, 'tokenHash', 'competitionId', 'kind', 'createdAt'),
+	keep(s.retiredPatrolNumber, 'competitionId', 'number'),
 	// Operating the platform. The audit log holds ids only, and must outlive what it is about.
 	keep(s.siteAdmin, 'userId', 'grantedAt', 'grantedBy', 'reason'),
 	keep(s.siteAdminAccess, 'id', 'userId', 'competitionId', 'role', 'reason', 'grantedAt', 'expiresAt', 'endedAt'),

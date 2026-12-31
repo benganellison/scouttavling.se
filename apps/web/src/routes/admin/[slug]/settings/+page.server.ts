@@ -71,10 +71,10 @@ export async function load(event) {
 	const [members, trackUse, dayUse, audit, notices] = await Promise.all([
 		listMembers({ kind: 'competition', id: comp.id }),
 		db
-			.select({ trackId: schema.patrol.trackId, n: sql<number>`count(*)::int` })
-			.from(schema.patrol)
-			.where(eq(schema.patrol.competitionId, comp.id))
-			.groupBy(schema.patrol.trackId),
+			.select({ trackId: schema.patrolWithRemoved.trackId, n: sql<number>`count(*)::int` })
+			.from(schema.patrolWithRemoved)
+			.where(eq(schema.patrolWithRemoved.competitionId, comp.id))
+			.groupBy(schema.patrolWithRemoved.trackId),
 		db
 			.select({ dayId: schema.station.dayId, n: sql<number>`count(*)::int` })
 			.from(schema.station)
@@ -296,8 +296,8 @@ export const actions = {
 		if (!t) return fail(404, { section: 'tracks', errors: { tracks: 'Klassen finns inte.' } as Errors });
 		const [{ n }] = await db
 			.select({ n: sql<number>`count(*)::int` })
-			.from(schema.patrol)
-			.where(eq(schema.patrol.trackId, id));
+			.from(schema.patrolWithRemoved)
+			.where(eq(schema.patrolWithRemoved.trackId, id));
 		if (n > 0) return fail(400, { section: 'tracks', errors: { tracks: `${t.name} har ${n} patruller. Flytta dem till en annan klass först.` } as Errors });
 		await db.transaction(async (tx) => {
 			await tx.delete(schema.track).where(eq(schema.track.id, id));

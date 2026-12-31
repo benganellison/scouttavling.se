@@ -13,11 +13,13 @@ import {
 	uniqueIndex,
 	index,
 	pgEnum,
+	pgView,
 	customType,
 	check,
-	type AnyPgColumn
+	type AnyPgColumn,
+	type PgColumn
 } from 'drizzle-orm/pg-core';
-import { sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import type { DistinctValue, ItemMode, PatrolStatusValue } from '@scouttavling/domain';
 
 /*
@@ -308,7 +310,18 @@ export const scoreItem = pgTable(
 
 // ---------- patrols ----------
 
-export const patrol = pgTable(
+/** Who or what removed a patrol or member. All empty while it is not removed; restoring empties them. */
+const removal = () => ({
+	removedAt: timestamp('removed_at', { withTimezone: true }),
+	removedBy: uuid('removed_by').references(() => appUser.id, { onDelete: 'set null' }),
+	removedVia: text('removed_via', { enum: ['organiser', 'manage_link', 'import'] })
+});
+
+/**
+ * Every patrol, also the removed ones. Read `patrol` instead: this name is only for writing and for the
+ * few places that need removed ones too, and lint says which files may use it (eslint.config.js).
+ */
+export const patrolWithRemoved = pgTable(
 	'patrol',
 	{
 		id: id(),
@@ -342,35 +355,79 @@ export const patrol = pgTable(
 		followTokenEnc: text('follow_token_enc'),
 		/** SHA-256 of the /m/<token> manage link secret (shown once, never stored in clear). */
 		manageTokenHash: text('manage_token_hash'),
-		createdAt: createdAt()
+		createdAt: createdAt(),
+		...removal()
 	},
 	(t) => [
 		unique('patrol_comp_number').on(t.competitionId, t.number),
 		unique('patrol_follow_token_hash').on(t.followTokenHash),
 		unique('patrol_manage_token_hash').on(t.manageTokenHash),
-		check('patrol_contact_name_once', sql`not (${t.contactIsLeader} and ${t.contactName} is not null)`)
+		check('patrol_contact_name_once', sql`not (${t.contactIsLeader} and ${t.contactName} is not null)`),
+		check('patrol_removed_how', sql`${t.removedAt} is not null or (${t.removedBy} is null and ${t.removedVia} is null)`)
 	]
 );
 
-export const member = pgTable(
+/**
+ * Every member, also the removed ones. Read `member` instead, as for `patrolWithRemoved`. A removed patrol's
+ * members are not marked themselves, so that restoring it brings back the members it had.
+ */
+export const memberWithRemoved = pgTable(
 	'member',
 	{
 		id: id(),
 		patrolId: uuid('patrol_id')
 			.notNull()
-			.references(() => patrol.id, { onDelete: 'cascade' }),
+			.references(() => patrolWithRemoved.id, { onDelete: 'cascade' }),
 		firstName: text('first_name').notNull(),
 		lastName: text('last_name').notNull().default(''),
 		troopText: text('troop_text').notNull().default(''),
 		/** Patrol leader: at most one per patrol. Kept on the member, so it can never be somebody outside the patrol. */
-		isLeader: boolean('is_leader').notNull().default(false)
+		isLeader: boolean('is_leader').notNull().default(false),
+		...removal()
 	},
 	(t) => [
 		index('member_patrol_idx').on(t.patrolId),
+		// For the view: as quick as the index above was for the table.
+		index('member_present_idx')
+			.on(t.patrolId)
+			.where(sql`${t.removedAt} is null`),
 		uniqueIndex('member_one_leader')
 			.on(t.patrolId)
-			.where(sql`${t.isLeader}`)
+			.where(sql`${t.isLeader}`),
+		check('member_removed_how', sql`${t.removedAt} is not null or (${t.removedBy} is null and ${t.removedVia} is null)`),
+		check('member_leader_present', sql`not (${t.isLeader} and ${t.removedAt} is not null)`)
 	]
+);
+
+/** The patrols: what every list, count and page reads. Write through `patrolWithRemoved`. */
+export const patrol = pgView('patrol_present').as((q) => q.select().from(patrolWithRemoved).where(isNull(patrolWithRemoved.removedAt)));
+
+/** The members of those patrols. Joined, not `exists`: then a reader that waits for a lock also sees that the patrol was removed. */
+export const member = pgView('member_present').as((q) =>
+	q
+		.select(getTableColumns(memberWithRemoved))
+		.from(memberWithRemoved)
+		.innerJoin(patrolWithRemoved, eq(patrolWithRemoved.id, memberWithRemoved.patrolId))
+		.where(and(isNull(memberWithRemoved.removedAt), isNull(patrolWithRemoved.removedAt)))
+);
+
+/**
+ * For rows that hang on a patrol and are read without joining it (score, report, conflict, score_conflict):
+ * only those of patrols that are not removed. The competition is there for speed.
+ */
+export const ofPresentPatrol = (row: { patrolId: PgColumn; competitionId: PgColumn }) =>
+	sql`exists (select 1 from ${patrol} where ${patrol.id} = ${row.patrolId} and ${patrol.competitionId} = ${row.competitionId})`;
+
+/** Numbers of permanently deleted patrols: nobody else in the competition gets them. */
+export const retiredPatrolNumber = pgTable(
+	'retired_patrol_number',
+	{
+		competitionId: uuid('competition_id')
+			.notNull()
+			.references(() => competition.id, { onDelete: 'cascade' }),
+		number: integer('number').notNull()
+	},
+	(t) => [primaryKey({ columns: [t.competitionId, t.number] })]
 );
 
 // ---------- field devices ----------
@@ -454,7 +511,7 @@ export const score = pgTable(
 			.references(() => competition.id, { onDelete: 'cascade' }),
 		patrolId: uuid('patrol_id')
 			.notNull()
-			.references(() => patrol.id, { onDelete: 'cascade' }),
+			.references(() => patrolWithRemoved.id, { onDelete: 'cascade' }),
 		itemId: uuid('item_id')
 			.notNull()
 			.references(() => scoreItem.id, { onDelete: 'cascade' }),
@@ -526,7 +583,7 @@ export const report = pgTable(
 			.references(() => competition.id, { onDelete: 'cascade' }),
 		patrolId: uuid('patrol_id')
 			.notNull()
-			.references(() => patrol.id, { onDelete: 'cascade' }),
+			.references(() => patrolWithRemoved.id, { onDelete: 'cascade' }),
 		itemId: uuid('item_id')
 			.notNull()
 			.references(() => scoreItem.id, { onDelete: 'cascade' }),
@@ -572,7 +629,7 @@ export const conflict = pgTable(
 			.references(() => competition.id, { onDelete: 'cascade' }),
 		patrolId: uuid('patrol_id')
 			.notNull()
-			.references(() => patrol.id, { onDelete: 'cascade' }),
+			.references(() => patrolWithRemoved.id, { onDelete: 'cascade' }),
 		stationId: uuid('station_id')
 			.notNull()
 			.references(() => station.id, { onDelete: 'cascade' }),
@@ -607,7 +664,7 @@ export const scoreConflict = pgTable(
 			.references(() => competition.id, { onDelete: 'cascade' }),
 		patrolId: uuid('patrol_id')
 			.notNull()
-			.references(() => patrol.id, { onDelete: 'cascade' }),
+			.references(() => patrolWithRemoved.id, { onDelete: 'cascade' }),
 		itemId: uuid('item_id')
 			.notNull()
 			.references(() => scoreItem.id, { onDelete: 'cascade' }),
@@ -631,7 +688,7 @@ export const statusEvent = pgTable(
 		id: id(),
 		patrolId: uuid('patrol_id')
 			.notNull()
-			.references(() => patrol.id, { onDelete: 'cascade' }),
+			.references(() => patrolWithRemoved.id, { onDelete: 'cascade' }),
 		status: patrolStatus('status').notNull(),
 		deviceId: uuid('device_id'),
 		userId: uuid('user_id'),

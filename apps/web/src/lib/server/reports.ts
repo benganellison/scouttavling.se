@@ -116,9 +116,9 @@ class PatrolAtStation {
 	static async lock(tx: Tx, competitionId: string, patrolId: string, stationId: string): Promise<PatrolAtStation | null> {
 		await lockPatrol(tx, patrolId);
 		const [owner] = await tx
-			.select({ patrol: schema.patrol.competitionId, station: schema.station.competitionId })
+			.select({ patrol: schema.patrolWithRemoved.competitionId, station: schema.station.competitionId })
 			.from(schema.station)
-			.innerJoin(schema.patrol, eq(schema.patrol.id, patrolId))
+			.innerJoin(schema.patrolWithRemoved, eq(schema.patrolWithRemoved.id, patrolId))
 			.where(eq(schema.station.id, stationId))
 			.limit(1);
 		if (owner?.patrol !== competitionId || owner.station !== competitionId) return null;
@@ -473,7 +473,10 @@ export interface PhoneReportsInPack {
 
 /** For a volunteer's pack: its own reports, and the conflicts they are in. Others' reports only there, without comments. */
 export async function reportsOfPhone(deviceId: string, stationIds: string[]): Promise<PhoneReportsInPack> {
-	const own = await db.select().from(schema.report).where(eq(schema.report.deviceId, deviceId));
+	const own = await db
+		.select()
+		.from(schema.report)
+		.where(and(eq(schema.report.deviceId, deviceId), schema.ofPresentPatrol(schema.report)));
 	const key = (r: { patrolId: string; itemId: string }) => `${r.patrolId}|${r.itemId}`;
 	const contested = new Set<string>();
 	const conflicts: PackConflict[] = [];
@@ -481,7 +484,7 @@ export async function reportsOfPhone(deviceId: string, stationIds: string[]): Pr
 		const open = await db
 			.select({ competitionId: schema.conflict.competitionId, patrolId: schema.conflict.patrolId, stationId: schema.conflict.stationId })
 			.from(schema.conflict)
-			.where(and(inArray(schema.conflict.stationId, stationIds), eq(schema.conflict.status, 'open')))
+			.where(and(inArray(schema.conflict.stationId, stationIds), eq(schema.conflict.status, 'open'), schema.ofPresentPatrol(schema.conflict)))
 			.orderBy(asc(schema.conflict.createdAt));
 		const rows = await loadRows(db, [...new Set(open.map((c) => c.patrolId))], stationIds);
 		const name = open.length ? await namesOf(open[0].competitionId, []) : null;
@@ -773,7 +776,12 @@ async function openConflicts(competitionId: string, stationIds?: string[]): Prom
 		.select()
 		.from(schema.conflict)
 		.where(
-			and(eq(schema.conflict.competitionId, competitionId), eq(schema.conflict.status, 'open'), stationIds && inArray(schema.conflict.stationId, stationIds))
+			and(
+				eq(schema.conflict.competitionId, competitionId),
+				eq(schema.conflict.status, 'open'),
+				stationIds && inArray(schema.conflict.stationId, stationIds),
+				schema.ofPresentPatrol(schema.conflict)
+			)
 		)
 		.orderBy(asc(schema.conflict.createdAt));
 	const rows = await loadRows(db, [...new Set(open.map((c) => c.patrolId))], [...new Set(open.map((c) => c.stationId))]);
@@ -820,7 +828,7 @@ export async function openDecisions(competitionId: string, now = new Date()): Pr
 		db
 			.select({ id: schema.scoreConflict.id, createdAt: schema.scoreConflict.createdAt })
 			.from(schema.scoreConflict)
-			.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open')))
+			.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open'), schema.ofPresentPatrol(schema.scoreConflict)))
 	]);
 	const conflicts = open.map(({ c, items }) => ({
 		id: c.id,
@@ -1014,7 +1022,7 @@ export async function reportedByOthers(deviceId: string, itemIds: string[]): Pro
 			others: sql<boolean>`bool_or(${schema.report.state} = 'active' and ${schema.report.deviceId} <> ${deviceId})`
 		})
 		.from(schema.report)
-		.where(inArray(schema.report.itemId, itemIds))
+		.where(and(inArray(schema.report.itemId, itemIds), schema.ofPresentPatrol(schema.report)))
 		.groupBy(schema.report.patrolId, schema.report.itemId);
 	return new Map(rows.map((r) => [`${r.patrolId}|${r.itemId}`, r.others]));
 }
@@ -1023,7 +1031,7 @@ export async function listParked(competitionId: string): Promise<ParkedView[]> {
 	const open = await db
 		.select()
 		.from(schema.scoreConflict)
-		.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open')))
+		.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open'), schema.ofPresentPatrol(schema.scoreConflict)))
 		.orderBy(asc(schema.scoreConflict.createdAt));
 	if (!open.length) return [];
 	const stations = await loadStations(competitionId);

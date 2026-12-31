@@ -57,9 +57,11 @@ export const actions = {
 				if (p.lockedStationId) continue;
 				const stationId = assignment.get(p.id) ?? null;
 				await tx
-					.update(schema.patrol)
+					.update(schema.patrolWithRemoved)
 					.set({ startStationId: stationId })
-					.where(and(eq(schema.patrol.id, p.id), eq(schema.patrol.competitionId, comp.id), eq(schema.patrol.startLocked, false)));
+					.where(
+						and(eq(schema.patrolWithRemoved.id, p.id), eq(schema.patrolWithRemoved.competitionId, comp.id), eq(schema.patrolWithRemoved.startLocked, false))
+					);
 				await recordChange(tx, comp.id, 'patrol', p.id);
 				saved++;
 			}

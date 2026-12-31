@@ -92,7 +92,10 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 			.insert(schema.scoreItem)
 			.values({ stationId: s1, sort: 1, name: 'Knopar', mode: 'RANGE', min: 0, max: 20, styleEnabled: false })
 			.returning();
-		[{ id: patrolId }] = await db.insert(schema.patrol).values({ competitionId: comp.id, number: 7, name: 'Testarna', status: 'active' }).returning();
+		[{ id: patrolId }] = await db
+			.insert(schema.patrolWithRemoved)
+			.values({ competitionId: comp.id, number: 7, name: 'Testarna', status: 'active' })
+			.returning();
 		await db.transaction(async (tx) => {
 			await rotateInvite(tx, comp, s1);
 			await rotateInvite(tx, comp, s1, { lead: true });
@@ -212,7 +215,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 	});
 
 	it('HQ saves the points a lead gave: said to be saved, and shown in the history', async () => {
-		const [{ id }] = await db.insert(schema.patrol).values({ competitionId: comp.id, number: 8, name: 'Åttan', status: 'active' }).returning();
+		const [{ id }] = await db.insert(schema.patrolWithRemoved).values({ competitionId: comp.id, number: 8, name: 'Åttan', status: 'active' }).returning();
 		const at = { competitionId: comp.id, patrolId: id, itemId };
 		await submitReport({ ...at, deviceId: anna, raw: { value: 8, style: null } });
 		await correctScore({ ...at, raw: { value: 6, style: null }, baseVersion: 1, by: { kind: 'lead', deviceId: lea } });

@@ -14,16 +14,16 @@ export const load: PageServerLoad = async ({ params, setHeaders, getClientAddres
 	if (!code) return { patrol: null };
 	const [row] = await db
 		.select({
-			number: schema.patrol.number,
-			name: schema.patrol.name,
+			number: schema.patrolWithRemoved.number,
+			name: schema.patrolWithRemoved.name,
 			comp: schema.competition.name,
 			slug: schema.competition.slug,
 			key: schema.competition.patrolCodeKey,
 			suspendedAt: schema.competition.suspendedAt
 		})
-		.from(schema.patrol)
-		.innerJoin(schema.competition, eq(schema.competition.id, schema.patrol.competitionId))
-		.where(and(eq(schema.competition.slug, code.comp), eq(schema.patrol.number, code.nr)))
+		.from(schema.patrolWithRemoved)
+		.innerJoin(schema.competition, eq(schema.competition.id, schema.patrolWithRemoved.competitionId))
+		.where(and(eq(schema.competition.slug, code.comp), eq(schema.patrolWithRemoved.number, code.nr)))
 		.limit(1);
 	if (!row || !(await verifyPatrolCode(row.key, code))) return { patrol: null };
 	refuseIfSuspended(row);

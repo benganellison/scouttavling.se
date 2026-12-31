@@ -58,7 +58,8 @@ export const actions = {
 		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const p = await findPatrol(comp.id, event.params.nr);
 		await db.transaction(async (tx) => {
-			await tx.delete(schema.patrol).where(eq(schema.patrol.id, p.id));
+			// eslint-disable-next-line no-restricted-syntax -- the removal itself comes in the next commit
+			await tx.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, p.id));
 			await recordChange(tx, comp.id, 'patrol', p.id);
 		});
 		redirect(303, `/admin/${comp.slug}/patrols`);

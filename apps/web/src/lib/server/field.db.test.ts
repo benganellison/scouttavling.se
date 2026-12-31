@@ -85,7 +85,7 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 			.returning();
 		secondItem = second.id;
 		const patrols = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ competitionId: compId, number: 100 + n, name: `Patrull ${n}`, troop: 'Testkåren' })))
 			.returning();
 		patrolIds.push(...patrols.map((p) => p.id));

@@ -10,7 +10,7 @@ import { takesSpot } from '@scouttavling/domain';
 import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
-import { patrolColumns } from './contact.ts';
+import { patrolColumnsWithRemoved } from './contact.ts';
 import { createPatrol, lockForNewPatrols, updatePatrol } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
@@ -137,10 +137,10 @@ export async function registerPatrol(compId: string, data: RegistrationData): Pr
 async function byHash(column: 'manageTokenHash' | 'followTokenHash', token: string) {
 	if (!TOKEN_RE.test(token)) return null;
 	const [row] = await db
-		.select({ patrol: patrolColumns, comp: schema.competition })
-		.from(schema.patrol)
-		.innerJoin(schema.competition, eq(schema.competition.id, schema.patrol.competitionId))
-		.where(eq(schema.patrol[column], await sha256(token)))
+		.select({ patrol: patrolColumnsWithRemoved, comp: schema.competition })
+		.from(schema.patrolWithRemoved)
+		.innerJoin(schema.competition, eq(schema.competition.id, schema.patrolWithRemoved.competitionId))
+		.where(eq(schema.patrolWithRemoved[column], await sha256(token)))
 		.limit(1);
 	return row ?? null;
 }

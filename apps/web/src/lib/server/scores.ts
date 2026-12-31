@@ -80,9 +80,9 @@ export interface NewScore {
 async function applyStatusRules(tx: Tx, w: ScoreTarget, by: Actor) {
 	const { item } = w;
 	const [p] = await tx
-		.select({ id: schema.patrol.id, status: schema.patrol.status })
-		.from(schema.patrol)
-		.where(eq(schema.patrol.id, w.patrolId))
+		.select({ id: schema.patrolWithRemoved.id, status: schema.patrolWithRemoved.status })
+		.from(schema.patrolWithRemoved)
+		.where(eq(schema.patrolWithRemoved.id, w.patrolId))
 		.for('update')
 		.limit(1);
 	if (!p || p.status === 'resigned' || p.status === 'finished') return;
@@ -153,12 +153,16 @@ async function applyStatusRules(tx: Tx, w: ScoreTarget, by: Actor) {
  * so the two can never deadlock.
  */
 export async function lockPatrol(tx: Tx, patrolId: string) {
-	await tx.select({ id: schema.patrol.id }).from(schema.patrol).where(eq(schema.patrol.id, patrolId)).for('update').limit(1);
+	await tx.select({ id: schema.patrolWithRemoved.id }).from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, patrolId)).for('update').limit(1);
 }
 
 /** Applies statusAfterUndo (packages/domain) after a report is voided. */
 async function statusAfterVoid(tx: Tx, w: ScoreTarget, by: Actor) {
-	const [p] = await tx.select({ id: schema.patrol.id, status: schema.patrol.status }).from(schema.patrol).where(eq(schema.patrol.id, w.patrolId)).limit(1);
+	const [p] = await tx
+		.select({ id: schema.patrolWithRemoved.id, status: schema.patrolWithRemoved.status })
+		.from(schema.patrolWithRemoved)
+		.where(eq(schema.patrolWithRemoved.id, w.patrolId))
+		.limit(1);
 	if (!p || (p.status !== 'camp' && p.status !== 'finished')) return; // nothing to undo: skip the queries
 	const [voided] = await tx
 		.select({ role: schema.station.role, mode: schema.scoreItem.mode })
