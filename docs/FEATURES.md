@@ -2,7 +2,7 @@
 
 What scouttavling.se does, feature by feature, with videos and pictures. All data is invented. The names of the features are in Swedish, as in the app. Terms: [GLOSSARY.md](../GLOSSARY.md).
 
-- **Före tävlingen:** [Anmälan](#anmälan) · [Importera patruller](#importera-patruller) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
+- **Före tävlingen:** [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
 - **Tävlingsdagen:** [Poäng på kontrollen](#poäng-på-kontrollen-även-utan-täckning) · [Mål](#mål-med-flera-delar) · [Olika rapporter](#när-två-rapporter-skiljer-sig) · [Kontrollansvarig](#kontrollansvarig) · [Ledningscentralen](#ledningscentralen-live) · [Följ patrullen](#följ-patrullen-och-liveresultat)
 - **Efter tävlingen:** [Prisutdelning](#prisutdelning-på-storbild) · [Statistik](#statistik) · [Skapa nästa år](#skapa-nästa-år) · [Ta bort personuppgifter](#ta-bort-personuppgifter)
 
@@ -13,6 +13,14 @@ What scouttavling.se does, feature by feature, with videos and pictures. All dat
 A patrol registers in three steps, without an account. No personnummer or birth dates are asked for. The contact gets a link for changing the registration, and a patrol pass with a QR code.
 
 <img src="media/features/anmalan.png" width="260" alt="Anmälan i mobilen, steg 2 av 3: för- och efternamn på scouterna i patrullen.">
+
+### Patrulledare
+
+Every patrol that registers chooses a patrol leader among its scouts. The leader can also be the contact, with one tick instead of the name a second time. If the scout's name is corrected, the contact's name follows. If the leader leaves the patrol, another scout must take over before the change can be saved.
+
+VIDEO-LINK-PATROL-LEADER
+
+In an import the patrol leader can be a column of its own. Organisers can save a patrol without a leader, and see that one is missing.
 
 ### Importera patruller
 
