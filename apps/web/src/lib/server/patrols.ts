@@ -22,6 +22,7 @@ import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { MAX_MEMBERS } from '../registration/rules.ts';
+import type { RemovedVia } from '../removedVia.ts';
 import { writeAudit, type Actor } from './audit.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
@@ -81,7 +82,7 @@ export class PatrolGone extends Error {
 
 /** Who saves or removes, and which way in. Kept on the members a save removes, and on a patrol that is removed. */
 export interface SavedBy {
-	via: NonNullable<typeof schema.patrolWithRemoved.$inferSelect.removedVia>;
+	via: RemovedVia;
 	/** Null for the manage link and registration: a contact has no account. */
 	userId: string | null;
 }
@@ -483,7 +484,7 @@ const sentAbout = (patrolId: string) => {
 
 /**
  * Deletes a removed patrol for good, with everything about it, also what phones sent (their comments are in
- * the command log). Only its number stays, so that nobody else gets it. Owners only: the caller checks that.
+ * the command log). Its number is retired (`retiredPatrolNumber`). Owners only: the caller checks that.
  */
 export async function deletePatrolForever(tx: Tx, competitionId: string, id: string, by: Actor): Promise<DeletedForever> {
 	const comp = await lockCompetition(tx, competitionId);

@@ -9,6 +9,7 @@ import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { checkField, formInput, parseForm } from '#lib/server/forms.ts';
 import { deleteMemberForever, deletePatrolForever, isRemoved, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
+import { listed } from '#lib/words.ts';
 import type { RemovalAnswer, Undo } from '#lib/ui/patrols/removal.ts';
 
 /**
@@ -123,8 +124,6 @@ async function hasLeader(patrolId: string) {
 		.where(and(eq(schema.member.patrolId, patrolId), eq(schema.member.isLeader, true)));
 	return rows.length > 0;
 }
-
-const listed = (names: string[]) => new Intl.ListFormat('sv').format(names);
 
 /**
  * What the patrol list can offer to undo, from its address right after a removal: `?removed=<patrol>` or

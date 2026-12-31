@@ -3,7 +3,8 @@
 	import { enhance } from '$app/forms';
 	import RemovalNotice from '#lib/ui/patrols/RemovalNotice.svelte';
 	import StatusPill from '#lib/ui/patrols/StatusPill.svelte';
-	import { counted, removedText } from '#lib/ui/patrols/removal.ts';
+	import { KEPT_UNTIL, removedText } from '#lib/ui/patrols/removal.ts';
+	import { counted, listed } from '#lib/words.ts';
 	import { fullName } from '#lib/patrolLeader.ts';
 
 	let { data, form } = $props();
@@ -13,9 +14,8 @@
 	let deleting = $state('');
 	type Patrol = (typeof data.patrols)[number];
 
-	const and = (parts: string[]) => new Intl.ListFormat('sv').format(parts);
 	const contents = (p: Patrol) =>
-		and([
+		listed([
 			counted(p.members.length, 'medlem', 'medlemmar'),
 			'kontaktpersonens uppgifter',
 			counted(p.scores, 'registrerad poäng', 'registrerade poäng'),
@@ -28,13 +28,13 @@
 {#snippet restore(action: string, id: string, name: string)}
 	<form method="POST" action="?/{action}" use:enhance>
 		<input type="hidden" name="id" value={id} />
-		<button class="btn btn-sm" aria-label="Återställ {name}">Återställ</button>
+		<button class="btn" aria-label="Återställ {name}">Återställ</button>
 	</form>
 {/snippet}
 
 {#snippet askDelete(id: string, name: string)}
 	{#if data.mayDelete && deleting !== id}
-		<button type="button" class="btn btn-ghost btn-sm" onclick={() => (deleting = id)} aria-label="Radera {name} permanent">Radera permanent…</button>
+		<button type="button" class="btn btn-ghost" onclick={() => (deleting = id)} aria-label="Radera {name} permanent">Radera permanent…</button>
 	{/if}
 {/snippet}
 
@@ -53,9 +53,9 @@
 					}}
 			>
 				<input type="hidden" name="id" value={id} />
-				<button class="btn btn-sm btn-danger">Ja, radera permanent</button>
+				<button class="btn btn-danger">Ja, radera permanent</button>
 				<!-- svelte-ignore a11y_autofocus -->
-				<button type="button" class="btn btn-ghost btn-sm" autofocus onclick={() => (deleting = '')}>Avbryt</button>
+				<button type="button" class="btn btn-ghost" autofocus onclick={() => (deleting = '')}>Avbryt</button>
 			</form>
 		</div>
 	{/if}
@@ -70,7 +70,7 @@
 			{#if data.closed && data.patrols.length}<p>Tävlingen är avslutad. Att återställa en patrull ändrar slutresultatet.</p>{/if}
 			{#if data.patrols.length || data.members.length}
 				<p data-testid="kept-until">
-					Uppgifterna finns kvar tills en ägare tar bort tävlingens personuppgifter. Det görs för hand efter tävlingen.
+					{KEPT_UNTIL}
 					{#if data.mayDelete}Har någon bett om att bli raderad tidigare? Använd Radera permanent.{/if}
 				</p>
 			{/if}

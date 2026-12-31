@@ -115,7 +115,7 @@ const retireLinks = (tx: Tx, competitionId: string) =>
 		where p.competition_id = ${competitionId} and l.hash is not null
 		on conflict do nothing`);
 
-/** Nobody gets the number of a patrol that is deleted, as with permanent deletion of one (patrols.ts). */
+/** Retires the numbers of the patrols that are deleted (ADR-0016). */
 const retireNumbers = (tx: Tx, competitionId: string) =>
 	tx.execute(sql`
 		insert into ${s.retiredPatrolNumber} (competition_id, number)
