@@ -50,7 +50,8 @@ const clips = [
 	{ out: '07-kontrollansvarig.mp4', budget: 700_000 },
 	{ out: '08-rollen-och-larmet.mp4', budget: 700_000 },
 	// Longer than the others: registration, manage link and import in one story.
-	{ out: '09-patrulledare.mp4', budget: 1_250_000 }
+	{ out: '09-patrulledare.mp4', budget: 1_250_000 },
+	{ out: '10-ta-bort-och-aterstall.mp4', budget: 1_250_000 }
 ];
 const ONLY = process.env.ONLY?.split(',');
 const wanted = (n: number) => !ONLY || ONLY.includes(clips[n - 1].out.slice(0, 2));
@@ -65,7 +66,8 @@ const titles = [
 	['När två rapporter skiljer sig', 'Båda får veta det, och inget skrivs över'],
 	['Kontrollansvarig avgör', 'Konflikten löses på plats, och ledningen ser det'],
 	['Rollen och larmet', 'Ledningen larmas bara när det behövs'],
-	['Patrulledaren', 'Väljs bland scouterna, och kan vara kontaktperson']
+	['Patrulledaren', 'Väljs bland scouterna, och kan vara kontaktperson'],
+	['Ta bort och återställ', 'Ett misstag går att rätta, och poängen finns kvar']
 ];
 const CARD_SECONDS = 1.5;
 
@@ -117,6 +119,7 @@ const sizes: [number, number][] = [
 	[2 * 390, PHONE_H],
 	[1350 + 390, PHONE_H],
 	[1280, 810],
+	[1350 + 390, PHONE_H],
 	[1350 + 390, PHONE_H]
 ];
 {
@@ -239,11 +242,12 @@ for (const [name, clip] of [
 	encode([rawVideo(name)], `[0:v]${f}[body]`, clip.out, clip.budget);
 }
 
-// 2, 7 and 9: HQ (scaled to phone height) and phone side by side, each with its own caption band
+// 2, 7, 9 and 10: HQ (scaled to phone height) and phone side by side, each with its own caption band
 for (const [hqName, phName, clip] of [
 	['demo-02-hq', 'demo-02-phone', clips[1]],
 	['demo-07-hq', 'demo-07-lea', clips[6]],
-	['demo-09-hq', 'demo-09-phone', clips[8]]
+	['demo-09-hq', 'demo-09-phone', clips[8]],
+	['demo-10-hq', 'demo-10-phone', clips[9]]
 ] as const) {
 	if (!wanted(clips.indexOf(clip) + 1)) continue;
 	const hqW = 1350;

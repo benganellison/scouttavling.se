@@ -2,7 +2,7 @@
 
 What scouttavling.se does, feature by feature, with videos and pictures. All data is invented. The names of the features are in Swedish, as in the app. Terms: [GLOSSARY.md](../GLOSSARY.md).
 
-- **Före tävlingen:** [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
+- **Före tävlingen:** [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Ta bort och återställ](#ta-bort-och-återställ) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
 - **Tävlingsdagen:** [Poäng på kontrollen](#poäng-på-kontrollen-även-utan-täckning) · [Mål](#mål-med-flera-delar) · [Olika rapporter](#när-två-rapporter-skiljer-sig) · [Kontrollansvarig](#kontrollansvarig) · [Ledningscentralen](#ledningscentralen-live) · [Följ patrullen](#följ-patrullen-och-liveresultat)
 - **Efter tävlingen:** [Prisutdelning](#prisutdelning-på-storbild) · [Statistik](#statistik) · [Skapa nästa år](#skapa-nästa-år) · [Ta bort personuppgifter](#ta-bort-personuppgifter)
 
@@ -27,6 +27,14 @@ In an import the patrol leader can be a column of its own. Organisers can save a
 Patrols can be imported from a spreadsheet. It is read in the browser, and everything can be reviewed before it is saved. A file can be imported again without duplicates.
 
 <img src="media/features/importera.png" width="640" alt="Granskning av en import: vad som behöver tittas på till vänster och patrullerna till höger.">
+
+### Ta bort och återställ
+
+A patrol or scout that is removed by mistake can be restored, with its scores and reports. "Ångra" is offered right after the removal, and later everything is on the page Borttagna. A volunteer who reports a removed patrol is told, and the report counts if the patrol is restored.
+
+VIDEO-LINK-REMOVED-PATROLS
+
+The contact can remove a scout with the patrol's link, and an organiser can undo it. In an import, a row that matches a removed patrol asks whether to restore it or skip the row. Only owners can delete something permanently.
 
 ### Fördela start
 
@@ -114,7 +122,7 @@ Next year's competition starts from this year's stations, classes and settings, 
 
 ### Ta bort personuppgifter
 
-Removes names and contact details when the results are done. Scores and places stay the same.
+Removes names and contact details when the results are done, also of patrols and scouts that were removed before. Scores and places stay the same.
 
 <img src="media/features/ta-bort-personuppgifter.png" width="640" alt="Ta bort personuppgifter: vad som tas bort, vad som sparas och en bekräftelse.">
 
