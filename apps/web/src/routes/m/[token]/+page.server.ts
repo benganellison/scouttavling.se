@@ -105,6 +105,6 @@ export const actions = {
 		if (!v.ok) return fail(400, { errors: v.errors, values: raw });
 		const res = await updateRegistration(comp.id, patrol.id, v.data);
 		if (!res.ok) return fail(400, { errors: { leader: LEADER_MISSING }, values: raw });
-		return { saved: true, checkPhone: res.checkPhone };
+		return { saved: true, check: res.check };
 	}
 };

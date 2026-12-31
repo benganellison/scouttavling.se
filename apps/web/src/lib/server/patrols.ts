@@ -13,7 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PatrolStatusValue } from '@scouttavling/domain';
 import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
-import { fullName, memberNamed, sameName } from '../patrolLeader.ts';
+import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
 import { setPatrolStatus } from './patrolStatus.ts';
@@ -182,29 +182,18 @@ async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues) {
 
 /**
  * Makes `wanted` the patrol's members, and returns their ids in the same order. A member who remains
- * (same id, otherwise same name) keeps their row, and their kår when it isn't mentioned.
+ * (`matchMembers`) keeps their row, and their kår when it isn't mentioned.
  */
 async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[]): Promise<string[]> {
-	const left = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
-	const key = (s: string) => s.trim().toLowerCase();
-	const sameMember = (a: MemberValues, b: MemberValues) => key(a.firstName) === key(b.firstName) && key(a.lastName) === key(b.lastName);
-	const take = (i: number) => (i < 0 ? undefined : left.splice(i, 1)[0]);
-	// The id first: names change. Then name and kår: two members can have the same name.
-	const byId = wanted.map((m) => take(m.id ? left.findIndex((o) => o.id === m.id) : -1));
-	const exact = wanted.map((m, i) => byId[i] ?? take(left.findIndex((o) => sameMember(o, m) && o.troopText === m.troopText)));
-	const kept = wanted.map((m, i) => exact[i] ?? take(left.findIndex((o) => sameMember(o, m))));
-
-	if (left.length)
-		await tx.delete(schema.member).where(
-			inArray(
-				schema.member.id,
-				left.map((m) => m.id)
-			)
-		);
+	const stored = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
+	const matched = matchMembers(wanted, stored);
+	const kept = new Set(matched.map((m) => m.old?.id));
+	const gone = stored.filter((m) => !kept.has(m.id)).map((m) => m.id);
+	if (gone.length) await tx.delete(schema.member).where(inArray(schema.member.id, gone));
 	const added: (typeof schema.member.$inferInsert)[] = [];
 	const ids: string[] = [];
-	for (const [i, { firstName, lastName, troopText }] of wanted.entries()) {
-		const old = kept[i];
+	for (const [i, { old, firstName, lastName }] of matched.entries()) {
+		const { troopText } = wanted[i];
 		ids.push(old?.id ?? randomUUID());
 		if (!old) added.push({ id: ids[i], patrolId, firstName, lastName, troopText });
 		else if (old.firstName !== firstName || old.lastName !== lastName || (troopText !== undefined && old.troopText !== troopText))

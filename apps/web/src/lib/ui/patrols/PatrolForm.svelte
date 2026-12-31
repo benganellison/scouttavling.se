@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { fullName } from '#lib/patrolLeader.ts';
+	import { blankMember, leaderIn } from '#lib/patrolLeader.ts';
+	import LeaderRadio from './LeaderRadio.svelte';
 	import SameAsLeader from './SameAsLeader.svelte';
 	import { PATROL_STATUS_LABEL, STATUS_ORDER, type PatrolFormData } from './labels.ts';
 
@@ -23,17 +24,14 @@
 	let members = $state<PatrolFormData['members']>(initial.members.length ? initial.members.map((m) => ({ ...m })) : [blank()]);
 	// svelte-ignore state_referenced_locally
 	let contactIsLeader = $state(initial.contactIsLeader);
-	const leader = $derived(fullName(members.find((m) => m.isLeader) ?? blank()));
+	const leader = $derived(leaderIn(members));
 	let submitting = $state(false);
 
 	function blank(): PatrolFormData['members'][number] {
-		return { firstName: '', lastName: '', troopText: '', isLeader: false };
+		return { ...blankMember(), troopText: '' };
 	}
 	function addMember() {
 		members.push(blank());
-	}
-	function lead(i: number) {
-		for (const [j, m] of members.entries()) m.isLeader = j === i;
 	}
 	function removeMember(i: number) {
 		members.splice(i, 1);
@@ -191,17 +189,7 @@
 						<label for="mt{i}" class:sr-only={i > 0}>Kår</label>
 						<input id="mt{i}" name="memberTroop" type="text" bind:value={m.troopText} autocomplete="off" />
 					</div>
-					<label class="lead">
-						<input
-							type="radio"
-							name="leader"
-							value={i}
-							checked={m.isLeader}
-							onchange={() => lead(i)}
-							aria-label="Patrulledare: {fullName(m) || `medlem ${i + 1}`}"
-						/>
-						Patrulledare
-					</label>
+					<div class="lead"><LeaderRadio bind:members {i} noun="medlem" /></div>
 					<button type="button" class="btn btn-ghost btn-sm remove" onclick={() => removeMember(i)} aria-label="Ta bort medlem {i + 1}">
 						<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"
 							><path d="M6 6l12 12M18 6 6 18"></path></svg
@@ -299,18 +287,7 @@
 		}
 	}
 	.lead {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-height: var(--tap);
 		font-size: 14px;
-		font-weight: 700;
-		cursor: pointer;
-	}
-	.lead input {
-		width: 22px;
-		height: 22px;
-		accent-color: var(--brand);
 	}
 	.missing {
 		margin: 0;

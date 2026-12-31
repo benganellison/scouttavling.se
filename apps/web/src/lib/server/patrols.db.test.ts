@@ -338,27 +338,48 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			expect(await membersOf(id)).toHaveLength(2);
 		});
 
-		it('another one who also becomes the contact: the phone number needs a look, unless it was changed too', async () => {
+		it("another one who also becomes the contact: the former contact's ScoutID is let go, and what is left of theirs needs a look", async () => {
 			const { id, alva, bo } = await registered();
-			expect(await updateRegistration(comp.id, id, { ...contact, members: [{ id: bo.id, ...leading('Bo') }] })).toEqual({ ok: true, checkPhone: true });
-			expect(await read(id)).toMatchObject({ leaderName: 'Bo Påhittad', contactName: 'Bo Påhittad' });
-			const back = { ...contact, contactPhone: '070-9998877', members: [leading(alva.firstName), { id: bo.id, ...following('Bo') }] };
-			expect(await updateRegistration(comp.id, id, back)).toEqual({ ok: true, checkPhone: false });
+			await update(id, { contactMemberNo: '3900101' });
+			const members = [{ id: bo.id, ...leading('Bo') }];
+			expect(await updateRegistration(comp.id, id, { ...contact, members })).toEqual({ ok: true, check: ['phone', 'email'] });
+			expect(await read(id)).toMatchObject({ leaderName: 'Bo Påhittad', contactName: 'Bo Påhittad', contactMemberNo: null });
+			// Back again, with new details in the same save: only what stays the same needs a look.
+			const back = [leading(alva.firstName), { id: bo.id, ...following('Bo') }];
+			expect(await updateRegistration(comp.id, id, { ...contact, contactPhone: '070-9998877', members: back })).toEqual({ ok: true, check: ['email'] });
+			const alvaNow = (await membersOf(id))[0];
+			const both = { ...contact, contactPhone: '070-1112233', contactEmail: 'bo@example.org' };
+			const again = [
+				{ id: alvaNow.id, ...following('Alva') },
+				{ id: bo.id, ...leading('Bo') }
+			];
+			expect(await updateRegistration(comp.id, id, { ...both, members: again })).toEqual({ ok: true, check: [] });
+		});
+
+		it('another one who is not the contact: the contact and their ScoutID stay', async () => {
+			const { id, alva, bo } = await registered();
+			await update(id, { contactIsLeader: false, contactName: 'Kim Testsson', contactMemberNo: '3900101' });
+			const members = [
+				{ id: alva.id, ...following('Alva') },
+				{ id: bo.id, ...leading('Bo') }
+			];
+			const res = await updateRegistration(comp.id, id, { ...contact, contactIsLeader: false, contactName: 'Kim Testsson', members });
+			expect(res).toEqual({ ok: true, check: [] });
+			expect(await read(id)).toMatchObject({ leaderName: 'Bo Påhittad', contactName: 'Kim Testsson', contactMemberNo: '3900101' });
 		});
 
 		it('a new name for the leader is no new contact', async () => {
 			const { id, alva } = await registered();
-			expect(await updateRegistration(comp.id, id, { ...contact, members: [{ id: alva.id, ...leading('Alva', 'Eklund') }] })).toEqual({
-				ok: true,
-				checkPhone: false
-			});
-			expect((await read(id)).contactName).toBe('Alva Eklund');
+			await update(id, { contactMemberNo: '3900101' });
+			const members = [{ id: alva.id, ...leading('Alva', 'Eklund') }];
+			expect(await updateRegistration(comp.id, id, { ...contact, members })).toEqual({ ok: true, check: [] });
+			expect(await read(id)).toMatchObject({ contactName: 'Alva Eklund', contactMemberNo: '3900101' });
 		});
 
 		it('a patrol that never had one can still be changed without choosing', async () => {
 			const { id } = await create({ name: 'Ekorrarna', contactName: 'Kim Testsson', members: [scout('Alva')] });
 			const res = await updateRegistration(comp.id, id, { ...contact, contactIsLeader: false, contactName: 'Kim Testsson', members: [following('Alva')] });
-			expect(res).toEqual({ ok: true, checkPhone: false });
+			expect(res).toEqual({ ok: true, check: [] });
 			expect(await read(id)).toMatchObject({ leaderName: null, contactPhone: '070-1112233' });
 		});
 	});

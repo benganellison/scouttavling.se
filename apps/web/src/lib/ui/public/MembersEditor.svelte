@@ -1,24 +1,21 @@
 <script lang="ts">
 	import { MAX_MEMBERS, type RawMember } from '#lib/registration/rules.ts';
-	import { fullName } from '#lib/patrolLeader.ts';
+	import { blankMember } from '#lib/patrolLeader.ts';
+	import LeaderRadio from '#lib/ui/patrols/LeaderRadio.svelte';
 
 	/**
 	 * Member rows (first + last name only), one of them marked as patrol leader. Posts repeated
 	 * `memberId` / `firstName` / `lastName` fields, and `leader`: the marked row's place in the list.
 	 */
 	let { members = $bindable(), errors = {} }: { members: RawMember[]; errors?: Record<string, string> } = $props();
-	const blank = (): RawMember => ({ firstName: '', lastName: '', isLeader: false });
 
 	function add() {
-		if (members.length < MAX_MEMBERS) members.push(blank());
+		if (members.length < MAX_MEMBERS) members.push(blankMember());
 		queueMicrotask(() => document.getElementById(`m-first-${members.length - 1}`)?.focus());
 	}
 	function remove(i: number) {
 		members.splice(i, 1);
-		if (members.length === 0) members.push(blank());
-	}
-	function lead(i: number) {
-		for (const [j, m] of members.entries()) m.isLeader = j === i;
+		if (members.length === 0) members.push(blankMember());
 	}
 </script>
 
@@ -54,18 +51,7 @@
 					/>
 				</div>
 				{#if err}<span class="error-text" id="m-err-{i}">{err}</span>{/if}
-				<label class="lead" class:on={m.isLeader}>
-					<input
-						type="radio"
-						name="leader"
-						value={i}
-						checked={m.isLeader}
-						onchange={() => lead(i)}
-						aria-label="Patrulledare: {fullName(m) || `scout ${i + 1}`}"
-						aria-describedby={errors.leader ? 'm-err-leader' : undefined}
-					/>
-					Patrulledare
-				</label>
+				<div class="lead"><LeaderRadio bind:members {i} noun="scout" describedby={errors.leader ? 'm-err-leader' : undefined} /></div>
 			</div>
 			<button type="button" class="btn btn-ghost rm" onclick={() => remove(i)} aria-label="Ta bort scout {i + 1}{m.firstName ? ` (${m.firstName})` : ''}">
 				<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"
@@ -122,23 +108,6 @@
 	.lead {
 		grid-column: 1 / -1;
 		justify-self: start;
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		min-height: var(--tap);
-		padding-right: 10px;
-		color: var(--ink-2);
-		font-weight: 600;
-		cursor: pointer;
-	}
-	.lead.on {
-		color: var(--ink);
-		font-weight: 800;
-	}
-	.lead input {
-		width: 22px;
-		height: 22px;
-		accent-color: var(--brand);
 	}
 	.rm {
 		flex: none;

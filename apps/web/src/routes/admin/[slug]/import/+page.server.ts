@@ -13,7 +13,13 @@ export async function load(event) {
 		loadTracks(comp.id),
 		loadPatrols(comp.id),
 		db
-			.select({ patrolId: schema.member.patrolId, firstName: schema.member.firstName, lastName: schema.member.lastName })
+			.select({
+				patrolId: schema.member.patrolId,
+				firstName: schema.member.firstName,
+				lastName: schema.member.lastName,
+				troopText: schema.member.troopText,
+				isLeader: schema.member.isLeader
+			})
 			.from(schema.member)
 			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.member.patrolId))
 			.where(eq(schema.patrol.competitionId, comp.id))
@@ -29,8 +35,7 @@ export async function load(event) {
 			troop: p.troop,
 			contactMemberNo: p.contactMemberNo,
 			contactIsLeader: p.contactIsLeader,
-			leaderName: p.leaderName,
-			members: (membersOf.get(p.id) ?? []).map(({ firstName, lastName }) => ({ firstName, lastName }))
+			members: (membersOf.get(p.id) ?? []).map(({ patrolId: _, ...m }) => m)
 		}))
 	};
 }

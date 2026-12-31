@@ -533,7 +533,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 					incoming: { points: 6, deviceName: 'Volontär Påhittad' },
 					kind: 'quarantine'
 				}),
-			exported: { parkedReports: [{ patrol: 101, incoming: { points: 6, deviceName: 'Volontär Påhittad' } }] }
+			exported: { conflictAndQuarantineReports: [{ patrol: 101, incoming: { points: 6, deviceName: 'Volontär Påhittad' } }] }
 		},
 		'who decided a conflict': {
 			add: (b) =>

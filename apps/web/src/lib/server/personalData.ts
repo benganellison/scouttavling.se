@@ -239,7 +239,7 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		},
 		context: { patrolId: shown('patrol', 'patrol'), itemId: shown('', 'item'), kind: shown('kind'), createdAt: shown('at') },
 		keeps: ['id', 'competitionId', 'status'],
-		section: 'parkedReports',
+		section: 'conflictAndQuarantineReports',
 		order: s.scoreConflict.createdAt
 	}),
 	// Who reported what, with the comment. The score that counted is in `score`.

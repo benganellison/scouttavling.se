@@ -8,7 +8,8 @@ import {
 	validateManage,
 	validateRegistration,
 	windowText,
-	type WindowInput
+	type WindowInput,
+	contactNotice
 } from './rules.ts';
 import { RateLimiter } from '../server/rateLimit.ts';
 
@@ -200,4 +201,13 @@ describe('RateLimiter', () => {
 		expect(l.hit('5.6.7.8', 2000)).toBe(true);
 		expect(l.hit('1.2.3.4', 1000 + 3600_000 + 1)).toBe(true);
 	});
+});
+
+it("a new contact is told what is still the former contact's", () => {
+	const said = (left: Parameters<typeof contactNotice>[1]) => contactNotice('Noah Lind', left);
+	expect(said(['phone', 'email'])).toBe(
+		'Kontaktpersonen är nu Noah Lind. Mobilnumret och e-postadressen är kvar från den förra kontaktpersonen. Kontrollera att de stämmer.'
+	);
+	expect(said(['phone'])).toContain('Mobilnumret är kvar från den förra kontaktpersonen. Kontrollera att det stämmer.');
+	expect(said(['email'])).toContain('E-postadressen är kvar från den förra kontaktpersonen. Kontrollera att den stämmer.');
 });

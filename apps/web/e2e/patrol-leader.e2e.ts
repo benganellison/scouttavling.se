@@ -120,7 +120,7 @@ test("a new name for the patrol leader is the contact's new name everywhere", as
 	await expect(page.getByTestId('contact-is-leader')).toHaveText('Alva Eklund är kontaktperson.');
 	await page.getByRole('button', { name: 'Spara ändringar' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
-	await expect(page.getByTestId('check-phone')).toHaveCount(0);
+	await expect(page.getByTestId('check-contact')).toHaveCount(0);
 	await contactIs('Alva Eklund');
 });
 
@@ -134,10 +134,18 @@ test('the patrol leader can only leave when another scout takes over, who become
 	await contactIs('Alva Eklund');
 
 	await page.getByRole('radio', { name: 'Patrulledare: Noah Lind' }).check();
-	await expect(page.getByTestId('check-phone')).toHaveText('Kontaktpersonen är nu Noah Lind. Kontrollera att mobilnumret stämmer.');
+	const notice = page.getByTestId('check-contact');
+	await expect(notice).toHaveText(
+		'Kontaktpersonen är nu Noah Lind. Mobilnumret och e-postadressen är kvar från den förra kontaktpersonen. Kontrollera att de stämmer.'
+	);
+	await page.getByLabel('Mobilnummer').fill('070-999 88 77');
+	const email = 'Kontaktpersonen är nu Noah Lind. E-postadressen är kvar från den förra kontaktpersonen. Kontrollera att den stämmer.';
+	await expect(notice).toHaveText(email);
+	await sql`update patrol set contact_member_no = '3900101' where name = ${PATROL}`;
 	await page.getByRole('button', { name: 'Spara ändringar' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
-	await expect(page.getByTestId('check-phone')).toBeVisible();
+	await expect(notice).toHaveText(email);
+	expect((await sql`select contact_member_no from patrol where name = ${PATROL}`)[0].contact_member_no).toBeNull();
 	await page.screenshot({ path: 'e2e/screenshots/leader-manage.png', fullPage: true });
 	await contactIs('Noah Lind');
 	// A scout added and renamed without reloading in between is one and the same.
@@ -227,6 +235,14 @@ test('import: the review step says who leads, when the column is missing and whe
 	await expect(notice).toContainText('1 patrull importeras utan patrulledare');
 	await expect(row(a)).toContainText('Bo Påhittad (behålls)');
 	await commit();
+
+	// The contact is the leader, and the file's members don't have them.
+	await sql`update patrol set contact_is_leader = true, contact_name = null where name = ${a}`;
+	await review('Patrullnamn;Kår;Medlemmar', [`${a};Testkåren;"Alva Påhittad"`, `${b};Testkåren;"Cleo Påhittad"`]);
+	await expect(notice).toContainText(`Dagens patrulledare finns inte med i filens medlemslista: ${a}.`);
+	await expect(hq.getByTestId('import-contact-gone')).toContainText(`Kontaktpersonens namn försvinner för ${a}`);
+	await expect(row(a).getByText('Saknas')).toHaveCount(2); // leader and contact
+	await hq.screenshot({ path: 'e2e/screenshots/leader-import-contact.png', fullPage: true });
 	const leaders =
 		await sql`select p.name, m.first_name from patrol p left join member m on m.patrol_id = p.id and m.is_leader where p.name in ${sql(IMPORTED)} order by p.name desc`;
 	expect(leaders.map((l) => [l.name, l.first_name])).toEqual([
