@@ -92,6 +92,14 @@ The private link with which a contact changes their patrol's registration.
 **Follow link** (*följ patrullen*):
 The link with which leaders and parents follow one patrol's progress.
 
+**Removed** (*borttagen*):
+A patrol or member that has been taken away, such as a duplicate, a test or a scout who is not coming. It is hidden everywhere and does not count, but is kept and can be restored (*återställ*).
+_Avoid_: Deleted; withdrawn (a withdrawn patrol is still in the lists)
+
+**Permanently deleted** (*raderad permanent*):
+A removed patrol or member that is gone for good and can't be restored. Personal-data removal does this to all that are removed, and an owner can do it to one at a time.
+_Avoid_: Removed
+
 ### Patrol status
 
 **Registered** (*anmäld*):
