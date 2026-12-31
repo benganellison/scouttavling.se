@@ -28,6 +28,9 @@ export const load: PageServerLoad = async ({ params, setHeaders, getClientAddres
 		.limit(1);
 	if (!row || !(await verifyPatrolCode(row.key, code))) return { patrol: null, removed: false };
 	refuseIfSuspended(row);
-	if (row.removedAt) return { patrol: null, removed: true };
+	if (row.removedAt) {
+		setHeaders({ 'cache-control': 'no-store' }); // the pass works again after a restore
+		return { patrol: null, removed: true };
+	}
 	return { patrol: { number: row.number, name: row.name, competition: row.comp, slug: row.slug }, removed: false };
 };

@@ -137,6 +137,7 @@
 		>
 			<h2>Scouter</h2>
 			<p class="muted">Ändra fram till att anmälan stänger {data.closesText}.</p>
+			<p class="muted">Har en scout tagits bort av misstag? Kontakta arrangören, som kan ångra det.</p>
 			<MembersEditor bind:members {errors} />
 			{#if !leader && !errors.leader}<p class="check" data-testid="leader-missing">Patrulledare saknas. Markera vem av scouterna som är det.</p>{/if}
 			<h2 class="mt">Kontaktperson</h2>
