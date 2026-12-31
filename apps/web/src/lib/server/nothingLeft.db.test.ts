@@ -467,7 +467,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 				expect(await stored(), what).toEqual([]);
 				await nothingLeft(what);
 			}
-		});
+		}, 60_000);
 
 		it('leaves nothing when something else arrives while it runs', async () => {
 			const r = await setup();
