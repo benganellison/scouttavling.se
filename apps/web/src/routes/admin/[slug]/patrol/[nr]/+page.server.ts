@@ -48,7 +48,7 @@ export async function load(event) {
 	event.depends(liveKey(comp.slug));
 	const p = await loadPatrol(comp.id, event.params.nr);
 	const [members, tracks, stations, scores, results, statusEvents] = await Promise.all([
-		db.select().from(schema.member).where(eq(schema.member.patrolId, p.id)),
+		db.select().from(schema.member).where(eq(schema.member.patrolId, p.id)).orderBy(asc(schema.member.firstName), asc(schema.member.lastName)),
 		tracksOf(comp.id),
 		loadStations(comp.id),
 		db.select().from(schema.score).where(eq(schema.score.patrolId, p.id)),

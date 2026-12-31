@@ -69,11 +69,19 @@ export function parseCommandBody(json: unknown): { ok: true; body: CommandBody }
 	return { ok: false, reason: 'Ogiltigt kommando: ' + r.issues.map((i) => i.message).join('; ') };
 }
 
+/**
+ * With an answer that says that the command is saved: the patrol is removed (GLOSSARY.md), so it does not count
+ * now. A field of its own and not a result, since older apps only know the results below. Absent from older servers.
+ */
+interface AboutPatrol {
+	patrolRemoved?: true;
+}
+
 /** Per-command result (contract C1). */
 export type CommandResult =
-	| { commandId: string; result: 'accepted'; version: number }
-	| { commandId: string; result: 'duplicate'; version?: number }
-	| { commandId: string; result: 'conflict'; server: { points: number; stylePoints: number; version: number; state: string } }
+	| ({ commandId: string; result: 'accepted'; version: number } & AboutPatrol)
+	| ({ commandId: string; result: 'duplicate'; version?: number } & AboutPatrol)
+	| ({ commandId: string; result: 'conflict'; server: { points: number; stylePoints: number; version: number; state: string } } & AboutPatrol)
 	| { commandId: string; result: 'quarantined'; reason: string }
 	| { commandId: string; result: 'rejected'; reason: string };
 
