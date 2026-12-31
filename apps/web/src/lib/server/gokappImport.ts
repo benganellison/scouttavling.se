@@ -488,7 +488,7 @@ export async function writeImport(sqlClient: postgres.Sql, data: GokappData, opt
 		const patrolIds = new Map<number, string>();
 		for (const pt of data.patrols) {
 			const [row] = await tx
-				.insert(schema.patrol)
+				.insert(schema.patrolWithRemoved)
 				.values({
 					competitionId: comp.id,
 					number: pt.patrolid,

@@ -109,6 +109,8 @@ class PatrolAtStation {
 		readonly competitionId: string,
 		readonly patrolId: string,
 		readonly stationId: string,
+		/** Reports are kept as for others, but nobody decides anything until it is restored. */
+		readonly patrolRemoved: boolean,
 		public items: ItemRows[]
 	) {}
 
@@ -116,13 +118,13 @@ class PatrolAtStation {
 	static async lock(tx: Tx, competitionId: string, patrolId: string, stationId: string): Promise<PatrolAtStation | null> {
 		await lockPatrol(tx, patrolId);
 		const [owner] = await tx
-			.select({ patrol: schema.patrol.competitionId, station: schema.station.competitionId })
+			.select({ patrol: schema.patrolWithRemoved.competitionId, station: schema.station.competitionId, removedAt: schema.patrolWithRemoved.removedAt })
 			.from(schema.station)
-			.innerJoin(schema.patrol, eq(schema.patrol.id, patrolId))
+			.innerJoin(schema.patrolWithRemoved, eq(schema.patrolWithRemoved.id, patrolId))
 			.where(eq(schema.station.id, stationId))
 			.limit(1);
 		if (owner?.patrol !== competitionId || owner.station !== competitionId) return null;
-		const at = new PatrolAtStation(tx, competitionId, patrolId, stationId, []);
+		const at = new PatrolAtStation(tx, competitionId, patrolId, stationId, owner.removedAt !== null, []);
 		await at.reload();
 		return at;
 	}
@@ -473,7 +475,10 @@ export interface PhoneReportsInPack {
 
 /** For a volunteer's pack: its own reports, and the conflicts they are in. Others' reports only there, without comments. */
 export async function reportsOfPhone(deviceId: string, stationIds: string[]): Promise<PhoneReportsInPack> {
-	const own = await db.select().from(schema.report).where(eq(schema.report.deviceId, deviceId));
+	const own = await db
+		.select()
+		.from(schema.report)
+		.where(and(eq(schema.report.deviceId, deviceId), schema.ofPresentPatrol(schema.report)));
 	const key = (r: { patrolId: string; itemId: string }) => `${r.patrolId}|${r.itemId}`;
 	const contested = new Set<string>();
 	const conflicts: PackConflict[] = [];
@@ -481,7 +486,7 @@ export async function reportsOfPhone(deviceId: string, stationIds: string[]): Pr
 		const open = await db
 			.select({ competitionId: schema.conflict.competitionId, patrolId: schema.conflict.patrolId, stationId: schema.conflict.stationId })
 			.from(schema.conflict)
-			.where(and(inArray(schema.conflict.stationId, stationIds), eq(schema.conflict.status, 'open')))
+			.where(and(inArray(schema.conflict.stationId, stationIds), eq(schema.conflict.status, 'open'), schema.ofPresentPatrol(schema.conflict)))
 			.orderBy(asc(schema.conflict.createdAt));
 		const rows = await loadRows(db, [...new Set(open.map((c) => c.patrolId))], stationIds);
 		const name = open.length ? await namesOf(open[0].competitionId, []) : null;
@@ -609,6 +614,7 @@ export async function correctScore(
 		const stationId = await stationOfItem(tx, w.itemId);
 		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
 		if (!at) return rejected('invalid', 'Okänd kontroll');
+		if (at.patrolRemoved) return rejected('gone', PATROL_REMOVED);
 		const i = at.get(w.itemId);
 		if (w.by.kind === 'lead') {
 			const no = await refuseLead(tx, w.competitionId, stationId, w.by);
@@ -646,6 +652,7 @@ export type Choice =
 export type DecideResult = { ok: true; message: string } | ({ ok: false; status: 400 | 403 | 404 | 409 } & LeadRefusal);
 const STATUS = { invalid: 400, not_lead: 403, hq: 403, gone: 404, changed: 409 } as const;
 const refused = (code: LeadRefusal['code'], message: string): DecideResult => ({ ok: false, status: STATUS[code], code, message });
+const PATROL_REMOVED = 'Patrullen är borttagen.';
 const GONE = 'Konflikten är redan löst';
 const CHANGED = 'Konflikten har ändrats. Titta igen innan du bestämmer.';
 
@@ -677,7 +684,7 @@ export async function decideConflict(
 		}
 		// Read again now that the patrol is locked: somebody else may just have decided.
 		const [now] = await tx.select({ status: schema.conflict.status }).from(schema.conflict).where(eq(schema.conflict.id, id));
-		if (!at || now.status !== 'open') return refused('gone', GONE);
+		if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
 		if (decider.kind === 'lead' && hqOnly(at.items)) return refused('hq', HQ_DECIDES_CONFLICT);
 		if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
 		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
@@ -726,7 +733,7 @@ export async function decideParked(competitionId: string, id: string, choice: 'u
 		const stationId = parked && (await stationOfItem(tx, parked.itemId));
 		const at = stationId && (await PatrolAtStation.lock(tx, competitionId, parked.patrolId, stationId));
 		const [now] = await tx.select({ status: schema.scoreConflict.status }).from(schema.scoreConflict).where(own);
-		if (!at || now.status !== 'open') return refused('gone', GONE);
+		if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
 		let message = 'Rapporten används inte.';
 		if (choice === 'use') {
 			const i = at.get(parked.itemId);
@@ -773,7 +780,12 @@ async function openConflicts(competitionId: string, stationIds?: string[]): Prom
 		.select()
 		.from(schema.conflict)
 		.where(
-			and(eq(schema.conflict.competitionId, competitionId), eq(schema.conflict.status, 'open'), stationIds && inArray(schema.conflict.stationId, stationIds))
+			and(
+				eq(schema.conflict.competitionId, competitionId),
+				eq(schema.conflict.status, 'open'),
+				stationIds && inArray(schema.conflict.stationId, stationIds),
+				schema.ofPresentPatrol(schema.conflict)
+			)
 		)
 		.orderBy(asc(schema.conflict.createdAt));
 	const rows = await loadRows(db, [...new Set(open.map((c) => c.patrolId))], [...new Set(open.map((c) => c.stationId))]);
@@ -820,7 +832,7 @@ export async function openDecisions(competitionId: string, now = new Date()): Pr
 		db
 			.select({ id: schema.scoreConflict.id, createdAt: schema.scoreConflict.createdAt })
 			.from(schema.scoreConflict)
-			.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open')))
+			.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open'), schema.ofPresentPatrol(schema.scoreConflict)))
 	]);
 	const conflicts = open.map(({ c, items }) => ({
 		id: c.id,
@@ -1014,7 +1026,7 @@ export async function reportedByOthers(deviceId: string, itemIds: string[]): Pro
 			others: sql<boolean>`bool_or(${schema.report.state} = 'active' and ${schema.report.deviceId} <> ${deviceId})`
 		})
 		.from(schema.report)
-		.where(inArray(schema.report.itemId, itemIds))
+		.where(and(inArray(schema.report.itemId, itemIds), schema.ofPresentPatrol(schema.report)))
 		.groupBy(schema.report.patrolId, schema.report.itemId);
 	return new Map(rows.map((r) => [`${r.patrolId}|${r.itemId}`, r.others]));
 }
@@ -1023,7 +1035,7 @@ export async function listParked(competitionId: string): Promise<ParkedView[]> {
 	const open = await db
 		.select()
 		.from(schema.scoreConflict)
-		.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open')))
+		.where(and(eq(schema.scoreConflict.competitionId, competitionId), eq(schema.scoreConflict.status, 'open'), schema.ofPresentPatrol(schema.scoreConflict)))
 		.orderBy(asc(schema.scoreConflict.createdAt));
 	if (!open.length) return [];
 	const stations = await loadStations(competitionId);

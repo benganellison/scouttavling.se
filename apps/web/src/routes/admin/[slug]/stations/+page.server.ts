@@ -25,7 +25,7 @@ export async function load(event) {
 				db
 					.select({ itemId: schema.score.itemId, n: sql<number>`count(*)::int` })
 					.from(schema.score)
-					.where(and(eq(schema.score.competitionId, cid), eq(schema.score.state, 'active')))
+					.where(and(eq(schema.score.competitionId, cid), eq(schema.score.state, 'active'), schema.ofPresentPatrol(schema.score)))
 					.groupBy(schema.score.itemId)
 			])
 		: [[], [], [], []];

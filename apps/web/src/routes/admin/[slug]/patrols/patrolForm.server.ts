@@ -85,14 +85,15 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 	if (Object.keys(errors).length) return { error: fail(400, { values, errors }) };
 
 	const { status, ...rest } = data;
+	const by = { via: 'organiser' as const, userId };
 	const patrol = { ...rest, trackId: data.trackId || null };
 	try {
 		await db.transaction(async (tx) => {
-			if (!patrolId) return void (await createPatrol(tx, competitionId, { ...patrol, status }, userId));
+			if (!patrolId) return void (await createPatrol(tx, competitionId, { ...patrol, status }, by));
 			// The status is live: phones and the desk change it while this form is open, so it is only
 			// mentioned when the organiser changed it here.
 			const changes = { ...patrol, status: status === statusWas ? undefined : status };
-			if (!(await updatePatrol(tx, competitionId, patrolId, changes, userId))) error(404, 'Patrullen finns inte');
+			if (!(await updatePatrol(tx, competitionId, patrolId, changes, by))) error(404, 'Patrullen finns inte');
 		});
 	} catch (e) {
 		if (!(e instanceof PatrolNumberTaken)) throw e;

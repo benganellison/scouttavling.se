@@ -16,7 +16,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('import (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
-	const { asc, eq, inArray } = await import('drizzle-orm');
+	const { asc, eq, inArray, isNotNull } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { loadPatrols } = await import('#lib/server/prep.ts');
 	const { actions, load } = await import('./+page.server.ts');
@@ -87,6 +87,23 @@ describe.skipIf(!ok)('import (database)', async () => {
 		expect(await importCsv(FILE)).toEqual({ imported: 2, created: 0, updated: 2, linked: 2, members: 3 });
 		expect(await patrols()).toEqual(before);
 		expect(await members()).toEqual(scouts);
+	});
+
+	it('a member who is no longer in the file is removed, and the same one again when it is; nobody else is', async () => {
+		await importCsv(FILE);
+		const scouts = await members();
+		const removed = async () =>
+			(await db.select().from(schema.memberWithRemoved).where(isNotNull(schema.memberWithRemoved.removedVia)))
+				.filter((m) => scouts.some((s) => s.id === m.id))
+				.map((m) => [m.firstName, m.removedBy, m.removedVia]);
+		await importCsv(FILE);
+		expect(await removed()).toEqual([]);
+		const without = FILE.replace('\nBo Påhittad', '');
+		await importCsv(without);
+		await importCsv(without);
+		expect(await removed()).toEqual([['Bo', userId, 'import']]);
+		await importCsv(FILE);
+		expect([await removed(), await members()]).toEqual([[], scouts]);
 	});
 
 	it('the same file twice at the same moment makes each patrol once', async () => {
@@ -183,10 +200,10 @@ describe.skipIf(!ok)('import (database)', async () => {
 			await importCsv(FILE);
 			const [p] = await patrols();
 			await db
-				.update(schema.member)
+				.update(schema.memberWithRemoved)
 				.set({ isLeader: true })
-				.where(eq(schema.member.id, (await members())[0].id));
-			await db.update(schema.patrol).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrol.id, p.id));
+				.where(eq(schema.memberWithRemoved.id, (await members())[0].id));
+			await db.update(schema.patrolWithRemoved).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrolWithRemoved.id, p.id));
 			for (const csv of [
 				file(['', '']),
 				file(['Okänd Person', '']),
@@ -209,10 +226,10 @@ describe.skipIf(!ok)('import (database)', async () => {
 		/** One patrol whose contact is its leader, if it has one; then what the review step says about the file, and the patrol afterwards. */
 		async function both(stored: Member[], csv: string) {
 			const [p] = await db
-				.insert(schema.patrol)
+				.insert(schema.patrolWithRemoved)
 				.values({ competitionId: comp.id, number: 101, name: 'Ekorrarna', troop: 'Testkåren', contactIsLeader: true, contactPhone: '070-123 45 67' })
 				.returning();
-			await db.insert(schema.member).values(stored.map((s) => ({ ...s, patrolId: p.id })));
+			await db.insert(schema.memberWithRemoved).values(stored.map((s) => ({ ...s, patrolId: p.id })));
 			const event = {
 				params: { slug: comp.slug },
 				request: new Request('http://localhost/'),

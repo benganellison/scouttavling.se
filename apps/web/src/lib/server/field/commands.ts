@@ -87,14 +87,19 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 			const { commandId: _id, result: r, ...rest } = result;
 			await q
 				.update(schema.command)
-				.set({ result: r, resultDetail: { ...rest, ...detail } })
+				.set({
+					result: r,
+					resultDetail: { ...rest, ...detail },
+					// Nothing is kept about a permanently deleted patrol, also when the phone sends it afterwards.
+					payload: sql`case when exists (select 1 from ${schema.patrolWithRemoved} where ${schema.patrolWithRemoved.id} = ${body.payload.patrolId}) then ${schema.command.payload} else '{}'::jsonb end`
+				})
 				.where(eq(schema.command.id, body.commandId));
 		},
 		async lookup(body) {
 			const [p] = await q
-				.select({ id: schema.patrol.id })
-				.from(schema.patrol)
-				.where(and(eq(schema.patrol.id, body.payload.patrolId), eq(schema.patrol.competitionId, comp.id)))
+				.select({ id: schema.patrolWithRemoved.id })
+				.from(schema.patrolWithRemoved)
+				.where(and(eq(schema.patrolWithRemoved.id, body.payload.patrolId), eq(schema.patrolWithRemoved.competitionId, comp.id)))
 				.limit(1);
 			const stationId = body.type === 'SetStatus' ? null : (compItems.get(body.payload.itemId)?.stationId ?? null);
 			return { stationId, patrolOk: !!p };
@@ -182,7 +187,8 @@ export async function syncCommands(ctx: DeviceContext, jwsList: string[]) {
 
 async function setStatus(ctx: DeviceContext, body: Extract<CommandBody, { type: 'SetStatus' }>, q: Queryable = db): Promise<CommandResult> {
 	return q.transaction(async (tx) => {
-		const [p] = await tx.select().from(schema.patrol).where(eq(schema.patrol.id, body.payload.patrolId)).for('update').limit(1);
+		const [p] = await tx.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, body.payload.patrolId)).for('update').limit(1);
+		if (!p) return { commandId: body.commandId, result: 'rejected', reason: 'Okänd patrull' } as const;
 		if (p.status === body.payload.status) return { commandId: body.commandId, result: 'duplicate' } as const;
 		await setPatrolStatus(tx, {
 			competitionId: ctx.comp.id,

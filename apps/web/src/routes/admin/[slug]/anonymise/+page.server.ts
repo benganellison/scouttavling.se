@@ -19,10 +19,10 @@ export async function load(event) {
 	if (comp.anonymisedAt || comp.status !== 'closed') redirect(303, `/admin/${comp.slug}`);
 	const cid = comp.id;
 	const n = sql<number>`count(*)::int`;
-	const patrolIds = db.select({ id: schema.patrol.id }).from(schema.patrol).where(eq(schema.patrol.competitionId, cid));
+	const patrolIds = db.select({ id: schema.patrolWithRemoved.id }).from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.competitionId, cid));
 	const [left, members, devices, messages, invites, team] = await Promise.all([
 		personalDataLeft(cid),
-		db.select({ n }).from(schema.member).where(inArray(schema.member.patrolId, patrolIds)).then(count),
+		db.select({ n }).from(schema.memberWithRemoved).where(inArray(schema.memberWithRemoved.patrolId, patrolIds)).then(count),
 		db.select({ n }).from(schema.device).where(eq(schema.device.competitionId, cid)).then(count),
 		db.select({ n }).from(schema.message).where(eq(schema.message.competitionId, cid)).then(count),
 		db.select({ n }).from(schema.invite).where(eq(schema.invite.competitionId, cid)).then(count),

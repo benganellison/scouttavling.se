@@ -79,7 +79,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 	async function newPatrol() {
 		const n = nextPatrol++;
 		const [p] = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values({ competitionId: compId, number: n, name: `P${n}`, troop: 'Testkåren' })
 			.returning();
 		const at = (item: number) => ({ competitionId: compId, patrolId: p.id, itemId: items[item - 1] });
@@ -604,7 +604,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 		const deskUpdate = (patrolId: string) =>
 			db.transaction(async (tx) => {
 				await tx.select().from(schema.patrol).where(eq(schema.patrol.id, patrolId)).for('update');
-				await tx.update(schema.patrol).set({ paid: true }).where(eq(schema.patrol.id, patrolId));
+				await tx.update(schema.patrolWithRemoved).set({ paid: true }).where(eq(schema.patrolWithRemoved.id, patrolId));
 				await recordChange(tx, compId, 'patrol', patrolId);
 			});
 		const jobs: Promise<unknown>[] = [];

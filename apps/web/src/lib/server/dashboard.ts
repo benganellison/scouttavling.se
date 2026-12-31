@@ -67,7 +67,7 @@ export async function loadDashboard(comp: CompRow, now = Date.now()) {
 		db
 			.select({ patrolId: schema.score.patrolId, itemId: schema.score.itemId, updatedAt: schema.score.updatedAt })
 			.from(schema.score)
-			.where(and(eq(schema.score.competitionId, comp.id), eq(schema.score.state, 'active'))),
+			.where(and(eq(schema.score.competitionId, comp.id), eq(schema.score.state, 'active'), schema.ofPresentPatrol(schema.score))),
 		db
 			.select()
 			.from(schema.device)

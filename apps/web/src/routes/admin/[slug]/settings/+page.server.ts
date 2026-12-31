@@ -1,5 +1,5 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { recordChange } from '#lib/server/changes.ts';
@@ -294,10 +294,16 @@ export const actions = {
 			.where(and(eq(schema.track.id, id), eq(schema.track.competitionId, comp.id)))
 			.limit(1);
 		if (!t) return fail(404, { section: 'tracks', errors: { tracks: 'Klassen finns inte.' } as Errors });
-		const [{ n }] = await db
-			.select({ n: sql<number>`count(*)::int` })
-			.from(schema.patrol)
-			.where(eq(schema.patrol.trackId, id));
+		// A removed patrol would come back without its class.
+		const [{ n, removed }] = await db
+			.select({ n: count(), removed: count(schema.patrolWithRemoved.removedAt) })
+			.from(schema.patrolWithRemoved)
+			.where(eq(schema.patrolWithRemoved.trackId, id));
+		if (n > 0 && n === removed)
+			return fail(400, {
+				section: 'tracks',
+				errors: { tracks: `${t.name} används av ${n === 1 ? 'en borttagen patrull' : `${n} borttagna patruller`}. Se Borttagna under Patruller.` } as Errors
+			});
 		if (n > 0) return fail(400, { section: 'tracks', errors: { tracks: `${t.name} har ${n} patruller. Flytta dem till en annan klass först.` } as Errors });
 		await db.transaction(async (tx) => {
 			await tx.delete(schema.track).where(eq(schema.track.id, id));

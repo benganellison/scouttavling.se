@@ -138,7 +138,7 @@ async function setup() {
 				);
 		}
 	}
-	await db.insert(s.patrol).values(
+	await db.insert(s.patrolWithRemoved).values(
 		Array.from({ length: PATROLS }, (_, i) => ({
 			competitionId: comp.id,
 			number: 101 + i,
