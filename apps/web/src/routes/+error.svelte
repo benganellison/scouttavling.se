@@ -5,7 +5,6 @@
 	const HELP: Record<number, string> = {
 		404: 'Kontrollera adressen, eller gå till startsidan.',
 		403: 'Du är inloggad men har inte behörighet här.',
-		410: 'Länken fungerar igen om patrullen återställs.',
 		423: 'Arrangören och plattformen arbetar med saken. Försök igen senare.'
 	};
 	const status = $derived(page.status);
@@ -18,7 +17,7 @@
 	<section class="card box" aria-labelledby="err-h">
 		<ScouternaSymbol size={44} />
 		<h1 id="err-h">{message}</h1>
-		<p class="muted">{HELP[status] ?? 'Försök igen om en stund.'}</p>
+		<p class="muted">{page.error?.help ?? HELP[status] ?? 'Försök igen om en stund.'}</p>
 		<p class="muted code">Felkod {status}</p>
 		<a class="btn btn-ghost" href="/">Till startsidan</a>
 	</section>

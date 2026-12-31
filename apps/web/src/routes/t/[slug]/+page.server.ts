@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { refuseIfSuspended } from '#lib/server/suspended.ts';
-import { competitionBySlug, isMember, spotCount, tracksWithCounts, windowFor } from '#lib/server/registration.ts';
+import { competitionBySlug, isMember, tracksWithCounts, windowFor } from '#lib/server/registration.ts';
+import { spotCount } from '#lib/server/patrols.ts';
 import { windowText } from '#lib/registration/rules.ts';
 import { loadBranding, loadSeriesBranding, seriesOf } from '#lib/server/assets.ts';
 import { editionYearOf, seriesArchive, seriesBySlug } from '#lib/server/series.ts';

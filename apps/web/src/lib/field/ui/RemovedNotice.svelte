@@ -8,6 +8,7 @@
 	 */
 	import { page } from '$app/state';
 	import { PATROL_STATUS_LABEL } from '#lib/ui/patrols/labels.ts';
+	import { listed } from '#lib/words.ts';
 	import Icon from './Icon.svelte';
 	import { useField } from '../app.svelte.ts';
 
@@ -24,7 +25,7 @@
 		const unknown = notice.patrols.length - numbers.length;
 		if (!numbers.length) return unknown === 1 ? 'En patrull' : `${unknown} patruller`;
 		const all = unknown ? [...numbers, `${unknown} till`] : numbers;
-		return `Patrull ${new Intl.ListFormat('sv-SE').format(all)}`;
+		return `Patrull ${listed(all)}`;
 	});
 	const saved = $derived(
 		(notice?.reports ?? 0) > 1 ? (desk ? 'Ändringarna är sparade.' : 'Dina rapporter är sparade.') : desk ? 'Ändringen är sparad.' : 'Din rapport är sparad.'
@@ -93,7 +94,7 @@
 	button {
 		flex: none;
 		min-width: 64px;
-		min-height: 48px;
+		min-height: 56px;
 		border-radius: 12px;
 		border: 1.5px solid var(--line-strong);
 		background: var(--surface);

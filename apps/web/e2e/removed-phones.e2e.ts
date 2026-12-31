@@ -1,6 +1,6 @@
 /**
  * A patrol is removed and restored while phones have it: without coverage, in the middle of a report, in a
- * conflict, and at the start & finish desk. HQ removes it on the patrol's page.
+ * conflict, and at the start & finish desk. An organiser removes it on the patrol's page.
  * Run: (in apps/web) PORT=5203 scripts/dev-server.sh start && npx playwright test -c e2e/removed-phones.config.ts
  */
 import { test, expect, type Browser, type Page } from '@playwright/test';

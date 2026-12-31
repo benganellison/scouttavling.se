@@ -124,3 +124,22 @@ test('warns when the competition gets too full, and lets the organiser go on', a
 	await expect(hq.getByText('3 patruller importerade.')).toBeVisible();
 	await expect(warning).toContainText('fler patruller');
 });
+
+test('says how many members the import removed, and where they can be restored', async () => {
+	await sql`update competition set max_patrols = 40 where slug = ${SLUG}`;
+	const removed = hq.getByTestId('import-members-removed');
+	await review(FILE.replace('\nBo Påhittad', ''));
+	await importing(3).click();
+	await expect(hq.getByText('3 patruller importerade.')).toBeVisible();
+	await expect(removed).toContainText('1 medlem som inte finns i filen är nu borttagen.');
+	await hq.screenshot({ path: 'e2e/screenshots/import-removed-members.png', fullPage: true });
+	await removed.getByRole('link', { name: 'Borttagna' }).click();
+	await expect(hq.getByRole('article', { name: 'Bo Påhittad' })).toContainText('vid import');
+	await hq.getByRole('button', { name: 'Återställ Bo Påhittad' }).click();
+	await expect(hq.getByTestId('removal-answer')).toContainText(`Bo Påhittad är återställd i patrull`);
+	// The same file as at first: nobody is missing in it.
+	await review(FILE);
+	await importing(3).click();
+	await expect(hq.getByText('3 patruller importerade.')).toBeVisible();
+	await expect(removed).toHaveCount(0);
+});

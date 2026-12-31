@@ -58,6 +58,13 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 		return p?.removedAt ? { ...r, patrolRemoved: true } : r;
 	}
 
+	/** The competition's own patrol, removed or not. */
+	const patrolRow = (patrolId: string) =>
+		q
+			.select({ id: schema.patrolWithRemoved.id })
+			.from(schema.patrolWithRemoved)
+			.where(and(eq(schema.patrolWithRemoved.id, patrolId), eq(schema.patrolWithRemoved.competitionId, comp.id)));
+
 	const deps: BatchDeps = {
 		atomic: (fn) =>
 			db.transaction(async (tx) => {
@@ -103,22 +110,14 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 			const { commandId: _id, result: r, ...rest } = result;
 			// Nothing is kept about a permanently deleted patrol, also when the phone sends it afterwards. Locked, or a
 			// deletion under way would miss this row: it is not committed yet.
-			const [patrol] = await q
-				.select({ id: schema.patrolWithRemoved.id })
-				.from(schema.patrolWithRemoved)
-				.where(and(eq(schema.patrolWithRemoved.id, body.payload.patrolId), eq(schema.patrolWithRemoved.competitionId, comp.id)))
-				.for('key share');
+			const [patrol] = await patrolRow(body.payload.patrolId).for('key share');
 			await q
 				.update(schema.command)
 				.set({ result: r, resultDetail: { ...rest, ...detail }, ...(patrol ? {} : { payload: {} }) })
 				.where(eq(schema.command.id, body.commandId));
 		},
 		async lookup(body) {
-			const [p] = await q
-				.select({ id: schema.patrolWithRemoved.id })
-				.from(schema.patrolWithRemoved)
-				.where(and(eq(schema.patrolWithRemoved.id, body.payload.patrolId), eq(schema.patrolWithRemoved.competitionId, comp.id)))
-				.limit(1);
+			const [p] = await patrolRow(body.payload.patrolId);
 			const stationId = body.type === 'SetStatus' ? null : (compItems.get(body.payload.itemId)?.stationId ?? null);
 			return { stationId, patrolOk: !!p };
 		},

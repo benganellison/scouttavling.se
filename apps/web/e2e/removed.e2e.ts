@@ -127,6 +127,7 @@ test("a removed patrol's links say so without its name, and work again after a r
 	// Saving a page that was open, and one that asks for news by itself.
 	await page.getByRole('button', { name: 'Spara ändringar' }).click();
 	await expect(page.getByRole('heading', { name: REMOVED })).toBeVisible();
+	await expect(page.getByText('Länken fungerar igen om patrullen återställs.')).toBeVisible();
 	await expect(watching.getByRole('heading', { name: REMOVED })).toBeVisible({ timeout: 20_000 });
 	for (const p of [page, watching]) {
 		await expect(p).toHaveTitle(REMOVED);
@@ -172,8 +173,8 @@ test("a removed patrol's links say so without its name, and work again after a r
 
 test('a scout the contact removes can be restored by an organiser, in the form that is open', async ({ page }) => {
 	await open(page, manage);
-	await expect(page.getByText('Har en scout tagits bort av misstag? Kontakta arrangören, som kan ångra det.')).toBeVisible();
-	await expect(page.getByTestId('kept-until')).toContainText('sparas tills en av tävlingens ägare tar bort alla personuppgifter');
+	await expect(page.getByTestId('kept-until')).toContainText('sparas tills en av tävlingens ägare raderar alla personuppgifter');
+	await expect(page.getByTestId('kept-until')).toContainText('Blev det fel, eller vill du att de raderas tidigare? Kontakta arrangören.');
 	await shot(page, 'manage-kept-phone');
 	await fits(page);
 	await page.getByRole('button', { name: /Ta bort scout \d \(Noah\)/ }).click();
@@ -247,7 +248,7 @@ test('an organiser on a phone: a full competition is a warning, and nothing can 
 	await phone.close();
 });
 
-test('HQ staff, and people who are not signed in, do not get to Borttagna', async ({ browser, page }) => {
+test('competition management without an organiser role, and people who are not signed in, do not get to Borttagna', async ({ browser, page }) => {
 	await roleOfAnna('hq');
 	const other = await browser.newContext();
 	const anna = await other.newPage();

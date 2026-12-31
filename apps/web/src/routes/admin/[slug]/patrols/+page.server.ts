@@ -1,7 +1,7 @@
 import { count, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { updatePatrol } from '#lib/server/patrols.ts';
+import { byOrganiser, updatePatrol } from '#lib/server/patrols.ts';
 import { loadPatrols, loadStations, loadTracks } from '#lib/server/prep.ts';
 import { mayRestore, restoreActions, undoFor } from './removal.server.ts';
 
@@ -54,7 +54,7 @@ export const actions = {
 		const form = await event.request.formData();
 		const id = String(form.get('id') ?? '');
 		const paid = form.get('paid') === '1';
-		await db.transaction((tx) => updatePatrol(tx, comp.id, id, { paid }, { via: 'organiser', userId: user.id }));
+		await db.transaction((tx) => updatePatrol(tx, comp.id, id, { paid }, byOrganiser(user.id)));
 		return { ok: true };
 	}
 };

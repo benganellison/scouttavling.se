@@ -1,6 +1,7 @@
 <script lang="ts">
 	import './prep.css';
 	import { enhance } from '$app/forms';
+	import { listed } from '#lib/words.ts';
 	import type { RemovalAnswer, Undo } from './removal.ts';
 
 	/**
@@ -14,7 +15,6 @@
 	$effect(() => {
 		if (answer) box?.focus();
 	});
-	const people = (names: string[]) => new Intl.ListFormat('sv').format(names);
 </script>
 
 {#if answer}
@@ -31,22 +31,26 @@
 			<form method="POST" action="?/restorePatrol" use:enhance>
 				<input type="hidden" name="id" value={answer.full} />
 				<input type="hidden" name="anyway" value="1" />
-				<button class="btn btn-sm">Återställ ändå</button>
+				<button class="btn">Återställ ändå</button>
 			</form>
 		{/if}
 	</div>
 {:else if undo}
 	<div class="notice" role="status" data-testid="undo">
 		{#if undo.kind === 'told'}
-			<span>{undo.count === 1 ? 'En medlem är borttagen' : `${undo.count} medlemmar är borttagna`}. En arrangör kan återställa.</span>
+			<span
+				>{undo.count === 1 ? 'En medlem är borttagen' : `${undo.count} medlemmar är borttagna`}. En ägare eller arrangör kan återställa {undo.count === 1
+					? 'medlemmen'
+					: 'dem'}.</span
+			>
 		{:else}
 			<span>
 				{#if undo.kind === 'patrol'}Patrull {undo.number} {undo.name} är borttagen.
-				{:else}{people(undo.members)} är {undo.members.length === 1 ? 'borttagen' : 'borttagna'} från patrull {undo.number} {undo.name}.{/if}
+				{:else}{listed(undo.members)} är {undo.members.length === 1 ? 'borttagen' : 'borttagna'} från patrull {undo.number} {undo.name}.{/if}
 			</span>
 			<form method="POST" action="?/{undo.kind === 'patrol' ? 'restorePatrol' : 'restoreMembers'}" use:enhance>
 				{#each undo.ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
-				<button class="btn btn-sm">Ångra</button>
+				<button class="btn">Ångra</button>
 			</form>
 		{/if}
 	</div>

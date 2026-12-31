@@ -13,6 +13,7 @@ import { getResults } from '#lib/server/results.ts';
 import { loadStations, stationAppliesTo, tracksOf } from '#lib/server/queries.ts';
 import * as v from 'valibot';
 import { formInput, optionalInt, parseForm, text } from '#lib/server/forms.ts';
+import { patrolMissing } from '../../patrols/removal.server.ts';
 import { isScorable } from '@scouttavling/domain';
 import { liveKey } from '#lib/live.ts';
 
@@ -39,8 +40,7 @@ async function loadPatrol(competitionId: string, nrParam: string) {
 		.from(schema.patrol)
 		.where(and(eq(schema.patrol.competitionId, competitionId), eq(schema.patrol.number, nr)))
 		.limit(1);
-	if (!p) error(404, 'Patrullen finns inte');
-	return p;
+	return p ?? (await patrolMissing(competitionId, { number: nr }));
 }
 
 export async function load(event) {

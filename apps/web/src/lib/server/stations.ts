@@ -18,6 +18,7 @@ import {
 } from '@scouttavling/domain';
 import { db, schema, type CompRow, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
+import { patrolsWith } from './patrols.ts';
 import { stationsOf, tracksOf } from './queries.ts';
 
 export { CHECKPOINT_ITEM, DEFAULT_ITEM };
@@ -204,7 +205,7 @@ export async function createStation(comp: Pick<CompRow, 'id' | 'multiDay'>, want
 	});
 }
 
-/** Deletes a station without scores. Returns an error message, or null when deleted. */
+/** Deletes a station without scores, where no removed patrol starts. Returns an error message, or null when deleted. */
 export async function deleteStation(comp: Pick<CompRow, 'id'>, id: string): Promise<{ status: 400 | 404; message: string } | null> {
 	const [st] = await db
 		.select()
@@ -221,6 +222,12 @@ export async function deleteStation(comp: Pick<CompRow, 'id'>, id: string): Prom
 		const items = db.select({ id: schema.scoreItem.id }).from(schema.scoreItem).where(eq(schema.scoreItem.stationId, id));
 		return { status: 400, message: `${st.name} har ${n} registrerade poäng och kan inte tas bort.${await hiddenScores(inArray(schema.score.itemId, items))}` };
 	}
+	const { removed } = await patrolsWith({ startStationId: id });
+	if (removed)
+		return {
+			status: 400,
+			message: `${removed === 1 ? 'En borttagen patrull' : `${removed} borttagna patruller`} startar vid ${st.name}. Se Borttagna under Patruller.`
+		};
 	await db.transaction(async (tx) => {
 		await tx.delete(schema.station).where(eq(schema.station.id, id));
 		const stations = await stationsOf(comp.id, tx);

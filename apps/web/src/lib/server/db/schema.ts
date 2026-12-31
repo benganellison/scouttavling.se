@@ -21,6 +21,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import type { DistinctValue, ItemMode, PatrolStatusValue } from '@scouttavling/domain';
+import { REMOVED_VIA } from '../../removedVia.ts';
 
 /*
  * Data model v0.1 — see docs/architecture/02-backend-and-domain.md.
@@ -314,7 +315,7 @@ export const scoreItem = pgTable(
 const removal = () => ({
 	removedAt: timestamp('removed_at', { withTimezone: true }),
 	removedBy: uuid('removed_by').references(() => appUser.id, { onDelete: 'set null' }),
-	removedVia: text('removed_via', { enum: ['organiser', 'manage_link', 'import'] })
+	removedVia: text('removed_via', { enum: REMOVED_VIA })
 });
 
 /**
@@ -387,7 +388,7 @@ export const memberWithRemoved = pgTable(
 	},
 	(t) => [
 		index('member_patrol_idx').on(t.patrolId),
-		// For the view: as quick as the index above was for the table.
+		// For the view, which reads only present members.
 		index('member_present_idx')
 			.on(t.patrolId)
 			.where(sql`${t.removedAt} is null`),
@@ -402,7 +403,7 @@ export const memberWithRemoved = pgTable(
 /** The patrols: what every list, count and page reads. Write through `patrolWithRemoved`. */
 export const patrol = pgView('patrol_present').as((q) => q.select().from(patrolWithRemoved).where(isNull(patrolWithRemoved.removedAt)));
 
-/** The members of those patrols. Joined, not `exists`: then a reader that waits for a lock also sees that the patrol was removed. */
+/** The members of those patrols. Joined, not `exists`: see ADR-0016. */
 export const member = pgView('member_present').as((q) =>
 	q
 		.select(getTableColumns(memberWithRemoved))

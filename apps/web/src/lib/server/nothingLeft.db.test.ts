@@ -31,6 +31,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	const { generateDeviceKey, signCommand, signLeadRequest, uuidv7 } = await import('#lib/field/protocol.ts');
 	const { sha256 } = await import('./auth.ts');
 	const { and, eq, inArray, sql } = await import('drizzle-orm');
+	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
 	const { randomBytes } = await import('node:crypto');
 	type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 	type Phone = { deviceId: string; privateKey: CryptoKey; ctx: Awaited<ReturnType<typeof authenticateDevice>>; seq: number };
@@ -162,7 +163,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		});
 		const [s] = await db.select().from(schema.score).where(eq(schema.score.patrolId, id));
 		expect(await ask({ type: 'Correct', patrolId: id, itemId, baseVersion: s.version, seen: null, value: 9, style: null })).toMatchObject({ ok: true });
-		// A phone whose code was replaced: parked for HQ.
+		// A phone whose code was replaced: parked for competition management.
 		expect(
 			await syncCommands({ ...volunteer.ctx, superseded: true }, [
 				await signed(volunteer, 'SetScore', { patrolId: id, itemId, value: 3, style: null, note: MARK })
@@ -175,6 +176,15 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		await db.transaction((tx) => p.updatePatrol(tx, comp.id, id, { members: registration(MARK).members.slice(0, 1) }, organiser()));
 		expect(await db.transaction((tx) => p.removePatrol(tx, comp.id, id, organiser()))).toBe('removed');
 		return made;
+	}
+	/** The organiser's form as the browser sends it, with a leader and a contact who have the mark. */
+	function patrolForm(number: number): FormData {
+		const form = new FormData();
+		const fields = { name: 'Kvar', number: String(number), status: 'registered', statusWas: 'registered', contactName: MARK, contactPhone: '070-1' };
+		for (const [name, value] of Object.entries(fields)) form.set(name, value);
+		form.append('memberFirst', MARK);
+		form.append('memberLast', 'Påhittad');
+		return form;
 	}
 	const pause = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 	/** Runs `second` while `first` has done its work but not committed. */
@@ -257,6 +267,81 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 			expect(await db.transaction((tx) => p.deleteMemberForever(tx, comp.id, leader.id, actor()))).toBe('deleted');
 			expect(await stored()).toEqual([]);
 			expect((await p.removedIn(comp.id)).patrols[0].members.map((m) => m.firstName)).toEqual(['Bo']);
+		});
+
+		describe('of a patrol leader who was the contact, whatever happened before', () => {
+			const tx = <T>(fn: (t: Tx) => Promise<T>) => db.transaction(fn);
+			const scout = (firstName: string, isLeader?: boolean) => ({ firstName, lastName: 'Påhittad', isLeader });
+			const importing = () => ({ via: 'import' as const, userId: helper });
+			/** The leader is the contact, by name or as "Samma som patrulledare". Everything about them has the mark. */
+			async function led(contact: { contactIsLeader: true } | { contactName: string } = { contactIsLeader: true }) {
+				const members = [scout(MARK, true), scout('Bo', false)];
+				const values = { name: 'Kvar', members, ...contact, contactPhone: MARK, contactEmail: `${MARK}@example.org`, contactMemberNo: MARK };
+				const { id } = await tx((t) => p.createPatrol(t, comp.id, values, organiser()));
+				return id;
+			}
+			const remove = (id: string) => tx((t) => p.removePatrol(t, comp.id, id, organiser()));
+			const update = (id: string, values: Parameters<typeof p.updatePatrol>[3]) => tx((t) => p.updatePatrol(t, comp.id, id, values, organiser()));
+			const memberNamed = async (id: string, name: string) =>
+				(await db.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, id))).find((m) => m.firstName === name)!.id;
+			const deleteMember = async (id: string, name = MARK) => {
+				const member = await memberNamed(id, name);
+				return tx((t) => p.deleteMemberForever(t, comp.id, member, actor()));
+			};
+			const contactDetails = ['patrol.contact_email', 'patrol.contact_member_no', 'patrol.contact_phone'];
+
+			const orders: Record<string, (id: string) => Promise<unknown>> = {
+				'removed in the form, and nobody else leads': (id) => update(id, { members: [scout('Bo', false)] }),
+				'removed by an import': (id) => tx((t) => p.savePatrols(t, comp.id, [{ id, values: { members: [scout('Bo')] } }], importing())),
+				'no longer patrol leader, but still a member': (id) => update(id, { members: [scout(MARK, false), scout('Bo', false)] }),
+				'removed, and restored as a member': async (id) => {
+					await update(id, { members: [scout('Bo', false)] });
+					const member = await memberNamed(id, MARK);
+					expect(await tx((t) => p.restoreMember(t, comp.id, member))).toBe('restored');
+				},
+				'removed with a patrol that came back and was removed again': async (id) => {
+					await update(id, { members: [scout('Bo', false)] });
+					await remove(id);
+					await tx((t) => p.restorePatrol(t, comp.id, id));
+				}
+			};
+			it.each(Object.keys(orders))('%s', async (what) => {
+				const id = await led();
+				await orders[what](id);
+				await remove(id);
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+
+			it('named as the contact, and removed before the patrol', async () => {
+				const id = await led({ contactName: `${MARK} Påhittad` });
+				await update(id, { members: [scout('Bo', false)] });
+				await remove(id);
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+
+			it('deleted while the patrol is present: it keeps its contact, and all of it goes with the patrol', async () => {
+				const id = await led();
+				await update(id, { members: [scout('Bo', false)] });
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual(contactDetails.filter((c) => c !== 'patrol.contact_member_no'));
+				await remove(id);
+				expect(await tx((t) => p.deletePatrolForever(t, comp.id, id, actor()))).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
+
+			it('somebody else leads now: the contact is theirs, and goes with them', async () => {
+				const id = await led();
+				await update(id, { members: [scout('Bo', true)], contactMemberNo: '' });
+				await remove(id);
+				const contactGoesWith = async () => (await p.removedIn(comp.id)).patrols[0].members.filter((m) => m.contactGoes).map((m) => m.firstName);
+				expect(await contactGoesWith()).toEqual(['Bo']);
+				expect(await deleteMember(id)).toBe('deleted');
+				expect(await stored()).toEqual(['patrol.contact_email', 'patrol.contact_phone']);
+				expect(await deleteMember(id, 'Bo')).toBe('deleted');
+				expect(await stored()).toEqual([]);
+			});
 		});
 
 		it('of a member is not undone by a form or manage page that was open before', async () => {
@@ -344,9 +429,9 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 				'restoring the patrol': () => tx((t) => p.restorePatrol(t, comp.id, r.id)),
 				'restoring a member': () => tx((t) => p.restoreMember(t, comp.id, r.member)),
 				'removing a patrol': () => tx((t) => p.removePatrol(t, comp.id, r.left, organiser())),
-				'the form of a patrol': () => tx((t) => p.updatePatrol(t, comp.id, r.left, values, organiser())),
-				'the form of the removed patrol': () => tx((t) => p.updatePatrol(t, comp.id, r.id, values, organiser())),
-				'a new patrol': () => tx((t) => p.createPatrol(t, comp.id, { name: 'Ny', ...values }, organiser())),
+				'the form of a patrol': () => savePatrol(comp.id, r.left, patrolForm(101), helper),
+				'the form of the removed patrol': () => savePatrol(comp.id, r.id, patrolForm(102), helper),
+				'the form of a new patrol': () => savePatrol(comp.id, null, patrolForm(103), helper),
 				'a registration': () => registerPatrol(comp.id, registration(MARK)),
 				'the manage page': () => updateRegistration(comp.id, r.left, managed(MARK)),
 				'an import that updates': () => tx((t) => p.savePatrols(t, comp.id, [{ id: r.left, values }], importing)),
@@ -399,6 +484,17 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 			await waiting;
 			expect(await stored()).toEqual([]);
 			await nothingLeft('at the same time');
+		});
+
+		it('and a form saved at the same time: both go through, whichever comes first', async () => {
+			const { left } = await setup();
+			// The form holds what it holds before it writes, and the removal comes in between.
+			const saves = Array.from({ length: 6 }, () => savePatrol(comp.id, left, patrolForm(101), helper));
+			const done = await Promise.allSettled([...saves, anonymise(), ...Array.from({ length: 6 }, () => savePatrol(comp.id, left, patrolForm(101), helper))]);
+			// A form that comes after it is told that the competition is archived.
+			const failed = done.flatMap((r) => (r.status === 'rejected' && (r.reason as { status?: number }).status !== 409 ? [r.reason] : []));
+			expect(failed).toEqual([]);
+			await nothingLeft('the form');
 		});
 
 		it('leaves nothing when it arrives while something else runs', async () => {
