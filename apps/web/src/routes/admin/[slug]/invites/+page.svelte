@@ -147,8 +147,9 @@
 				</div>
 				<button type="button" class="btn btn-accent" onclick={copy}>{copied ? 'Länken är kopierad' : 'Kopiera länk'}</button>
 				<span class="sr-only" role="status">{copied ? 'Länken är kopierad' : ''}</span>
-				{#if sel.lead}<a class="printlink" href="/admin/{data.competition.slug}/print/leads?s={sel.id}">Skriv ut koden på ett eget papper</a>
-				{:else if !isSF}<a class="printlink" href="/admin/{data.competition.slug}/print/signs">QR-koden finns också på kontrollskylten i utskrifterna</a>{/if}
+				{#if !isSF}
+					<a class="printlink" href="/admin/{data.competition.slug}/print/{sel.lead ? 'leads' : 'volunteers'}?s={sel.id}">Skriv ut koden på ett eget papper</a>
+				{/if}
 				{#if !data.canManage}
 					<!-- Only owners and organisers replace codes. -->
 				{:else if confirmRotate !== codeKey}
@@ -164,13 +165,13 @@
 									{#if affected.length}telefonerna som gått med med den kopplas från: <strong>{affected.join(', ')}</strong>. De måste skanna den nya koden.{:else}ingen
 										telefon har gått med med den.{/if}
 								</p>
-								<p>Den vanliga koden, skylten och telefonerna som gått med med den påverkas inte.</p>
+								<p>Den vanliga koden och telefonerna som gått med med den påverkas inte.</p>
 							{:else}
 								<p>
 									Den gamla QR-koden och länken slutar fungera, och
 									{#if affected.length}telefonerna som gått med med den kopplas från: <strong>{affected.join(', ')}</strong>. De måste skanna den nya koden.{:else}ingen
 										telefon har gått med med den.{/if}
-									{#if !isSF}Utskrivna skyltar måste skrivas ut igen.{/if}
+									{#if !isSF}Papper med den gamla koden måste skrivas ut igen.{/if}
 								</p>
 								{#if !isSF}<p>Koden för kontrollansvariga och telefonerna som gått med med den påverkas inte.</p>{/if}
 							{/if}
@@ -187,7 +188,7 @@
 				<p class="hint">
 					{#if sel.hasInvite}Den här koden kan inte visas igen. {data.canManage ? 'Skapa en ny kod för att få en QR-kod.' : ''}
 					{:else if sel.lead}Ingen kod för kontrollansvariga ännu. Du kan också ge rollen till en telefon som redan gått med, under Telefoner.
-					{:else}Ingen inbjudan ännu. {data.canManage ? 'Skapa en kod och ge den till funktionären — via skylten, sms eller e-post.' : ''}{/if}
+					{:else}Ingen inbjudan ännu. {data.canManage ? 'Skapa en kod och ge den till funktionären — på papper, via sms eller e-post.' : ''}{/if}
 					{#if !data.canManage}Ägare och arrangörer kan skapa koder.{/if}
 				</p>
 				{#if data.canManage}

@@ -44,7 +44,11 @@ Spreads the patrols over the start stations. Nothing is saved until it is confir
 
 ### Utskrifter
 
-Score cards, station signs with QR codes, start lists and paper protocols as a reserve.
+Station signs, the volunteers' QR codes, score cards, start lists and paper protocols as a reserve.
+
+The sign with the station's number and name is put up at the station. The QR code is on a sheet of its own, for those who will staff the station, and the station leads have another. Signs and codes are printed separately.
+
+VIDEO-LINK-STATION-SIGNS
 
 <img src="media/features/poangkort.png" width="640" alt="Poängkort för utskrift, med patrullens nummer, QR-kod och en ruta per kontroll.">
 

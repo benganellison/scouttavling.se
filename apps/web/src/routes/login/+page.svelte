@@ -38,7 +38,7 @@
 		{/if}
 		<div class="other">
 			<strong>Inte medlem i Scouterna?</strong>
-			<p class="muted small">Funktionär: skanna QR-koden på din kontrollskylt — ingen inloggning behövs.</p>
+			<p class="muted small">Funktionär: skanna QR-koden du fick av tävlingsledningen — ingen inloggning behövs.</p>
 		</div>
 	</main>
 </div>

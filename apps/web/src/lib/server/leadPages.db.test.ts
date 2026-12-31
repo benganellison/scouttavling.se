@@ -1,6 +1,6 @@
 /**
  * Integration test against the dev/CI database: HQ's pages for station leads (kontrollansvariga). Who
- * may do what on the invites page, the leads' printouts, and how a lead's deeds read in the history.
+ * may do what on the invites page, the printed signs and code sheets, and how a lead's deeds read in the history.
  * All data is invented and removed afterwards.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 	const { loadFeed } = await import('./dashboard.ts');
 	const invites = await import('../../routes/admin/[slug]/invites/+page.server.ts');
 	const printLeads = await import('../../routes/admin/[slug]/print/leads/+page.server.ts');
+	const printVolunteers = await import('../../routes/admin/[slug]/print/volunteers/+page.server.ts');
 	const signs = await import('../../routes/admin/[slug]/print/signs/+page.server.ts');
 	const patrolPage = await import('../../routes/admin/[slug]/patrol/[nr]/+page.server.ts');
 	const conflictsPage = await import('../../routes/admin/[slug]/conflicts/+page.server.ts');
@@ -120,7 +121,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 
 		for (const lead of ['0', '1']) await expect(invites.actions.rotate(event('hq', '', { target: s1, lead }))).rejects.toMatchObject({ status: 403 });
 		await expect(invites.actions.disconnect(event('hq', '', { device: anna }))).rejects.toMatchObject({ status: 403 });
-		for (const page of [printLeads, signs]) await expect(page.actions.createMissing(event('hq', '', {}))).rejects.toMatchObject({ status: 403 });
+		for (const page of [printLeads, printVolunteers]) await expect(page.actions.createMissing(event('hq', '', {}))).rejects.toMatchObject({ status: 403 });
 		expect((await load('hq')).canManage).toBe(false);
 		for (const who of ['owner', 'organiser', 'admin'] as const) expect((await load(who)).canManage).toBe(true);
 	});
@@ -154,20 +155,36 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 		expect(leads.rows[0]).toMatchObject({ status: 'joined', devices: expect.arrayContaining(['Anna', 'Lea (kontrollansvarig)']) });
 	});
 
-	it('prints the leads’ codes on pages of their own, and never on the signs', async () => {
+	it('prints the leads’ codes on pages of their own', async () => {
 		const secret = await secretOf(true);
 		const { qrSvg } = await import('./invites.ts');
 		const leadQr = await qrSvg(`http://localhost/j/${secret}`, { margin: 0 });
 		const sheets = await printLeads.load(event('hq'));
 		expect(sheets).toMatchObject({ sheets: [{ id: s1, qr: leadQr }], missing: 1, canManage: false });
 		expect((await printLeads.load(event('hq', `?s=${s2}`))).sheets).toEqual([]);
-		expect((await signs.load(event('hq'))).signs.map((s) => s.qr)).not.toContain(leadQr);
+		expect((await printVolunteers.load(event('hq'))).sheets.map((s) => s.qr)).not.toContain(leadQr);
 
 		await printLeads.actions.createMissing(event('owner', '', {}));
 		expect((await printLeads.load(event('hq'))).sheets.map((s) => s.id)).toEqual([s1, s2]);
 		// The one that existed is the same, and no ordinary code was made.
 		expect(await secretOf(true)).toBe(secret);
 		expect([...(await activeInvites(comp.id)).keys()]).toEqual([s1]);
+	});
+
+	it('prints the volunteers’ codes on pages of their own, and the signs with number and name only', async () => {
+		const { qrSvg } = await import('./invites.ts');
+		const secret = await secretOf(false);
+		const qr = await qrSvg(`http://localhost/j/${secret}`, { margin: 0 });
+		const [sheet] = (await printVolunteers.load(event('hq', `?s=${s1}`))).sheets;
+		expect(sheet).toEqual({ id: s1, code: 'K1', name: 'Kontroll 1', qr });
+		expect(await printVolunteers.load(event('hq'))).toMatchObject({ sheets: [{ id: s1 }], missing: 1, canManage: false });
+
+		const page = await signs.load(event('owner'));
+		expect(page.signs).toEqual([
+			{ id: s1, code: 'K1', name: 'Kontroll 1' },
+			{ id: s2, code: 'K2', name: 'Kontroll 2' }
+		]);
+		expect(Object.keys(page).sort()).toEqual(['branding', 'competition', 'signs']);
 	});
 
 	it('what a lead does reads as a lead’s in the history and the feed', async () => {
@@ -235,9 +252,17 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 
 		const { latestSeq } = await import('./changes.ts');
 		const leads = await secretOf(true);
+		const { inviteInfo } = await import('./field/join.ts');
+		expect(await inviteInfo(ordinary)).toMatchObject({ station: { id: s1 } });
 		const cursor = await latestSeq(comp.id);
 		await invites.actions.rotate(event('organiser', '', { target: s1 }));
 		expect(await secretOf(true)).toBe(leads);
+		// Papers with the old code are no use any more, and new ones have the new code.
+		expect(await inviteInfo(ordinary)).toBeNull();
+		await expect(join(ordinary, 'Sen')).rejects.toMatchObject({ status: 404 });
+		const { qrSvg } = await import('./invites.ts');
+		const fresh = await qrSvg(`http://localhost/j/${await secretOf(false)}`, { margin: 0 });
+		expect((await printVolunteers.load(event('hq', `?s=${s1}`))).sheets.map((s) => s.qr)).toEqual([fresh]);
 		expect(await latestSeq(comp.id)).toBeGreaterThan(cursor);
 	});
 

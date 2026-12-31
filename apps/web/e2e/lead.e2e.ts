@@ -4,6 +4,7 @@
  * Run: (in apps/web) PORT=5203 scripts/dev-server.sh start && npx playwright test -c e2e/lead.config.ts
  */
 import { test, expect, type Browser, type Page } from '@playwright/test';
+import QRCode from 'qrcode';
 import { SLUG, clearScores, compId, createInvite, patrolId, scoresFor, sql } from './field-db.ts';
 import { join, packOf, pickByNumber, scoreK6 } from './field-phone.ts';
 import { login } from './support.ts';
@@ -531,7 +532,7 @@ test('the pages with codes say how many are missing, also when it is one', async
 		).length;
 	for (const [path, lead, text] of [
 		['leads', true, '1 kontroll har ingen kod'],
-		['signs', false, '1 kontroll saknar QR-kod']
+		['volunteers', false, '1 kontroll har ingen kod']
 	] as const) {
 		const first = await hq.context().newPage();
 		await first.goto(`/admin/${SLUG}/print/${path}`);
@@ -546,4 +547,66 @@ test('the pages with codes say how many are missing, also when it is one', async
 		await expect(page.getByRole('button', button)).toHaveText('Skapa kod för 1 kontroll');
 		await page.close();
 	}
+});
+
+test('the signs have no code, and the code sheet’s lets a volunteer join', async ({ browser }) => {
+	const cid = await compId();
+	const [st] = await sql`select id from station where competition_id = ${cid} and name = ${STATION}`;
+	const page = await hq.context().newPage();
+	await page.goto(`/admin/${SLUG}/print/volunteers`);
+	const create = page.getByRole('button', { name: /^Skapa kod/ });
+	if (await create.isVisible()) await create.click();
+	await expect(create).toHaveCount(0);
+
+	// The station's own code: what the sheet shows is the link on the invites page.
+	await page.goto(`/admin/${SLUG}/invites?s=${st.id}`);
+	const link = await page.locator('#invlink').inputValue();
+	await page.getByRole('link', { name: 'Skriv ut koden på ett eget papper' }).click();
+	const sheet = page.getByTestId('volunteer-sheet');
+	await expect(sheet).toHaveCount(1);
+	await expect(sheet).toContainText(STATION);
+	await expect(sheet).toContainText('Funktionär Sätt inte upp på kontrollen');
+	const modules = /stroke="#000000" d="([^"]+)"/.exec(await QRCode.toString(link, { type: 'svg', errorCorrectionLevel: 'M', margin: 0 }))![1];
+	await expect(sheet.locator(`.qr path[d="${modules}"]`)).toHaveCount(1);
+
+	// Nothing of any code on the signs' page, nor in the data behind it.
+	const codes: string[] = [];
+	for (const kind of ['volunteers', 'leads']) {
+		await page.goto(`/admin/${SLUG}/print/${kind}`);
+		codes.push(...(await page.locator('.sheet .qr path[stroke]').evaluateAll((all) => all.map((p) => p.getAttribute('d')!))));
+	}
+	expect(codes).toContain(modules);
+	await page.goto(`/admin/${SLUG}/print/signs`);
+	await expect(page.getByRole('region', { name: new RegExp(`^Skylt K\\d+ ${STATION}$`) })).toContainText(STATION);
+	for (const text of [
+		await page.content(),
+		await (await page.request.get(page.url())).text(),
+		await (await page.request.get(`${page.url()}/__data.json`)).text()
+	]) {
+		expect(text).toContain(STATION);
+		expect(text).not.toContain('/j/');
+		expect(codes.filter((c) => text.includes(c))).toEqual([]);
+	}
+
+	// The number stays on the paper, also a wide one that an organiser has chosen.
+	for (const code of ['MM', 'MMM', 'LUNCH', 'WWWWWW']) {
+		await sql`update station set custom_code = ${code} where id = ${st.id}`;
+		await page.reload();
+		const sign = page.getByRole('region', { name: `Skylt ${code} ${STATION}` });
+		await expect(sign.locator('.code')).toHaveText(code);
+		const [paper, text] = await sign.evaluate((el) => {
+			const range = document.createRange();
+			range.selectNodeContents(el.querySelector('.code')!);
+			return [el.getBoundingClientRect(), range.getBoundingClientRect()].map((r) => ({ left: r.left, right: r.right }));
+		});
+		expect(text.right - text.left).toBeGreaterThan(200);
+		expect(text.right).toBeLessThan(paper.right - 18);
+	}
+	await sql`update station set custom_code = null where id = ${st.id}`;
+	await page.close();
+
+	const volunteer = await newPhone(browser);
+	await join(volunteer, new URL(link).pathname.split('/').at(-1)!, 'Siv Skanner');
+	await expect(volunteer.getByRole('heading', { name: new RegExp(`· ${STATION}$`) })).toBeVisible();
+	await volunteer.context().close();
 });

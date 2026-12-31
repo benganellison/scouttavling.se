@@ -110,7 +110,7 @@
 			{
 				state: 'todo',
 				title: 'Utskrifter',
-				desc: 'Kontrollskyltar med QR-kod, patrullpass och reservprotokoll',
+				desc: 'Kontrollskyltar, koder för funktionärer, poängkort och reservprotokoll',
 				cta: 'Utskrifter',
 				href: `${base}/print`
 			}
