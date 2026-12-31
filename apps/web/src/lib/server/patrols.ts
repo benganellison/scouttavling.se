@@ -225,7 +225,7 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by
 	}
 	if (values.status && values.status !== 'registered')
 		await setPatrolStatus(tx, { competitionId, patrolId: created.id, from: 'registered', to: values.status, userId: by.userId, feed: false });
-	await saveMembers(tx, created.id, values, by);
+	await saveMembers(tx, competitionId, created.id, values, by);
 	return created;
 }
 
@@ -241,7 +241,7 @@ async function changePatrol(tx: Tx, competitionId: string, id: string, values: P
 		.leftJoin(schema.member, and(eq(schema.member.patrolId, schema.patrol.id), eq(schema.member.isLeader, true)))
 		.where(and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId)));
 	if (!cur) return false;
-	const leader = await saveMembers(tx, id, values, by);
+	const leader = await saveMembers(tx, competitionId, id, values, by);
 	if (cur.contactIsLeader && values.contactIsLeader === undefined && values.contactName)
 		values = leader && sameName(values.contactName, fullName(leader)) ? { ...values, contactName: undefined } : { ...values, contactIsLeader: false };
 	// Left as it is, the number would tie the patrol to the former contact's ScoutID.
@@ -285,8 +285,8 @@ function sameContact(
 }
 
 /** Saves the members and who of them leads the patrol, where `values` mentions it. Returns the patrol leader. */
-async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues, by: RemovedBy) {
-	if (values.members) values = { ...values, members: await withoutDeleted(tx, patrolId, values.members) };
+async function saveMembers(tx: Tx, competitionId: string, patrolId: string, values: PatrolValues, by: RemovedBy) {
+	if (values.members) values = { ...values, members: await withoutDeleted(tx, competitionId, patrolId, values.members) };
 	const ids = values.members && (await replaceMembers(tx, patrolId, values.members, by));
 	const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
 	const now = members.find((m) => m.isLeader);
@@ -343,7 +343,7 @@ async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[], 
 }
 
 /** Leaves out who has been permanently deleted: a page that was open before still has them, with their id. */
-async function withoutDeleted(tx: Tx, patrolId: string, wanted: MemberValues[]): Promise<MemberValues[]> {
+async function withoutDeleted(tx: Tx, competitionId: string, patrolId: string, wanted: MemberValues[]): Promise<MemberValues[]> {
 	const ids = wanted.flatMap((m) => m.id || []);
 	if (!ids.length) return wanted;
 	const known = await tx.select({ id: schema.memberWithRemoved.id }).from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, patrolId));
@@ -353,7 +353,7 @@ async function withoutDeleted(tx: Tx, patrolId: string, wanted: MemberValues[]):
 	const deleted = await tx
 		.select({ id: memberId })
 		.from(schema.auditLog)
-		.where(and(eq(schema.auditLog.action, DELETE_MEMBER), inArray(memberId, unknown)));
+		.where(and(eq(schema.auditLog.competitionId, competitionId), eq(schema.auditLog.action, DELETE_MEMBER), inArray(memberId, unknown)));
 	return wanted.filter((m) => !deleted.some((d) => d.id === m.id));
 }
 
