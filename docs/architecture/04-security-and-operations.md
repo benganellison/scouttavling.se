@@ -571,7 +571,7 @@ Built in v0.1 (2026-10-26), decided with the product owner. Code: `apps/web/src/
 ### 10.3 Audit log
 
 - `audit_log` is **append-only**: a trigger (in `0000_initial.sql`) rejects `UPDATE`, `DELETE` and `TRUNCATE`; there is no update/delete path in the app. Columns: `at`, `actor_user_id` (null for the CLI), `actor_kind` (`user`/`site_admin`/`cli`), `action`, `target_type`/`target_id`, `competition_id`, `series_id`, `reason`, `details` (jsonb). No foreign keys, so rows outlive what they mention.
-- Logged: every owner/organiser change (A), every site-admin action and CLI grant/revoke, every "Ta bort personuppgifter" (owner or site admin), and every permanent deletion of one patrol or member (ids and counts).
+- Logged: every owner/organiser change (A), every site-admin action and CLI grant/revoke, every "Ta bort personuppgifter" (owner or site admin), and every permanent deletion of one patrol or member (ids and counts; a member's id must stay in `details`, 05 §4).
 - **Personal data:** rows store **ids only**; names are looked up when the log is read ("Borttagen användare" when the account is gone). Removing a competition's personal data therefore never needs to touch the log. The free-text **reason must not contain patrol member names**; every reason field says so. This replaces the "pseudonymise the audit log" job in §6.4 for these rows.
 - Read: `/site-admin/audit` (filter by event type, site-admin only, competition/series address, date range); owners see their competition's (and series') entries read-only in Inställningar → Händelselogg.
 

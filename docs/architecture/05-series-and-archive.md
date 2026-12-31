@@ -71,7 +71,24 @@ Implementation: `anonymiseCompetition()` is the only entry point. It works in on
 - **With the rest:** "Ta bort personuppgifter" deletes removed patrols as rows, with their members, scores, reports, conflicts and history (`butDeletes` in the list). Patrols that are not removed are emptied, as in the table below. Their removed members are deleted with the others.
 - **"Is any left?"** and the overdue list count every removed patrol, also one without contact, links or members.
 - **The export** says for each patrol and member when, by whom and which way it was removed (`removed`, with nulls when it isn't).
-- **One at a time:** an owner deletes a removed patrol or member permanently on the page Borttagna, also while the competition runs (`deletePatrolForever`, `deleteMemberForever` in `patrols.ts`). For a patrol, what phones sent about it is emptied in `command` too. For a member of a removed patrol who is also its contact, the contact details go as well. Volunteers' comments about a patrol stay when only a member is deleted. A form that was open before the deletion can't bring the member back: the id is looked up in the audit log.
+- **One at a time:** an owner deletes a removed patrol or member permanently on the page Borttagna, also while the competition runs (`deletePatrolForever`, `deleteMemberForever` in `patrols.ts`). For a patrol, what phones sent about it is emptied in `command` too. For a member of a removed patrol who is also its contact, the contact details go as well. A form that was open before the deletion can't bring the member back: the id is looked up in the audit log.
+
+**Where a name can remain.** After "Ta bort personuppgifter":
+
+- in backups, as above;
+- on volunteers' phones, until the phone has contact again or its access ends, at most a week after the competition;
+- in texts that organisers write themselves (`info_text`, `confirmation_text`, and the reason in the audit log), and in patrol names, if somebody put a person's name there;
+- in the server's memory (patrol names in results and the prize ceremony), for minutes or until a restart;
+- outside the app: exported and imported files, printouts, open pages and email.
+
+After a permanent deletion of one patrol or member, also:
+
+- a volunteer's own reports and comments, in the log on their phone;
+- when only a member is deleted: volunteers' comments about the patrol, and the contact details of a patrol that is not removed, if they are that person's. The page says so;
+- in messages to volunteers;
+- where the person is stored a second time, in another patrol or under another spelling.
+
+No list of deleted names is kept, so a new registration or an old import file can bring a name in again. `nothingLeft.db.test.ts` searches every column in the database, except images, after each kind of deletion.
 
 ### Every text/reference column that could identify a person
 
