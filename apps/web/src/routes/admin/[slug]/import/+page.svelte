@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { fieldsInFile, matchAll, payloadRow } from './validate.ts';
+	import { fieldsInFile, leaderAfter, matchAll, payloadRow } from './validate.ts';
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
@@ -128,6 +128,24 @@
 		return new Map(importable.map((r, i) => [r._i, hits[i]]));
 	});
 	const matchStatus = (r: { _i: number }) => (matches.get(r._i) ? 'update' : 'new');
+
+	/** Who will be patrol leader, row by row. A patrol is imported without one too. */
+	const leaders = $derived(
+		new Map(
+			importable.map((r) => [
+				r._i,
+				leaderAfter(
+					{ leaderName: inFile.has('leaderName') ? r.leaderName : undefined, members: inFile.has('members') ? r.members : undefined },
+					matches.get(r._i) ?? null
+				)
+			])
+		)
+	);
+	const named = (pick: (l: ReturnType<typeof leaderAfter>) => unknown) => importable.filter((r) => pick(leaders.get(r._i)!)).map((r) => r.patrolName.trim());
+	const withoutLeader = $derived(named((l) => !l.name));
+	const leaderNoMatch = $derived(named((l) => l.unmatched));
+	const leaderGone = $derived(named((l) => l.gone));
+	const listed = (names: string[]) => new Intl.ListFormat('sv').format(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
 
 	type RowStatus = { label: string; cls: string };
 	function rowStatus(r: (typeof rows)[number]): RowStatus {
@@ -517,9 +535,28 @@
 							{#if issue.kind === 'missingName'}<span class="muted">Raderna utan patrullnamn importeras inte.</span>{/if}
 						</div>
 					{/if}
-				{:else}
-					<p class="muted">Inget att anmärka. Snyggt!</p>
 				{/each}
+				{#if !inFile.has('leaderName') || leaderNoMatch.length || leaderGone.length || withoutLeader.length}
+					<div class="issue info" data-testid="import-leaders">
+						{#if !inFile.has('leaderName')}
+							<strong>Filen har ingen kolumn för patrulledare</strong>
+						{:else if leaderNoMatch.length}
+							<strong>Patrulledaren i filen hittades inte bland medlemmarna: {listed(leaderNoMatch)}</strong>
+						{:else}
+							<strong>Alla patruller får inte någon patrulledare</strong>
+						{/if}
+						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {listed(leaderGone)}.</span>{/if}
+						<span class="muted">
+							{#if withoutLeader.length}
+								{withoutLeader.length}
+								{withoutLeader.length === 1 ? 'patrull' : 'patruller'} importeras utan patrulledare. Välj en senare under Patruller.
+							{/if}
+							En patrulledare som redan är vald behålls så länge scouten är kvar i patrullen.
+						</span>
+					</div>
+				{:else if !base.issues.length}
+					<p class="muted">Inget att anmärka. Snyggt!</p>
+				{/if}
 			</section>
 
 			<section class="card preview" aria-labelledby="pv-h">
@@ -534,20 +571,24 @@
 						<thead
 							><tr
 								><th scope="col">Patrull</th><th scope="col">Klass</th><th scope="col">Kår</th><th scope="col">Kontakt</th><th scope="col">Scouter</th><th
-									scope="col">Status</th
-								></tr
+									scope="col">Patrulledare</th
+								><th scope="col">Status</th></tr
 							></thead
 						>
 						<tbody>
 							{#each rows as r (r._i)}
 								{@const st = rowStatus(r)}
 								{@const update = matchStatus(r) === 'update'}
+								{@const leader = leaders.get(r._i)}
 								<tr>
 									<td class="strong">{r.patrolName || '—'}</td>
 									<td class:bad={r._unknown}>{r.trackText || (update ? 'Behålls' : '—')}</td>
 									<td>{update && !inFile.has('troop') ? 'Behålls' : r.troop}</td>
-									<td>{update && !inFile.has('contactName') ? 'Behålls' : r.contactName}</td>
+									<td>{update && (!inFile.has('contactName') || (!r.contactName && matches.get(r._i)?.contactIsLeader)) ? 'Behålls' : r.contactName}</td>
 									<td class="num">{update && !inFile.has('members') ? 'Behålls' : r.members.length}</td>
+									<td
+										>{#if leader?.name}{leader.name}{leader.from === 'kept' ? ' (behålls)' : ''}{:else}<span class="muted">Saknas</span>{/if}</td
+									>
 									<td><span class="pill {st.cls}">{st.label}</span></td>
 								</tr>
 							{/each}

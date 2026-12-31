@@ -29,7 +29,8 @@ describe.skipIf(!ok)('migration 0005 on existing patrols (database)', () => {
 			for (const e of entries.filter((e) => e.idx < 5)) for (const s of statements(e.tag)) await sql.unsafe(s);
 			const [comp] = await sql`insert into competition (slug, name, start_date, end_date, patrol_code_key)
 				values ('gammal', 'Gammal tävling', '2026-05-16', '2026-05-16', 'k') returning id`;
-			const patrols = await sql`insert into patrol (competition_id, number, name, contact_name, contact_phone, contact_email, contact_member_no, manage_token_hash) values
+			const patrols =
+				await sql`insert into patrol (competition_id, number, name, contact_name, contact_phone, contact_email, contact_member_no, manage_token_hash) values
 				(${comp.id}, 101, 'Ekorrarna', 'Kim Testsson', '070-123 45 67', 'kim@example.org', '3900101', 'hash'),
 				(${comp.id}, 102, 'Vargarna', 'Alva Påhittad', null, null, null, null),
 				(${comp.id}, 103, 'Lodjuren', '', '', '', '', null),

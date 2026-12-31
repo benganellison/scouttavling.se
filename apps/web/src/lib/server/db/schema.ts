@@ -365,7 +365,12 @@ export const member = pgTable(
 		/** Patrol leader: at most one per patrol. Kept on the member, so it can never be somebody outside the patrol. */
 		isLeader: boolean('is_leader').notNull().default(false)
 	},
-	(t) => [index('member_patrol_idx').on(t.patrolId), uniqueIndex('member_one_leader').on(t.patrolId).where(sql`${t.isLeader}`)]
+	(t) => [
+		index('member_patrol_idx').on(t.patrolId),
+		uniqueIndex('member_one_leader')
+			.on(t.patrolId)
+			.where(sql`${t.isLeader}`)
+	]
 );
 
 // ---------- field devices ----------

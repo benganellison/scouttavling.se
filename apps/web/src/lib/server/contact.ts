@@ -9,7 +9,9 @@ import * as schema from './db/schema.ts';
 // Written out in full: Drizzle leaves out the table's name in a query with one table, and "id" would then be the member's.
 const patrol = (column: string) => sql`"patrol".${sql.identifier(column)}`;
 
-export const leaderNameSql = sql<string | null>`(${sql`select trim(l.first_name || ' ' || l.last_name) from ${schema.member} l where l.patrol_id = ${patrol('id')} and l.is_leader`})`;
+export const leaderNameSql = sql<
+	string | null
+>`(${sql`select trim(l.first_name || ' ' || l.last_name) from ${schema.member} l where l.patrol_id = ${patrol('id')} and l.is_leader`})`;
 export const contactNameSql = sql<string | null>`(${sql`case when ${patrol('contact_is_leader')} then ${leaderNameSql} else ${patrol('contact_name')} end`})`;
 
 /** A patrol as it is read: `contactName` is the contact's name whoever it is, `leaderName` null without a patrol leader. */

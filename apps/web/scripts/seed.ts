@@ -238,7 +238,7 @@ async function main() {
 		.insert(s.member)
 		.values(
 			patrols.flatMap((p) =>
-				['Elsa', 'Noah', 'Maja', 'Liam'].map((firstName, i) => ({ patrolId: p.id, firstName, lastName: ['Ek', 'Berg', 'Lind', 'Holm'][i] }))
+				['Elsa', 'Noah', 'Maja', 'Liam'].map((firstName, i) => ({ patrolId: p.id, firstName, lastName: ['Ek', 'Berg', 'Lind', 'Holm'][i], isLeader: i === 0 }))
 			)
 		);
 

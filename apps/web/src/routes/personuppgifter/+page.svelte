@@ -34,8 +34,7 @@
 		<ul>
 			<li><strong>Patrullen:</strong> namn, kår, klass, poäng och var den har varit under tävlingen, för att genomföra tävlingen och visa resultat.</li>
 			<li>
-				<strong>Scouterna i patrullen:</strong> för- och efternamn, kår och vem av dem som är patrulledare. Vi sparar aldrig personnummer, födelsedatum eller
-				ålder.
+				<strong>Scouterna i patrullen:</strong> för- och efternamn, kår och vem av dem som är patrulledare. Vi sparar aldrig personnummer, födelsedatum eller ålder.
 			</li>
 			<li>
 				<strong>Kontaktperson:</strong> namn, telefon och e-post, så att arrangören kan nå patrullen före och under tävlingen. Kontaktpersonen kan vara patrulledaren

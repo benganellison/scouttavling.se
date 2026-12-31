@@ -17,6 +17,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
 	const { asc, eq, inArray } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
+	const { loadPatrols } = await import('#lib/server/prep.ts');
 	const { actions } = await import('./+page.server.ts');
 
 	const run = randomBytes(4).toString('hex');
@@ -124,6 +125,52 @@ describe.skipIf(!ok)('import (database)', async () => {
 		expect(await patrols()).toEqual([{ ...before[0], contactPhone: '070-999 88 77' }, before[1]]);
 		expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Bo', 'Cleo', 'Dan']);
 		expect((await members()).slice(0, 3)).toEqual(scouts);
+	});
+
+	describe('the patrol leader', () => {
+		const leaders = async () => (await loadPatrols(comp.id)).map((p) => p.leaderName);
+		const file = (leaders: [string, string]) =>
+			[
+				'Patrullnamn;Kår;Patrulledare;Medlemmar',
+				`Ekorrarna;Testkåren;${leaders[0]};"Alva Påhittad, Testkåren\nBo Påhittad"`,
+				`Vargarna;Testkåren;${leaders[1]};"Cleo Påhittad"`
+			].join('\n');
+
+		it('comes from the column when it names a member; without a match the patrol is imported all the same', async () => {
+			expect(await importCsv(file(['bo påhittad, 2012', 'Okänd Person']))).toMatchObject({ created: 2, members: 3 });
+			expect(await leaders()).toEqual(['Bo Påhittad', null]);
+		});
+
+		it('the same file twice keeps the leader and creates no duplicates', async () => {
+			await importCsv(file(['Bo Påhittad', '']));
+			const [before, scouts] = [await patrols(), await members()];
+			expect(await importCsv(file(['Bo Påhittad', '']))).toMatchObject({ created: 0, updated: 2 });
+			expect(await patrols()).toEqual(before);
+			expect(await members()).toEqual(scouts);
+			expect(await leaders()).toEqual(['Bo Påhittad', null]);
+		});
+
+		it('one chosen in the app is kept without the column, with an empty cell and without a match, and is still the contact', async () => {
+			await importCsv(FILE);
+			const [p] = await patrols();
+			await db
+				.update(schema.member)
+				.set({ isLeader: true })
+				.where(eq(schema.member.id, (await members())[0].id));
+			await db.update(schema.patrol).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrol.id, p.id));
+			for (const csv of [
+				file(['', '']),
+				file(['Okänd Person', '']),
+				'Patrullnamn;Kår\nEkorrarna;Testkåren',
+				'Patrullnamn;Kår;Kontaktperson\nEkorrarna;Testkåren;'
+			]) {
+				expect(await importCsv(csv)).toMatchObject({ created: 0 });
+				expect((await loadPatrols(comp.id))[0]).toMatchObject({ leaderName: 'Alva Påhittad', contactName: 'Alva Påhittad', contactIsLeader: true });
+			}
+			// The column alone is enough: the members are already here.
+			await importCsv('Patrullnamn;Kår;Patrulledare\nEkorrarna;Testkåren;Bo Påhittad');
+			expect((await loadPatrols(comp.id))[0]).toMatchObject({ leaderName: 'Bo Påhittad', contactName: 'Bo Påhittad' });
+		});
 	});
 
 	it('a new patrol from a file with only names gets the usual empty values', async () => {
