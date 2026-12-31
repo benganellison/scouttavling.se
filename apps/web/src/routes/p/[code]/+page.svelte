@@ -16,6 +16,9 @@
 		<p>Är du funktionär? Öppna koden i poängappen för att rapportera.</p>
 		<a class="btn btn-primary big" href="/f/{data.patrol.slug}/scan?nr={data.patrol.number}">Öppna i poängappen</a>
 		<p class="small">Det här är patrullens kod för kontrollerna. Resultat publiceras av tävlingsledningen.</p>
+	{:else if data.removed}
+		<h1>Patrullen är borttagen</h1>
+		<p>Kontakta arrangören om det är fel.</p>
 	{:else}
 		<h1>Okänd patrullkod</h1>
 		<p>Koden kunde inte kännas igen. Kontrollera att hela QR-koden skannades.</p>

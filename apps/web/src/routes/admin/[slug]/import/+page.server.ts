@@ -42,7 +42,7 @@ export async function load(event) {
 
 export const actions = {
 	commit: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { comp, user } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const form = await event.request.formData();
 		const keys = [...form.keys()];
 		if (keys.some((k) => k !== 'payload')) return fail(400, { message: 'Okända fält i importen' });
@@ -86,7 +86,8 @@ export const actions = {
 						members: members?.length ? members : undefined
 					};
 					return { id: hits[i]?.id ?? null, values };
-				})
+				}),
+				{ via: 'import', userId: user.id }
 			);
 			const updated = hits.filter(Boolean).length;
 			const linked = rows.filter((r) => r.contactMemberNo).length;

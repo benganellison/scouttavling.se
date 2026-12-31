@@ -16,7 +16,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('import (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
-	const { asc, eq, inArray } = await import('drizzle-orm');
+	const { asc, eq, inArray, isNotNull } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { loadPatrols } = await import('#lib/server/prep.ts');
 	const { actions, load } = await import('./+page.server.ts');
@@ -87,6 +87,23 @@ describe.skipIf(!ok)('import (database)', async () => {
 		expect(await importCsv(FILE)).toEqual({ imported: 2, created: 0, updated: 2, linked: 2, members: 3 });
 		expect(await patrols()).toEqual(before);
 		expect(await members()).toEqual(scouts);
+	});
+
+	it('a member who is no longer in the file is removed, and the same one again when it is; nobody else is', async () => {
+		await importCsv(FILE);
+		const scouts = await members();
+		const removed = async () =>
+			(await db.select().from(schema.memberWithRemoved).where(isNotNull(schema.memberWithRemoved.removedVia)))
+				.filter((m) => scouts.some((s) => s.id === m.id))
+				.map((m) => [m.firstName, m.removedBy, m.removedVia]);
+		await importCsv(FILE);
+		expect(await removed()).toEqual([]);
+		const without = FILE.replace('\nBo Påhittad', '');
+		await importCsv(without);
+		await importCsv(without);
+		expect(await removed()).toEqual([['Bo', userId, 'import']]);
+		await importCsv(FILE);
+		expect([await removed(), await members()]).toEqual([[], scouts]);
 	});
 
 	it('the same file twice at the same moment makes each patrol once', async () => {

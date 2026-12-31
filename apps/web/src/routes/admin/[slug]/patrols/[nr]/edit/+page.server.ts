@@ -1,9 +1,9 @@
 import { error, redirect } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
 import { patrolColumns } from '#lib/server/contact.ts';
 import { db, schema } from '#lib/server/db/index.ts';
+import { removePatrol } from '#lib/server/patrols.ts';
 import { loadTracks } from '#lib/server/prep.ts';
 import { savePatrol } from '../../patrolForm.server.ts';
 
@@ -55,13 +55,9 @@ export const actions = {
 		redirect(303, `/admin/${comp.slug}/patrols?saved=${res.number}`);
 	},
 	delete: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { comp, user } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const p = await findPatrol(comp.id, event.params.nr);
-		await db.transaction(async (tx) => {
-			// eslint-disable-next-line no-restricted-syntax -- the removal itself comes in the next commit
-			await tx.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, p.id));
-			await recordChange(tx, comp.id, 'patrol', p.id);
-		});
+		await db.transaction((tx) => removePatrol(tx, comp.id, p.id, { via: 'organiser', userId: user.id }));
 		redirect(303, `/admin/${comp.slug}/patrols`);
 	}
 };

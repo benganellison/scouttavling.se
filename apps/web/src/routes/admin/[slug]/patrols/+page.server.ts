@@ -41,11 +41,11 @@ export async function load(event) {
 
 export const actions = {
 	togglePaid: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug);
+		const { comp, user } = await requireCompetition(event, event.params.slug);
 		const form = await event.request.formData();
 		const id = String(form.get('id') ?? '');
 		const paid = form.get('paid') === '1';
-		await db.transaction((tx) => updatePatrol(tx, comp.id, id, { paid }));
+		await db.transaction((tx) => updatePatrol(tx, comp.id, id, { paid }, { via: 'organiser', userId: user.id }));
 		return { ok: true };
 	}
 };

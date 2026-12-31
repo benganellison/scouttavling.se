@@ -109,6 +109,8 @@ class PatrolAtStation {
 		readonly competitionId: string,
 		readonly patrolId: string,
 		readonly stationId: string,
+		/** Reports are kept as for others, but nobody decides anything until it is restored. */
+		readonly patrolRemoved: boolean,
 		public items: ItemRows[]
 	) {}
 
@@ -116,13 +118,13 @@ class PatrolAtStation {
 	static async lock(tx: Tx, competitionId: string, patrolId: string, stationId: string): Promise<PatrolAtStation | null> {
 		await lockPatrol(tx, patrolId);
 		const [owner] = await tx
-			.select({ patrol: schema.patrolWithRemoved.competitionId, station: schema.station.competitionId })
+			.select({ patrol: schema.patrolWithRemoved.competitionId, station: schema.station.competitionId, removedAt: schema.patrolWithRemoved.removedAt })
 			.from(schema.station)
 			.innerJoin(schema.patrolWithRemoved, eq(schema.patrolWithRemoved.id, patrolId))
 			.where(eq(schema.station.id, stationId))
 			.limit(1);
 		if (owner?.patrol !== competitionId || owner.station !== competitionId) return null;
-		const at = new PatrolAtStation(tx, competitionId, patrolId, stationId, []);
+		const at = new PatrolAtStation(tx, competitionId, patrolId, stationId, owner.removedAt !== null, []);
 		await at.reload();
 		return at;
 	}
@@ -612,6 +614,7 @@ export async function correctScore(
 		const stationId = await stationOfItem(tx, w.itemId);
 		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
 		if (!at) return rejected('invalid', 'Okänd kontroll');
+		if (at.patrolRemoved) return rejected('gone', PATROL_REMOVED);
 		const i = at.get(w.itemId);
 		if (w.by.kind === 'lead') {
 			const no = await refuseLead(tx, w.competitionId, stationId, w.by);
@@ -649,6 +652,7 @@ export type Choice =
 export type DecideResult = { ok: true; message: string } | ({ ok: false; status: 400 | 403 | 404 | 409 } & LeadRefusal);
 const STATUS = { invalid: 400, not_lead: 403, hq: 403, gone: 404, changed: 409 } as const;
 const refused = (code: LeadRefusal['code'], message: string): DecideResult => ({ ok: false, status: STATUS[code], code, message });
+const PATROL_REMOVED = 'Patrullen är borttagen.';
 const GONE = 'Konflikten är redan löst';
 const CHANGED = 'Konflikten har ändrats. Titta igen innan du bestämmer.';
 
@@ -680,7 +684,7 @@ export async function decideConflict(
 		}
 		// Read again now that the patrol is locked: somebody else may just have decided.
 		const [now] = await tx.select({ status: schema.conflict.status }).from(schema.conflict).where(eq(schema.conflict.id, id));
-		if (!at || now.status !== 'open') return refused('gone', GONE);
+		if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
 		if (decider.kind === 'lead' && hqOnly(at.items)) return refused('hq', HQ_DECIDES_CONFLICT);
 		if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
 		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
@@ -729,7 +733,7 @@ export async function decideParked(competitionId: string, id: string, choice: 'u
 		const stationId = parked && (await stationOfItem(tx, parked.itemId));
 		const at = stationId && (await PatrolAtStation.lock(tx, competitionId, parked.patrolId, stationId));
 		const [now] = await tx.select({ status: schema.scoreConflict.status }).from(schema.scoreConflict).where(own);
-		if (!at || now.status !== 'open') return refused('gone', GONE);
+		if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
 		let message = 'Rapporten används inte.';
 		if (choice === 'use') {
 			const i = at.get(parked.itemId);

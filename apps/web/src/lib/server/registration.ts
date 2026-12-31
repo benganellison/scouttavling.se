@@ -11,7 +11,7 @@ import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { patrolColumnsWithRemoved } from './contact.ts';
-import { createPatrol, lockForNewPatrols, updatePatrol } from './patrols.ts';
+import { createPatrol, lockForNewPatrols, spotCount, updatePatrol, type RemovedBy } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { lockPatrol } from './scores.ts';
@@ -36,6 +36,11 @@ export { publicOrigin } from './origin.ts';
 
 export { qrSvg } from './qr.ts';
 
+export { spotCount } from './patrols.ts';
+
+/** The contact has no account. */
+const BY_CONTACT: RemovedBy = { via: 'manage_link', userId: null };
+
 export const encryptToken = (patrolCodeKey: string, token: string) => seal(patrolCodeKey, FOLLOW_KEY_CONTEXT, token);
 export const decryptToken = (patrolCodeKey: string, enc: string | null) => unseal(patrolCodeKey, FOLLOW_KEY_CONTEXT, enc);
 
@@ -54,17 +59,6 @@ export async function isMember(competitionId: string, userId: string | undefined
 		.where(and(eq(schema.competitionMember.competitionId, competitionId), eq(schema.competitionMember.userId, userId)))
 		.limit(1);
 	return rows.length > 0;
-}
-
-type Q = Pick<typeof db, 'select'>;
-
-/** Patrols that take a spot. */
-export async function spotCount(competitionId: string, q: Q = db): Promise<number> {
-	const [r] = await q
-		.select({ n: sql<number>`count(*)::int` })
-		.from(schema.patrol)
-		.where(and(eq(schema.patrol.competitionId, competitionId), patrolsWhere(takesSpot)));
-	return r?.n ?? 0;
 }
 
 export function windowFor(comp: CompRow, patrolCount: number, now = new Date()) {
@@ -119,21 +113,27 @@ export async function registerPatrol(compId: string, data: RegistrationData): Pr
 		if (w.state === 'full') return { ok: false, reason: 'full' } as const;
 		if (w.state !== 'open') return { ok: false, reason: 'closed' } as const;
 		const { patrolName, ...rest } = data;
-		const { number } = await createPatrol(tx, comp.id, {
-			...rest,
-			name: patrolName,
-			links: {
-				manageTokenHash: await sha256(manageToken),
-				followTokenHash: await sha256(followToken),
-				followTokenEnc: await encryptToken(comp.patrolCodeKey, followToken)
-			}
-		});
+		const { number } = await createPatrol(
+			tx,
+			comp.id,
+			{
+				...rest,
+				name: patrolName,
+				links: {
+					manageTokenHash: await sha256(manageToken),
+					followTokenHash: await sha256(followToken),
+					followTokenEnc: await encryptToken(comp.patrolCodeKey, followToken)
+				}
+			},
+			BY_CONTACT
+		);
 		return { ok: true, number, manageToken, followToken } as const;
 	});
 }
 
 // ---------- token lookups ----------
 
+/** Also a removed patrol's (`removedAt`): the caller must tell its link from an unknown one, and say nothing about it. See refuseIfRemoved. */
 async function byHash(column: 'manageTokenHash' | 'followTokenHash', token: string) {
 	if (!TOKEN_RE.test(token)) return null;
 	const [row] = await db
@@ -152,7 +152,9 @@ export type UpdateResult =
 	/** `check`: somebody else is now patrol leader and thereby the contact, and these details are still the former contact's. */
 	| { ok: true; check: ContactDetail[] }
 	/** The patrol has a patrol leader, and the change would leave it without. */
-	| { ok: false; reason: 'leader' };
+	| { ok: false; reason: 'leader' }
+	/** The organiser has removed the patrol. */
+	| { ok: false; reason: 'removed' };
 
 /** The contact's own changes. The form has names only, so members' kår (from an import) is not mentioned. */
 export async function updateRegistration(compId: string, patrolId: string, data: ManageData): Promise<UpdateResult> {
@@ -166,12 +168,13 @@ export async function updateRegistration(compId: string, patrolId: string, data:
 			return p;
 		};
 		const before = await contact();
+		if (!before) return { ok: false, reason: 'removed' } as const;
 		const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
 		const leader = members.find((m) => m.isLeader);
 		const next = data.members.findIndex((m) => m.isLeader);
 		if (leader && next < 0) return { ok: false, reason: 'leader' } as const;
 		const replaced = leader !== undefined && before.isLeader && data.contactIsLeader && matchMembers(data.members, members)[next].old?.id !== leader.id;
-		if (!(await updatePatrol(tx, compId, patrolId, data))) throw new Error('The patrol is gone');
+		if (!(await updatePatrol(tx, compId, patrolId, data, BY_CONTACT))) throw new Error('The patrol is gone');
 		if (!replaced) return { ok: true, check: [] };
 		const after = await contact();
 		return { ok: true, check: CONTACT_DETAILS.filter((d) => before[d] === after[d]) };

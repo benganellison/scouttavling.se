@@ -3,7 +3,7 @@
  * paper-code uniqueness check and the score locks. The rules are pure in packages/domain
  * (stations.ts); this module loads the facts and writes in one transaction.
  */
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import {
 	CHECKPOINT_ITEM,
 	codeInput,
@@ -40,6 +40,18 @@ async function renumber(tx: Tx, ordered: { id: string; sort: number }[]) {
 				.set({ sort: i + 1 })
 				.where(eq(schema.station.id, s.id));
 	}
+}
+
+/**
+ * What to add when some of the scores in the way can't be seen, since they are a removed patrol's. They
+ * would be deleted with the station, so they are in the way all the same.
+ */
+async function hiddenScores(item: SQL): Promise<string> {
+	const [{ all, present }] = await db
+		.select({ all: count(), present: sql<number>`(count(*) filter (where ${schema.ofPresentPatrol(schema.score)}))::int` })
+		.from(schema.score)
+		.where(item);
+	return all > present ? ' Det finns poäng för borttagna patruller, se Borttagna under Patruller.' : '';
 }
 
 class ScoresArrived extends Error {}
@@ -89,7 +101,13 @@ export async function saveStation(comp: Pick<CompRow, 'id' | 'multiDay'>, input:
 				).reduce((m, r) => m.set(r.id, r.n), new Map<string, number>())
 			: new Map<string, number>();
 	const removedScores = await scoreCount(removed.map((r) => r.id));
-	if (removedScores.size) errors.items = `${removed.map((r) => r.name).join(', ')} har registrerade poäng och kan inte tas bort.`;
+	if (removedScores.size)
+		errors.items = `${removed.map((r) => r.name).join(', ')} har registrerade poäng och kan inte tas bort.${await hiddenScores(
+			inArray(
+				schema.score.itemId,
+				removed.map((r) => r.id)
+			)
+		)}`;
 	if (input.items.some((i) => i.id && !existingItems.some((e) => e.id === i.id))) errors.form = 'En del hör inte till den här kontrollen. Ladda om sidan.';
 
 	// Items with scores keep their way of counting (scoringChangeLocked).
@@ -99,7 +117,12 @@ export async function saveStation(comp: Pick<CompRow, 'id' | 'multiDay'>, input:
 		return old && withScores.has(old.id) && scoringChangeLocked(old, normaliseItem(it)) ? [old.name] : [];
 	});
 	if (locked.length) {
-		errors.items = `${locked.join(', ')} har redan poäng: sättet att räkna (typ, värden, multiplikator eller ett snävare intervall) kan inte ändras nu. Namn, stil och ett större intervall går bra.`;
+		errors.items = `${locked.join(', ')} har redan poäng: sättet att räkna (typ, värden, multiplikator eller ett snävare intervall) kan inte ändras nu. Namn, stil och ett större intervall går bra.${await hiddenScores(
+			inArray(
+				schema.score.itemId,
+				existingItems.map((e) => e.id)
+			)
+		)}`;
 	}
 	if (Object.keys(errors).length) return { ok: false, status: 400, errors };
 
@@ -194,7 +217,10 @@ export async function deleteStation(comp: Pick<CompRow, 'id'>, id: string): Prom
 		.from(schema.score)
 		.innerJoin(schema.scoreItem, eq(schema.scoreItem.id, schema.score.itemId))
 		.where(eq(schema.scoreItem.stationId, id));
-	if (n > 0) return { status: 400, message: `${st.name} har ${n} registrerade poäng och kan inte tas bort.` };
+	if (n > 0) {
+		const items = db.select({ id: schema.scoreItem.id }).from(schema.scoreItem).where(eq(schema.scoreItem.stationId, id));
+		return { status: 400, message: `${st.name} har ${n} registrerade poäng och kan inte tas bort.${await hiddenScores(inArray(schema.score.itemId, items))}` };
+	}
 	await db.transaction(async (tx) => {
 		await tx.delete(schema.station).where(eq(schema.station.id, id));
 		const stations = await stationsOf(comp.id, tx);

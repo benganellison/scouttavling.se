@@ -470,6 +470,27 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			patrols: 1,
 			exported: { patrols: [{ contact: { name: null, isPatrolLeader: true } }] }
 		},
+		'a removed member': {
+			add: (b) =>
+				db
+					.insert(schema.memberWithRemoved)
+					.values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad', removedAt: new Date(), removedBy: b.helper.id, removedVia: 'organiser' }),
+			patrols: 1,
+			exported: { patrols: [{ members: [{ firstName: 'Scout', removed: { by: 'Hjälpare Påhittad', via: 'organiser' } }] }] }
+		},
+		'the contact, members and links of a removed patrol': {
+			add: async (b) => {
+				await db.insert(schema.memberWithRemoved).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
+				await db
+					.update(schema.patrolWithRemoved)
+					.set({ contactIsLeader: true, contactPhone: '070-3', manageTokenHash: `hash-${b.mark}`, removedAt: new Date(), removedVia: 'organiser' })
+					.where(eq(schema.patrolWithRemoved.id, b.patrol.id));
+			},
+			patrols: 1,
+			exported: {
+				patrols: [{ number: 101, contact: { name: 'Alva Påhittad', phone: '070-3' }, members: [{ firstName: 'Alva' }], removed: { via: 'organiser' } }]
+			}
+		},
 		"a volunteer's phone": { add: device, exported: { volunteers: [{ name: 'Volontär Påhittad', stations: ['Knopar'], stationLead: false }] } },
 		"a volunteer's report with a comment": {
 			add: async (b) =>
@@ -597,6 +618,31 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		await anonymiseCompetition(b.comp.id, b.actor);
 		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
 		expect(await overdue(b.comp.slug)).toBeUndefined();
+	});
+
+	it('leaves no member, and an archived link, of a removed patrol, and nobody who touched it', async () => {
+		const b = await bare();
+		const token = randomBytes(16).toString('base64url');
+		await db.insert(schema.memberWithRemoved).values([
+			{ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad' },
+			{ patrolId: b.patrol.id, firstName: 'Bo', lastName: 'Påhittad', removedAt: new Date(), removedVia: 'import' }
+		]);
+		await db.insert(schema.statusEvent).values({ patrolId: b.patrol.id, status: 'active', userId: b.helper.id });
+		await db.update(schema.score).set({ note: 'Alva grät', userId: b.helper.id }).where(eq(schema.score.id, b.score.id));
+		await db
+			.update(schema.patrolWithRemoved)
+			.set({ manageTokenHash: sha(token), removedAt: new Date(), removedBy: b.helper.id, removedVia: 'organiser' })
+			.where(eq(schema.patrolWithRemoved.id, b.patrol.id));
+
+		await anonymiseCompetition(b.comp.id, b.actor);
+		expect(await db.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, b.patrol.id))).toEqual([]);
+		expect(await archivedLinkTarget(token)).toBe(`/arkiverad/${b.comp.slug}`);
+		const about = [
+			await db.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
+			await db.select().from(schema.statusEvent).where(eq(schema.statusEvent.patrolId, b.patrol.id)),
+			await db.select().from(schema.score).where(eq(schema.score.patrolId, b.patrol.id))
+		];
+		expect(JSON.stringify(about)).not.toMatch(new RegExp(`grät|${b.helper.id}|${sha(token)}`));
 	});
 
 	it('does not count the owners, and exports them all the same', async () => {

@@ -62,8 +62,9 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			.orderBy(asc(schema.changeLog.seq));
 	const leading = (firstName: string, lastName = 'Påhittad') => ({ firstName, lastName, isLeader: true });
 	const following = (firstName: string, lastName = 'Påhittad') => ({ firstName, lastName, isLeader: false });
-	const create = (values: Parameters<typeof createPatrol>[2]) => db.transaction((tx) => createPatrol(tx, comp.id, values));
-	const update = (id: string, values: Parameters<typeof updatePatrol>[3]) => db.transaction((tx) => updatePatrol(tx, comp.id, id, values));
+	const by = { via: 'organiser' as const, userId: null };
+	const create = (values: Parameters<typeof createPatrol>[2]) => db.transaction((tx) => createPatrol(tx, comp.id, values, by));
+	const update = (id: string, values: Parameters<typeof updatePatrol>[3]) => db.transaction((tx) => updatePatrol(tx, comp.id, id, values, by));
 	const scout = (firstName: string, lastName = 'Påhittad', troopText?: string) => ({ firstName, lastName, ...(troopText === undefined ? {} : { troopText }) });
 	const registration = (patrolName: string) => ({
 		patrolName,
@@ -214,7 +215,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		it("does nothing to another competition's patrol, or one that is gone", async () => {
 			const { id } = await create({ name: 'Ekorrarna' });
 			const other = await newCompetition();
-			expect(await db.transaction((tx) => updatePatrol(tx, other.id, id, { name: 'Kapad', members: [] }))).toBe(false);
+			expect(await db.transaction((tx) => updatePatrol(tx, other.id, id, { name: 'Kapad', members: [] }, by))).toBe(false);
 			expect((await patrolOf(id)).name).toBe('Ekorrarna');
 			await db.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id));
 			expect(await update(id, { name: 'Borta', members: [scout('Alva')] })).toBe(false);
@@ -471,7 +472,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			const { id } = await create({ name: 'Ettan' });
 			let registered: ReturnType<typeof registerPatrol> | undefined;
 			await db.transaction(async (tx) => {
-				await updatePatrol(tx, comp.id, id, { number: 102 });
+				await updatePatrol(tx, comp.id, id, { number: 102 }, by);
 				registered = registerPatrol(comp.id, registration('Tvåan'));
 				await new Promise((r) => setTimeout(r, 300));
 			});
@@ -493,11 +494,16 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		it('creates and updates them, and tells phones once', async () => {
 			const { id } = await create(full);
 			const saved = await db.transaction((tx) =>
-				savePatrols(tx, comp.id, [
-					{ id: null, values: { name: 'Nya ett', members: [scout('Dan')] } },
-					{ id, values: { name: 'Ekorrarna', troop: 'Nykåren' } },
-					{ id: null, values: { name: 'Nya två' } }
-				])
+				savePatrols(
+					tx,
+					comp.id,
+					[
+						{ id: null, values: { name: 'Nya ett', members: [scout('Dan')] } },
+						{ id, values: { name: 'Ekorrarna', troop: 'Nykåren' } },
+						{ id: null, values: { name: 'Nya två' } }
+					],
+					by
+				)
 			);
 			expect(saved).toHaveLength(3);
 			expect(saved[1]).toBe(id);
@@ -519,7 +525,8 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 					savePatrols(
 						tx,
 						comp.id,
-						list.map((id) => ({ id, values: { troop } }))
+						list.map((id) => ({ id, values: { troop } })),
+						by
 					)
 				);
 			await Promise.all([save(ids, 'A'), save([...ids].reverse(), 'B')]);

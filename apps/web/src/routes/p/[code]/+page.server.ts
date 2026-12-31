@@ -11,7 +11,7 @@ export const load: PageServerLoad = async ({ params, setHeaders, getClientAddres
 	if (!passLimiter.hit(getClientAddress())) error(429, 'För många försök. Vänta en stund och försök igen.');
 	setHeaders({ 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer' });
 	const code = parsePatrolCode(params.code);
-	if (!code) return { patrol: null };
+	if (!code) return { patrol: null, removed: false };
 	const [row] = await db
 		.select({
 			number: schema.patrolWithRemoved.number,
@@ -19,13 +19,15 @@ export const load: PageServerLoad = async ({ params, setHeaders, getClientAddres
 			comp: schema.competition.name,
 			slug: schema.competition.slug,
 			key: schema.competition.patrolCodeKey,
-			suspendedAt: schema.competition.suspendedAt
+			suspendedAt: schema.competition.suspendedAt,
+			removedAt: schema.patrolWithRemoved.removedAt
 		})
 		.from(schema.patrolWithRemoved)
 		.innerJoin(schema.competition, eq(schema.competition.id, schema.patrolWithRemoved.competitionId))
 		.where(and(eq(schema.competition.slug, code.comp), eq(schema.patrolWithRemoved.number, code.nr)))
 		.limit(1);
-	if (!row || !(await verifyPatrolCode(row.key, code))) return { patrol: null };
+	if (!row || !(await verifyPatrolCode(row.key, code))) return { patrol: null, removed: false };
 	refuseIfSuspended(row);
-	return { patrol: { number: row.number, name: row.name, competition: row.comp, slug: row.slug } };
+	if (row.removedAt) return { patrol: null, removed: true };
+	return { patrol: { number: row.number, name: row.name, competition: row.comp, slug: row.slug }, removed: false };
 };

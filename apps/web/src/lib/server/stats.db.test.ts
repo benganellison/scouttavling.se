@@ -85,7 +85,7 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 		expect(of(2, 0).at).toBeNull(); // paper has no time
 
 		// Payments: ticking sets the date once, re-saving keeps it, unticking clears it.
-		const pay = (p: number, paid: boolean) => db.transaction((tx) => updatePatrol(tx, comp.id, patrols[p].id, { paid }));
+		const pay = (p: number, paid: boolean) => db.transaction((tx) => updatePatrol(tx, comp.id, patrols[p].id, { paid }, { via: 'organiser', userId: null }));
 		const paidAt = async (p: number) => (await db.select({ a: schema.patrol.paidAt }).from(schema.patrol).where(eq(schema.patrol.id, patrols[p].id)))[0].a;
 		await pay(0, true);
 		const first = await paidAt(0);
