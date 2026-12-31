@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
-import { and, asc, count, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { MAX_MEMBERS } from '../registration/rules.ts';
 import { forgetConflictAcks } from './alarmAcks.ts';
@@ -156,6 +156,19 @@ export async function updatePatrol(tx: Tx, competitionId: string, id: string, va
 	if (!(await changePatrol(tx, competitionId, id, values, by))) return false;
 	await recordChange(tx, competitionId, 'patrol', id);
 	return true;
+}
+
+/**
+ * Gives a patrol its start station (distribution) and tells phones. A patrol whose station is locked keeps it,
+ * and so does one that was removed since the list was read.
+ */
+export async function setStartStation(tx: Tx, competitionId: string, id: string, stationId: string | null): Promise<void> {
+	const p = schema.patrolWithRemoved;
+	await tx
+		.update(p)
+		.set({ startStationId: stationId })
+		.where(and(eq(p.id, id), eq(p.competitionId, competitionId), eq(p.startLocked, false), isNull(p.removedAt)));
+	await recordChange(tx, competitionId, 'patrol', id);
 }
 
 /** `restore`: the patrol is removed, and comes back with this save. */

@@ -1,9 +1,8 @@
 import { fail } from '@sveltejs/kit';
-import { and, eq, isNull } from 'drizzle-orm';
 import { distribute, expectedAtStations, type DistPatrol, type DistStation, type Strategy } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
-import { db, schema } from '#lib/server/db/index.ts';
+import { db } from '#lib/server/db/index.ts';
+import { setStartStation } from '#lib/server/patrols.ts';
 import { loadPatrols, loadStations, loadTracks } from '#lib/server/prep.ts';
 
 const STRATEGIES: Strategy[] = ['BALANCED', 'ALL', 'PER_TRACK'];
@@ -55,20 +54,7 @@ export const actions = {
 		await db.transaction(async (tx) => {
 			for (const p of distPatrols) {
 				if (p.lockedStationId) continue;
-				const stationId = assignment.get(p.id) ?? null;
-				await tx
-					.update(schema.patrolWithRemoved)
-					.set({ startStationId: stationId })
-					.where(
-						and(
-							eq(schema.patrolWithRemoved.id, p.id),
-							eq(schema.patrolWithRemoved.competitionId, comp.id),
-							eq(schema.patrolWithRemoved.startLocked, false),
-							// Removed since the list was read: it keeps the start station it had.
-							isNull(schema.patrolWithRemoved.removedAt)
-						)
-					);
-				await recordChange(tx, comp.id, 'patrol', p.id);
+				await setStartStation(tx, comp.id, p.id, assignment.get(p.id) ?? null);
 				saved++;
 			}
 		});

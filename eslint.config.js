@@ -17,9 +17,6 @@ const WITH_REMOVED = [
 	'apps/web/src/lib/server/field/commands.ts',
 	'apps/web/src/lib/server/registration.ts',
 	'apps/web/src/lib/server/gokappImport.ts',
-	// Classes in use, start stations and patrol passes.
-	'apps/web/src/routes/admin/[[]slug[]]/settings/+page.server.ts',
-	'apps/web/src/routes/admin/[[]slug[]]/distribution/+page.server.ts',
 	'apps/web/src/routes/p/[[]code[]]/+page.server.ts'
 ];
 /** Personal data: here the removed ones must never be left out. */
