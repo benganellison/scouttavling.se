@@ -18,6 +18,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 	const { registerPatrol, updateRegistration, spotCount, patrolByManageToken } = await import('./registration.ts');
 	const { submitReport, listConflicts, decideConflict, correctScore, openDecisions } = await import('./reports.ts');
 	const { anonymiseCompetition, personalDataLeft } = await import('./anonymise.ts');
+	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
 	const { getResults } = await import('./results.ts');
 	const { and, asc, eq, inArray, sql } = await import('drizzle-orm');
 	const { randomBytes, randomUUID } = await import('node:crypto');
@@ -613,19 +614,59 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			expect((await personalDataLeft(comp.id)).patrols).toBe(0);
 		});
 
-		it('removals racing with reports and edits never deadlock', async () => {
+		it('everything that writes a patrol can race without a deadlock, and what is left fits together', async () => {
 			const ids: string[] = [];
-			for (let i = 0; i < 6; i++) ids.push((await create({ members: [scout('Alva', true), scout('Bo')] })).id);
+			for (let i = 0; i < 8; i++) ids.push((await create({ members: [scout('Alva', true), scout('Bo')] })).id);
+			const numbers = new Map(await Promise.all(ids.map(async (id) => [id, (await rowOf(id)).number] as const)));
+			/** The organiser's form, which always leaves Alva as the only member. */
+			const form = (id: string) => {
+				const f = new FormData();
+				const fields = { name: 'Ekorrarna', number: String(numbers.get(id)), trackId, status: 'registered', statusWas: 'registered', leader: '0' };
+				for (const [k, v] of Object.entries({ ...fields, memberFirst: 'Alva', memberLast: 'Påhittad' })) f.set(k, v);
+				return savePatrol(comp.id, id, f, user);
+			};
+			const importAll = (restore: boolean) =>
+				db.transaction((tx) =>
+					p.savePatrols(
+						tx,
+						comp.id,
+						ids.slice(2).map((id) => ({ id, restore, values: { troop: 'Testkåren', members: [scout('Alva'), scout('Bo')] } })),
+						importing()
+					)
+				);
 			const jobs: Promise<unknown>[] = [];
-			for (let round = 0; round < 3; round++)
-				for (const id of ids)
-					jobs.push(remove(id), report(id, anna, round), restore(id), update(id, { members: [scout('Alva', true)] }), report(id, erik, round + 1), create());
-			const codeOf = (e: unknown) => (e as { cause?: { code?: string } }).cause?.code ?? String(e);
-			const failed = (await Promise.allSettled(jobs)).flatMap((r) => (r.status === 'rejected' ? [codeOf(r.reason)] : []));
-			// On a busy machine the last in the queue may give up after lock_timeout (5 s, 55P03). A deadlock can't hide
-			// behind that: Postgres finds it after one second (40P01).
+			for (let round = 0; round < 3; round++) {
+				for (const id of ids) jobs.push(remove(id), report(id, anna, round), restore(id), form(id), report(id, erik, round + 1), create());
+				jobs.push(importAll(true), importAll(false), deleteForever(ids[0]), deleteForever(ids[1]));
+			}
+			// What a caller is told when the patrol is removed or gone is no failure.
+			const told = (e: { status?: number }) => e instanceof p.PatrolGone || e.status === 404;
+			const codeOf = (e: unknown) => (e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code ?? String(e);
+			const failed = (await Promise.allSettled(jobs)).flatMap((r) => (r.status === 'rejected' && !told(r.reason) ? [codeOf(r.reason)] : []));
+			// On a busy machine the last in the queue may give up after lock_timeout (5 s, 55P03): a few, or something holds on to
+			// a lock. A deadlock can't hide behind that: Postgres finds it after one second (40P01).
 			expect(failed.filter((code) => code !== '55P03')).toEqual([]);
-		}, 60_000);
+			expect(failed.length).toBeLessThanOrEqual(jobs.length * 0.05);
+
+			await deleteForever(ids[0]);
+			const all = await db.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.competitionId, comp.id));
+			const retired = (await db.select().from(schema.retiredPatrolNumber).where(eq(schema.retiredPatrolNumber.competitionId, comp.id))).map((r) => r.number);
+			const kept = ids.filter((id) => all.some((x) => x.id === id));
+			// Each patrol is there with its number, or deleted and its number retired. Never both.
+			expect(retired.sort()).toEqual(ids.flatMap((id) => (kept.includes(id) ? [] : [numbers.get(id)!])).sort());
+			for (const id of kept) expect((await rowOf(id)).number).toBe(numbers.get(id));
+			expect(new Set([...all.map((x) => x.number), ...retired]).size).toBe(all.length + retired.length);
+			if (!failed.length) expect(all.length + retired.length).toBe(ids.length + 3 * ids.length);
+			for (const id of kept) {
+				// Nobody is there twice, and each phone has one report.
+				expect((await allMembers(id)).map((m) => m.firstName)).toEqual(['Alva', 'Bo']);
+				const reports = await db.select().from(schema.report).where(eq(schema.report.patrolId, id));
+				expect(reports.map((r) => r.deviceId).sort()).toEqual([anna, erik].sort());
+			}
+			for (const id of kept) await restore(id);
+			expect(await present()).toEqual(all.map((x) => x.number).sort());
+			expect((await totals()).map(([n]) => n)).toEqual(expect.arrayContaining(kept.map((id) => numbers.get(id))));
+		}, 90_000);
 	});
 
 	it('the database refuses a removed patrol leader, and a mark on something that is not removed', async () => {
