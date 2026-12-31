@@ -18,7 +18,7 @@ A patrol registers in three steps, without an account. No personnummer or birth 
 
 Every patrol that registers chooses a patrol leader among its scouts. The leader can also be the contact, with one tick instead of the name a second time. If the scout's name is corrected, the contact's name follows. If the leader leaves the patrol, another scout must take over before the change can be saved.
 
-VIDEO-LINK-PATROL-LEADER
+https://github.com/user-attachments/assets/602a365c-c138-4666-8cdb-a881c791cb75
 
 In an import the patrol leader can be a column of its own. Organisers can save a patrol without a leader, and see that one is missing.
 

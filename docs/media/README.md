@@ -6,7 +6,7 @@
 | `startsida-dator.png`, `startsida-mobil.png` | The home page with the gokapp credit: desktop (1280 px viewport, cropped to 1000×610) and phone (390 px at 2×) | Committed here. Re-take after changes to the home page: Playwright against the dev server, `page.screenshot({ clip })`, then `optipng -o2` |
 | `01-funktionar-offline.mp4` … `05-tavlingssida-varumarke.mp4` | Captioned demo clips (27–84 s, ≤ 559 KB each), each opening with a 1.5 s title card | **Not in git.** Uploaded as GitHub user-attachments (2026-10-26, Scouterna profile, demo organiser Bengt) and linked from the root README |
 | `06-olika-rapporter.mp4` … `08-rollen-och-larmet.mp4` | Conflicts and station leads, same style | **Not in git.** Uploaded the same way (2026-12-30) and linked from `docs/FEATURES.md` |
-| `09-patrulledare.mp4` | The patrol leader, same style | **Not in git.** To be uploaded the same way and linked from `docs/FEATURES.md` |
+| `09-patrulledare.mp4` | The patrol leader, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
 | `features/*.png` | Pictures in `docs/FEATURES.md`: the top of screenshots from the e2e suites (`apps/web/e2e/screenshots/`), 390 px wide for phones and 1100 px for desktop, 128 colours | Committed here |
 
 All data shown is invented (seed data and UAT fixtures).
