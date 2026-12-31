@@ -37,7 +37,8 @@
 			problems = without(problems, id);
 		}
 		if (!app.isLead) return;
-		result = { ok: true, text: `Konflikten om ${nameOf(shown)} är över. Ditt val behövs inte längre.` };
+		const over = app.patrolById.has(shown.patrolId) ? `Konflikten om ${nameOf(shown)} är över.` : 'Patrullen är borttagen ur tävlingen.';
+		result = { ok: true, text: `${over} Ditt val behövs inte längre.` };
 		const el = document.activeElement;
 		void tick().then(() => !el?.isConnected && heading?.focus());
 	});

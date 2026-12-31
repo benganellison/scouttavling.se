@@ -6,7 +6,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 PORT="${PORT:-5204}"
-ALL=(live series site-admin branding patrol-journey patrol-leader import-removed field lead admin-setup admin-patrols stats privacy)
+ALL=(live series site-admin branding patrol-journey patrol-leader import-removed field lead removed-phones admin-setup admin-patrols stats privacy)
 # These change shared rows (series, owners) and need a full reset rather than a re-seed.
 RESET=" series site-admin "
 SUITES=("$@")

@@ -170,6 +170,10 @@
 					<div><span class="fl">Tid ute</span><span class="fv">{timeOut(lastPatrol)}</span></div>
 				</div>
 			</div>
+		{:else if last}
+			<div class="last empty" role="status" data-testid="last-gone">
+				Patrullen du skannade är borttagen ur tävlingen. Kontakta tävlingsledningen om det är fel.
+			</div>
 		{:else}
 			<div class="last empty">Skanna ett patrullpass: Anmäld → På banan → I mål.</div>
 		{/if}

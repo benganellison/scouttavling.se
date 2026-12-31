@@ -86,6 +86,10 @@ export class FieldApp {
 	/** A decision is on its way. */
 	deciding = $state(false);
 	rejectedCount = $derived(this.view.rejectedCount);
+	/** Reports about removed patrols that the volunteer has not been told about (RemovedNotice.svelte). */
+	removedNotice = $derived(this.view.removedNotice);
+	/** What is unsent, refused or in quarantine about patrols that are not in the pack. */
+	gone = $derived(this.view.gone);
 	/** The phone is disconnected, or its permission has expired: nothing more can be saved. */
 	lostAccess = $derived(!!this.authProblem || !this.packRow);
 	/** The organiser closed the competition: the server no longer accepts reports. */
@@ -316,8 +320,8 @@ export class FieldApp {
 	}
 
 	/** Throws when nothing was saved; the page then stays until the volunteer leaves it (keepPack). */
-	async saveScores(patrolId: string, entries: SaveEntry[]): Promise<string> {
-		const groupId = await this.keepPack(() => this.reports.save(patrolId, entries));
+	async saveScores(patrol: { id: string; number: number }, entries: SaveEntry[]): Promise<string> {
+		const groupId = await this.keepPack(() => this.reports.save(patrol.id, entries, patrol.number));
 		this.flushSoon();
 		return groupId;
 	}
@@ -351,6 +355,18 @@ export class FieldApp {
 	async dismissProblem(patrolId: string) {
 		await this.reports.dismissRefused(patrolId, this.itemIds());
 		void this.syncNow();
+	}
+
+	/** The volunteer has read the notice about removed patrols. */
+	async dismissRemoved() {
+		await this.reports.dismissRemoved((this.removedNotice?.patrols ?? []).map((p) => p.id));
+		await this.refresh();
+	}
+
+	/** Refused, about a patrol that is not in the pack: remove it from the phone. */
+	async dismissGone(patrolId: string) {
+		await this.reports.dismissGone(patrolId);
+		await this.refresh();
 	}
 
 	async markRead(messageId: string) {
