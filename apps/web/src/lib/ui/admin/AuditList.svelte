@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { auditSubject } from './auditSubject.ts';
+
 	/** Read-only list of audit_log rows (names resolved at read time, see #lib/server/audit.ts). */
 	interface Row {
 		id: string;
@@ -19,18 +21,6 @@
 
 	const KIND: Record<string, string> = { user: 'Användare', site_admin: 'Plattformsadmin', cli: 'Kommandoraden' };
 	const fmt = (d: Date | string) => new Date(d).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Stockholm' });
-	const roleWord = (r: unknown) => (r === 'owner' ? 'ägare' : r === 'organiser' ? 'arrangör' : null);
-	function what(r: Row): string {
-		const d = r.details;
-		const from = roleWord(d.from);
-		const to = roleWord(d.to);
-		if (r.replacedName && r.subjectName) return `${r.replacedName} → ${r.subjectName}`;
-		if (r.subjectName && (from || to)) return `${r.subjectName}${from && to ? `: ${from} → ${to}` : to ? ` som ${to}` : from ? ` (${from})` : ''}`;
-		if (r.subjectName) return r.subjectName;
-		if (typeof d.hours === 'number') return `${d.hours} h som arrangör`;
-		if (typeof d.patrols === 'number') return `${d.patrols} patruller`;
-		return '';
-	}
 	const targetHref = (r: Row) =>
 		!siteLinks ? null : r.competition ? `/site-admin/c/${r.competition.slug}` : r.series ? `/site-admin/s/${r.series.slug}` : null;
 </script>
@@ -46,7 +36,7 @@
 					<span class="pill" class:pill-warn={r.actorKind !== 'user'}>{KIND[r.actorKind] ?? r.actorKind}</span>
 				</div>
 				<p class="line">
-					<strong>{r.actorName}</strong> · {r.actionText}{what(r) ? `: ${what(r)}` : ''}
+					<strong>{r.actorName}</strong> · {r.actionText}{auditSubject(r) ? `: ${auditSubject(r)}` : ''}
 					{#if showTarget && (r.competition || r.series || r.targetName)}
 						{@const href = targetHref(r)}
 						<span class="muted">

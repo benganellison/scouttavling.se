@@ -101,14 +101,16 @@ export function databaseDeps(ctx: DeviceContext, compItems: Map<string, { statio
 		},
 		async finish(body, result, detail) {
 			const { commandId: _id, result: r, ...rest } = result;
+			// Nothing is kept about a permanently deleted patrol, also when the phone sends it afterwards. Locked, or a
+			// deletion under way would miss this row: it is not committed yet.
+			const [patrol] = await q
+				.select({ id: schema.patrolWithRemoved.id })
+				.from(schema.patrolWithRemoved)
+				.where(and(eq(schema.patrolWithRemoved.id, body.payload.patrolId), eq(schema.patrolWithRemoved.competitionId, comp.id)))
+				.for('key share');
 			await q
 				.update(schema.command)
-				.set({
-					result: r,
-					resultDetail: { ...rest, ...detail },
-					// Nothing is kept about a permanently deleted patrol, also when the phone sends it afterwards.
-					payload: sql`case when exists (select 1 from ${schema.patrolWithRemoved} where ${schema.patrolWithRemoved.id} = ${body.payload.patrolId}) then ${schema.command.payload} else '{}'::jsonb end`
-				})
+				.set({ result: r, resultDetail: { ...rest, ...detail }, ...(patrol ? {} : { payload: {} }) })
 				.where(eq(schema.command.id, body.commandId));
 		},
 		async lookup(body) {

@@ -26,6 +26,8 @@ test('1. the privacy notice is linked at registration and names the kår', async
 	await link.click();
 	await expect(page.getByTestId('privacy')).toContainText('Personuppgiftsansvarig är Granlidens scoutkår');
 	await expect(page.getByTestId('privacy')).toContainText('aldrig personnummer');
+	await expect(page.getByTestId('privacy-removed')).toContainText('raderas när tävlingens personuppgifter tas bort');
+	await expect(page.getByTestId('privacy-delete')).toContainText('En av tävlingens ägare kan göra det');
 	await shot(page, 'notice');
 	await page.goto('/login');
 	await expect(page.getByRole('link', { name: 'Så hanterar vi personuppgifter' })).toHaveAttribute('href', '/personuppgifter');
@@ -79,6 +81,34 @@ test('3. site admins see editions that ended long ago and still hold personal da
 	} finally {
 		await sql`delete from competition where slug = ${slug}`;
 		await sql`delete from site_admin where granted_by = 'e2e'`;
+		await sql.end();
+	}
+});
+
+test('4. the owner is told that what was removed before goes too, and then nothing of it is left', async ({ page }) => {
+	const sql = postgres(databaseUrl(), { max: 1 });
+	const slug = `borttaget-${Date.now() % 1e6}`;
+	try {
+		await login(page, 'Bengt');
+		const [u] = await sql`select id from app_user where member_no = '3000001'`;
+		const [c] = await sql`insert into competition (slug, name, start_date, end_date, status, patrol_code_key)
+			values (${slug}, 'Borttaget 2026', '2026-05-01', '2026-05-01', 'closed', 'k') returning id`;
+		await sql`insert into competition_member (competition_id, user_id, role) values (${c.id}, ${u.id}, 'owner')`;
+		const [p] = await sql`insert into patrol (competition_id, number, name, removed_at) values (${c.id}, 101, 'Dubbletten', now()) returning id`;
+		await sql`insert into member (patrol_id, first_name, last_name) values (${p.id}, 'Alva', 'Påhittad')`;
+		await page.goto(`/admin/${slug}`);
+		await expect(page.getByText('Personuppgifter finns kvar för 1 patrull')).toBeVisible();
+		await page.goto(`/admin/${slug}/anonymise`);
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByTestId('removed-too')).toContainText('1 borttagen patrull med medlemmar, poäng och rapporter');
+		await shot(page, 'confirm-removed');
+		await page.getByRole('textbox').fill('Borttaget 2026');
+		await page.getByRole('button', { name: 'Ta bort personuppgifter permanent' }).click();
+		await page.waitForURL(`/admin/${slug}?arkiverad=1`);
+		expect(await sql`select id from patrol where competition_id = ${c.id}`).toHaveLength(0);
+		expect(await sql`select id from member where patrol_id = ${p.id}`).toHaveLength(0);
+	} finally {
+		await sql`delete from competition where slug = ${slug}`;
 		await sql.end();
 	}
 });

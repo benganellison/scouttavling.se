@@ -1,4 +1,4 @@
-import { and, getTableColumns, getTableName, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, getTableColumns, getTableName, isNotNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import * as schema from './db/schema.ts';
 import type { ConflictIncoming } from './db/schema.ts';
@@ -66,6 +66,8 @@ export interface PersonalTable {
 	/** `empty`: rows stay and `removes` is emptied. `delete`: rows go, or only those that match `only`. */
 	how: 'empty' | 'delete';
 	only?: SQL;
+	/** With `empty`: these rows are deleted all the same, with everything that hangs on them. */
+	butDeletes?: SQL;
 	/** By property name in the schema. */
 	removes: Record<string, Removed>;
 	/** Stays, but is in the export so that a row can be understood. */
@@ -111,6 +113,14 @@ const retireLinks = (tx: Tx, competitionId: string) =>
 		select l.hash, p.competition_id, l.kind
 		from ${s.patrolWithRemoved} p cross join lateral (values (p.manage_token_hash, 'manage'), (p.follow_token_hash, 'follow')) l (hash, kind)
 		where p.competition_id = ${competitionId} and l.hash is not null
+		on conflict do nothing`);
+
+/** Nobody gets the number of a patrol that is deleted, as with permanent deletion of one (patrols.ts). */
+const retireNumbers = (tx: Tx, competitionId: string) =>
+	tx.execute(sql`
+		insert into ${s.retiredPatrolNumber} (competition_id, number)
+		select p.competition_id, p.number from ${s.patrolWithRemoved} p
+		where p.competition_id = ${competitionId} and p.removed_at is not null
 		on conflict do nothing`);
 
 /** In the order of removal: what points at a row goes before the row. */
@@ -159,6 +169,8 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 	list(s.patrolWithRemoved, {
 		of: inCompetition(s.patrolWithRemoved.competitionId),
 		how: 'empty',
+		// Removed patrols are in no results: nothing of them needs to stay.
+		butDeletes: isNotNull(s.patrolWithRemoved.removedAt),
 		removes: {
 			// The patrol leader's name when they are the contact.
 			contactName: { exported: { ...shown('contact.name'), read: patrolColumnsWithRemoved.contactName } },
@@ -188,7 +200,10 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		allRows: true,
 		order: s.patrolWithRemoved.number,
 		countedPer: s.patrolWithRemoved.id,
-		before: retireLinks
+		before: async (tx, competitionId) => {
+			await retireLinks(tx, competitionId);
+			await retireNumbers(tx, competitionId);
+		}
 	}),
 	list(s.memberWithRemoved, {
 		of: ofPatrols(s.memberWithRemoved.patrolId),
@@ -463,13 +478,13 @@ export function exportedColumns(): PgColumn[] {
 /** True for a row that removal has not been over yet. */
 export function rowHoldsPersonalData(t: PersonalTable): SQL {
 	if (t.how === 'delete') return t.only ?? sql`true`;
-	return or(...Object.entries(t.removes).map(([key, r]) => (r.empty ? r.empty.left(columnOf(t, key)) : sql`${columnOf(t, key)} is not null`)))!;
+	return or(t.butDeletes, ...Object.entries(t.removes).map(([key, r]) => (r.empty ? r.empty.left(columnOf(t, key)) : sql`${columnOf(t, key)} is not null`)))!;
 }
 
 /**
  * "Is any left?" as SQL, for one competition (`comp` = its id) or inside a query over several
  * (`comp` = the column with the id). `patrols`: how many patrols still have contact details, links or
- * members. `other`: whether there is anything else, such as volunteers, messages or station contacts.
+ * members, or are removed. `other`: whether there is anything else, such as volunteers, messages or station contacts.
  */
 export function personalDataLeftSql(comp: SQL): { patrols: SQL; other: SQL } {
 	const perPatrol = PERSONAL_DATA.filter((t) => t.countedPer);
@@ -483,7 +498,7 @@ export function personalDataLeftSql(comp: SQL): { patrols: SQL; other: SQL } {
 }
 
 export interface PersonalDataLeft {
-	/** Patrols with contact details, patrol links or members. */
+	/** Patrols with contact details, patrol links or members, and removed patrols whatever they have. */
 	patrols: number;
 	/** Anything else: volunteers, reports, messages, invites, contacts, notes, who did what. */
 	other: boolean;
@@ -505,6 +520,7 @@ export async function removePersonalData(tx: Tx, competitionId: string): Promise
 			await tx.delete(t.table).where(and(t.of(comp), t.only));
 			continue;
 		}
+		if (t.butDeletes) await tx.delete(t.table).where(and(t.of(comp), t.butDeletes));
 		const emptied = Object.entries(t.removes).map(([key, r]) => [key, r.empty ? r.empty.to(columnOf(t, key)) : null]);
 		await tx
 			.update(t.table)

@@ -14,9 +14,10 @@
  *
  * Lock order: the competition, then the patrol, then change_seq in recordChange (see scores.ts). Creating,
  * restoring and permanent deletion lock the competition, one at a time. Removing only holds it against
- * "Ta bort personuppgifter" (`holdCompetition`), and an edit never locks it.
+ * "Ta bort personuppgifter" (`holdCompetition`), and so does an edit: whoever comes after it saves nothing.
  */
 import { randomUUID } from 'node:crypto';
+import { error } from '@sveltejs/kit';
 import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
 import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
@@ -86,6 +87,8 @@ export interface RemovedBy {
 	userId: string | null;
 }
 const removedNow = (by: RemovedBy) => ({ removedAt: new Date(), removedBy: by.userId, removedVia: by.via });
+/** In the audit log, which is also what an old page is checked against (`withoutDeleted`). */
+const DELETE_MEMBER = 'patrol.delete_member';
 const NOT_REMOVED = { removedAt: null, removedBy: null, removedVia: null };
 
 /** The number the next new patrol gets: after every one that is or has been in use, also by withdrawn, removed and permanently deleted patrols. */
@@ -128,9 +131,19 @@ export async function lockForNewPatrols(tx: Tx, competitionId: string): Promise<
 	return comp;
 }
 
+/** The request passed this check when it came in (requireCompetition), but may have waited for "Ta bort personuppgifter". */
+function refuseIfArchived(comp: Pick<CompRow, 'anonymisedAt'> | undefined) {
+	if (comp?.anonymisedAt) error(409, 'Tävlingen är arkiverad och kan inte ändras');
+}
+
+/** Before saving a patrol, and before its lock. Nothing personal can be saved after "Ta bort personuppgifter". */
+export async function holdForSaving(tx: Tx, competitionId: string): Promise<void> {
+	refuseIfArchived(await heldCompetition(tx, competitionId));
+}
+
 /** Creates a patrol and tells phones. Without a number it gets the next one; a typed one can throw PatrolNumberTaken. */
 export async function createPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: RemovedBy) {
-	await lockForNewPatrols(tx, competitionId);
+	refuseIfArchived(await lockForNewPatrols(tx, competitionId));
 	const patrol = await insertPatrol(tx, competitionId, values, by);
 	await recordChange(tx, competitionId, 'patrol', patrol.id);
 	return patrol;
@@ -138,6 +151,7 @@ export async function createPatrol(tx: Tx, competitionId: string, values: NewPat
 
 /** Changes what `values` mentions and tells phones. False when the competition has no such patrol (any more), or it is removed. */
 export async function updatePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: RemovedBy): Promise<boolean> {
+	await holdForSaving(tx, competitionId);
 	await lockPatrol(tx, id);
 	if (!(await changePatrol(tx, competitionId, id, values, by))) return false;
 	await recordChange(tx, competitionId, 'patrol', id);
@@ -152,7 +166,8 @@ export type PatrolSave = { id: null; values: NewPatrol } | { id: string; restore
  * same order; throws PatrolGone when a patrol to update is gone or removed.
  */
 export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: RemovedBy): Promise<string[]> {
-	if (saves.some((s) => s.id === null || s.restore)) await lockForNewPatrols(tx, competitionId);
+	if (saves.some((s) => s.id === null || s.restore)) refuseIfArchived(await lockForNewPatrols(tx, competitionId));
+	else await holdForSaving(tx, competitionId);
 	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
 	const known = saves.flatMap((s) => (s.id === null ? [] : [s.id]));
 	if (known.length)
@@ -256,6 +271,7 @@ function sameContact(
 
 /** Saves the members and who of them leads the patrol, where `values` mentions it. Returns the patrol leader. */
 async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues, by: RemovedBy) {
+	if (values.members) values = { ...values, members: await withoutDeleted(tx, patrolId, values.members) };
 	const ids = values.members && (await replaceMembers(tx, patrolId, values.members, by));
 	const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
 	const now = members.find((m) => m.isLeader);
@@ -311,6 +327,21 @@ async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[], 
 	return ids;
 }
 
+/** Leaves out who has been permanently deleted: a page that was open before still has them, with their id. */
+async function withoutDeleted(tx: Tx, patrolId: string, wanted: MemberValues[]): Promise<MemberValues[]> {
+	const ids = wanted.flatMap((m) => m.id || []);
+	if (!ids.length) return wanted;
+	const known = await tx.select({ id: schema.memberWithRemoved.id }).from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, patrolId));
+	const unknown = ids.filter((id) => !known.some((k) => k.id === id));
+	if (!unknown.length) return wanted;
+	const memberId = sql<string>`${schema.auditLog.details}->>'memberId'`;
+	const deleted = await tx
+		.select({ id: memberId })
+		.from(schema.auditLog)
+		.where(and(eq(schema.auditLog.action, DELETE_MEMBER), inArray(memberId, unknown)));
+	return wanted.filter((m) => !deleted.some((d) => d.id === m.id));
+}
+
 /** The removed member that a new one is: by id, or the only one with the name (and the kår, when it is mentioned). */
 function wasRemoved<M extends typeof schema.memberWithRemoved.$inferSelect>(wanted: MemberValues, removed: readonly M[]): M | undefined {
 	const byId = removed.find((m) => m.id === wanted.id);
@@ -346,12 +377,16 @@ async function lockCompetition(tx: Tx, competitionId: string): Promise<CompRow |
 
 /** Only keeps "Ta bort personuppgifter" out: it either comes before us, or waits. False when it has been run. */
 async function holdCompetition(tx: Tx, competitionId: string): Promise<boolean> {
+	const comp = await heldCompetition(tx, competitionId);
+	return !!comp && !comp.anonymisedAt;
+}
+async function heldCompetition(tx: Tx, competitionId: string) {
 	const [comp] = await tx
 		.select({ anonymisedAt: schema.competition.anonymisedAt })
 		.from(schema.competition)
 		.where(eq(schema.competition.id, competitionId))
 		.for('key share');
-	return !!comp && !comp.anonymisedAt;
+	return comp;
 }
 
 /** Locks the patrol and reads it, removed or not. */
@@ -420,6 +455,13 @@ export async function restoreMember(tx: Tx, competitionId: string, memberId: str
 /** `present`: it is not removed, and only what is removed can be deleted. */
 export type DeletedForever = 'deleted' | 'present' | 'gone';
 
+/** Commands about the patrol: a volunteer's (the id is one level down), a station lead's correction, or their decision about a conflict. */
+const sentAbout = (patrolId: string) => {
+	const sent = schema.command.payload;
+	return sql`(${sent}->'payload'->>'patrolId' = ${patrolId} or ${sent}->>'patrolId' = ${patrolId}
+		or ${sent}->>'conflictId' in (select ${schema.conflict.id}::text from ${schema.conflict} where ${schema.conflict.patrolId} = ${patrolId}))`;
+};
+
 /**
  * Deletes a removed patrol for good, with everything about it, also what phones sent (their comments are in
  * the command log). Only its number stays, so that nobody else gets it. Owners only: the caller checks that.
@@ -436,7 +478,7 @@ export async function deletePatrolForever(tx: Tx, competitionId: string, id: str
 	await tx
 		.update(schema.command)
 		.set({ payload: {}, resultDetail: null })
-		.where(and(eq(schema.command.competitionId, competitionId), sql`${schema.command.payload}->'payload'->>'patrolId' = ${id}`));
+		.where(and(eq(schema.command.competitionId, competitionId), sentAbout(id)));
 	await tx.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id));
 	await writeAudit(tx, by, {
 		action: 'patrol.delete_forever',
@@ -448,15 +490,25 @@ export async function deletePatrolForever(tx: Tx, competitionId: string, id: str
 	return 'deleted';
 }
 
-/** Deletes a member for good, who is removed or whose patrol is. Owners only: the caller checks that. */
+/**
+ * Deletes a member for good, who is removed or whose patrol is. When they are the contact of a removed
+ * patrol, the contact details go too. A patrol that is present keeps its contact: somebody must be reachable.
+ * Owners only: the caller checks that.
+ */
 export async function deleteMemberForever(tx: Tx, competitionId: string, memberId: string, by: Actor): Promise<DeletedForever> {
 	if (!(await holdCompetition(tx, competitionId))) return 'gone';
 	const at = await lockedMember(tx, competitionId, memberId);
 	if (!at) return 'gone';
 	if (!at.member.removedAt && !at.patrol.removedAt) return 'present';
 	await tx.delete(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.id, memberId));
+	const { contactIsLeader, contactName } = at.patrol;
+	if (at.patrol.removedAt && (contactIsLeader ? at.member.isLeader : sameName(contactName ?? '', fullName(at.member))))
+		await tx
+			.update(schema.patrolWithRemoved)
+			.set({ contactIsLeader: false, contactName: null, contactPhone: null, contactEmail: null, contactMemberNo: null })
+			.where(eq(schema.patrolWithRemoved.id, at.patrol.id));
 	await writeAudit(tx, by, {
-		action: 'patrol.delete_member',
+		action: DELETE_MEMBER,
 		targetType: 'competition',
 		targetId: competitionId,
 		competitionId,

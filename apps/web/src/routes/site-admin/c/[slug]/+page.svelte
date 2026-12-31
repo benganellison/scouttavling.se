@@ -149,8 +149,9 @@
 		<p class="muted">Går bara när tävlingen är avslutad. Be ägaren avsluta den först.</p>
 	{:else}
 		<p class="muted">
-			Samma borttagning som ägarna gör (t.ex. en begäran som distriktet skickat vidare). Namn, kontaktuppgifter, funktionärer och meddelanden tas bort;
-			resultaten finns kvar. Det går inte att ångra, och uppgifterna försvinner ur säkerhetskopiorna först när de roteras bort (högst cirka 8 veckor).
+			Samma borttagning som ägarna gör (t.ex. en begäran som distriktet skickat vidare). Namn, kontaktuppgifter, funktionärer, meddelanden och borttagna
+			patruller och medlemmar raderas; resultaten finns kvar. Det går inte att ångra, och uppgifterna försvinner ur säkerhetskopiorna först när de roteras bort
+			(högst cirka 8 veckor).
 		</p>
 		<form method="POST" action="?/anonymise" class="stack" use:enhance>
 			<div class="field">
