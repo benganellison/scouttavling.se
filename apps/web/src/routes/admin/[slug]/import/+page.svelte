@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { fieldsInFile, leaderAfter, payloadRow } from './review.ts';
 	import { matchAll } from './validate.ts';
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
@@ -88,6 +89,23 @@
 		const l = h.indexOf('Efternamn');
 		return f >= 0 && l >= 0 ? { f, l } : null;
 	});
+	/** What the file says something about: the rest is left as it is on patrols that are updated. */
+	const inFile = $derived.by(() => {
+		const fields = fieldsInFile(columns);
+		if (nameCols) fields.add('contactName');
+		return fields;
+	});
+	const KEPT_FIELDS: [TargetField, string][] = [
+		['trackText', 'klass'],
+		['troop', 'kår'],
+		['contactName', 'kontaktperson'],
+		['contactPhone', 'mobil'],
+		['contactEmail', 'e-post'],
+		['contactMemberNo', 'medlemsnummer'],
+		['members', 'medlemmar'],
+		['paid', 'betald']
+	];
+	const notInFile = $derived(KEPT_FIELDS.filter(([f]) => !inFile.has(f)).map(([, label]) => label));
 	const rows = $derived.by(() => {
 		const data = table.slice(1).filter((r) => !base.skipped || !columns.some((c) => c.field === 'registered' && (r[c.index] ?? '').toLowerCase() === 'nej'));
 		let out = base.rows.map((r, i) => {
@@ -111,6 +129,16 @@
 		return new Map(importable.map((r, i) => [r._i, hits[i]]));
 	});
 	const matchStatus = (r: { _i: number }) => (matches.get(r._i) ? 'update' : 'new');
+
+	/** Who will be patrol leader, row by row. A patrol is imported without one too. */
+	const leaders = $derived(new Map(importable.map((r) => [r._i, leaderAfter(payloadRow(r, inFile), matches.get(r._i) ?? null)])));
+	const named = (pick: (l: ReturnType<typeof leaderAfter>) => unknown) => importable.filter((r) => pick(leaders.get(r._i)!)).map((r) => r.patrolName.trim());
+	const withoutLeader = $derived(named((l) => !l.name));
+	const leaderNoMatch = $derived(named((l) => l.unmatched));
+	const leaderGone = $derived(named((l) => l.gone));
+	/** The contact was the patrol leader, and nobody else takes over. */
+	const contactGone = $derived(named((l) => l.contactName === null && l.gone));
+	const listed = (names: string[]) => new Intl.ListFormat('sv').format(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
 
 	type RowStatus = { label: string; cls: string };
 	function rowStatus(r: (typeof rows)[number]): RowStatus {
@@ -245,28 +273,12 @@
 
 	// ---------- step 4: commit ----------
 
-	const PHONE_OK = /^[\d +()-]*$/;
-	const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 	/** Builds the payload from allow-listed fields only. */
 	function payload() {
 		const createTracks = Object.entries(trackFix)
 			.filter(([, f]) => 'create' in f)
 			.map(([name]) => name);
-		return {
-			rows: importable.map((r) => ({
-				patrolName: r.patrolName.trim(),
-				trackText: r.trackText.trim(),
-				troop: r.troop.trim(),
-				contactName: r.contactName.trim(),
-				contactPhone: PHONE_OK.test(r.contactPhone) ? r.contactPhone : '',
-				contactEmail: EMAIL_OK.test(r.contactEmail) ? r.contactEmail : '',
-				contactMemberNo: r.contactMemberNo.slice(0, 10),
-				members: r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText })),
-				paid: r.paid
-			})),
-			createTracks
-		};
+		return { rows: importable.map((r) => payloadRow(r, inFile)), createTracks };
 	}
 
 	async function commit() {
@@ -439,7 +451,7 @@
 			<div class="kpi"><span>Att importera</span><strong>{importable.length}</strong></div>
 			<div class="kpi"><span>Nya</span><strong class="good">{counts.created}</strong></div>
 			<div class="kpi"><span>Uppdateras</span><strong>{counts.updated}</strong></div>
-			<div class="kpi"><span>Scouter</span><strong>{counts.members}</strong></div>
+			<div class="kpi"><span>Scouter</span><strong>{inFile.has('members') ? counts.members : '–'}</strong></div>
 		</div>
 		<div class="split">
 			<section class="card issues" aria-labelledby="fix-h">
@@ -516,31 +528,70 @@
 							{#if issue.kind === 'missingName'}<span class="muted">Raderna utan patrullnamn importeras inte.</span>{/if}
 						</div>
 					{/if}
-				{:else}
-					<p class="muted">Inget att anmärka. Snyggt!</p>
 				{/each}
+				{#if !inFile.has('leaderName') || leaderNoMatch.length || leaderGone.length || withoutLeader.length}
+					<div class="issue info" data-testid="import-leaders">
+						{#if !inFile.has('leaderName')}
+							<strong>Filen har ingen kolumn för patrulledare</strong>
+						{:else if leaderNoMatch.length}
+							<strong>Patrulledaren i filen hittades inte bland medlemmarna: {listed(leaderNoMatch)}</strong>
+						{:else}
+							<strong>Alla patruller får inte någon patrulledare</strong>
+						{/if}
+						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {listed(leaderGone)}.</span>{/if}
+						{#if contactGone.length}
+							<span data-testid="import-contact-gone">
+								Patrulledaren var också kontaktperson. Kontaktpersonens namn försvinner för {listed(contactGone)}: skriv ett nytt under Patruller.
+							</span>
+						{/if}
+						<span class="muted">
+							{#if withoutLeader.length}
+								{withoutLeader.length}
+								{withoutLeader.length === 1 ? 'patrull' : 'patruller'} importeras utan patrulledare. Välj en senare under Patruller.
+							{/if}
+							En patrulledare som redan är vald behålls så länge scouten är kvar i patrullen.
+						</span>
+					</div>
+				{:else if !base.issues.length}
+					<p class="muted">Inget att anmärka. Snyggt!</p>
+				{/if}
 			</section>
 
 			<section class="card preview" aria-labelledby="pv-h">
 				<h2 id="pv-h">Patrullerna</h2>
+				{#if counts.updated && notInFile.length}
+					<p class="muted small">
+						Filen har ingen kolumn för {new Intl.ListFormat('sv').format(notInFile)}. Patruller som uppdateras behåller det de redan har.
+					</p>
+				{/if}
 				<div class="pv-wrap">
 					<table class="prep-table">
 						<thead
 							><tr
 								><th scope="col">Patrull</th><th scope="col">Klass</th><th scope="col">Kår</th><th scope="col">Kontakt</th><th scope="col">Scouter</th><th
-									scope="col">Status</th
-								></tr
+									scope="col">Patrulledare</th
+								><th scope="col">Status</th></tr
 							></thead
 						>
 						<tbody>
 							{#each rows as r (r._i)}
 								{@const st = rowStatus(r)}
+								{@const update = matchStatus(r) === 'update'}
+								{@const leader = leaders.get(r._i)}
 								<tr>
 									<td class="strong">{r.patrolName || '—'}</td>
-									<td class:bad={r._unknown}>{r.trackText || '—'}</td>
-									<td>{r.troop}</td>
-									<td>{r.contactName}</td>
-									<td class="num">{r.members.length}</td>
+									<td class:bad={r._unknown}>{r.trackText || (update ? 'Behålls' : '—')}</td>
+									<td>{update && !inFile.has('troop') ? 'Behålls' : r.troop}</td>
+									<td
+										>{#if leader?.contactName === null}<span class="muted">Saknas</span>{:else if leader?.contactName}{leader.contactName}{:else}{update &&
+											!inFile.has('contactName')
+												? 'Behålls'
+												: r.contactName}{/if}</td
+									>
+									<td class="num">{update && !inFile.has('members') ? 'Behålls' : r.members.length}</td>
+									<td
+										>{#if leader?.name}{leader.name}{leader.from === 'kept' ? ' (behålls)' : ''}{:else}<span class="muted">Saknas</span>{/if}</td
+									>
 									<td><span class="pill {st.cls}">{st.label}</span></td>
 								</tr>
 							{/each}
@@ -768,7 +819,8 @@
 		gap: 10px;
 	}
 	.preview {
-		flex: 999 1 520px;
+		/* Its seven columns need this much: otherwise below the issues, at full width. */
+		flex: 999 1 760px;
 		min-width: 0;
 	}
 	.open {

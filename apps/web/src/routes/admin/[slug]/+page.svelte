@@ -160,9 +160,11 @@
 			<span class="remind-mark" aria-hidden="true">!</span>
 			<div class="remind-txt">
 				<h2 id="pd-h">
-					{a.personalLeft
-						? `Personuppgifter finns kvar för ${a.personalLeft} ${a.personalLeft === 1 ? 'patrull' : 'patruller'}`
-						: 'Tävlingen är inte arkiverad än'} – ta bort när resultaten är klara
+					{a.personalLeft.patrols
+						? `Personuppgifter finns kvar för ${a.personalLeft.patrols} ${a.personalLeft.patrols === 1 ? 'patrull' : 'patruller'}`
+						: a.personalLeft.other
+							? 'Personuppgifter om funktionärer eller arrangörer finns kvar'
+							: 'Tävlingen är inte arkiverad än'} – ta bort när resultaten är klara
 				</h2>
 				<p class="d">
 					Scouternas namn, kontaktuppgifter, patrullernas länkar, funktionärer och meddelanden behövs inte längre. Poäng, patrullnamn, kårer och resultat

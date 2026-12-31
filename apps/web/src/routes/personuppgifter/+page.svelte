@@ -33,8 +33,13 @@
 		<h2>Vilka uppgifter och varför</h2>
 		<ul>
 			<li><strong>Patrullen:</strong> namn, kår, klass, poäng och var den har varit under tävlingen, för att genomföra tävlingen och visa resultat.</li>
-			<li><strong>Scouterna i patrullen:</strong> för- och efternamn och kår. Vi sparar aldrig personnummer, födelsedatum eller ålder.</li>
-			<li><strong>Kontaktperson:</strong> namn, telefon och e-post, så att arrangören kan nå patrullen före och under tävlingen.</li>
+			<li>
+				<strong>Scouterna i patrullen:</strong> för- och efternamn, kår och vem av dem som är patrulledare. Vi sparar aldrig personnummer, födelsedatum eller ålder.
+			</li>
+			<li>
+				<strong>Kontaktperson:</strong> namn, telefon och e-post, så att arrangören kan nå patrullen före och under tävlingen. Kontaktpersonen kan vara patrulledaren
+				eller någon utanför patrullen.
+			</li>
 			<li><strong>Funktionärer:</strong> förnamn (det man skriver när man går med) och vilken kontroll man rapporterar från.</li>
 			<li><strong>Arrangörer:</strong> namn, medlemsnummer, e-post och kårtillhörighet från ScoutID, för inloggning och behörigheter.</li>
 		</ul>

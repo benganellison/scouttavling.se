@@ -20,6 +20,7 @@ import {
 	guessDate,
 	swedishDate,
 	InvalidScoreError,
+	isRanked,
 	itemFromStation,
 	rank,
 	statusFromGokapp,
@@ -312,7 +313,7 @@ export function plan(
 	const rankingDiffs: string[] = [];
 	const classes: ImportPlan['classes'] = [];
 	for (const t of data.tracks) {
-		const pats = data.patrols.filter((p) => p.fk_track === t.id && p.status !== 'RESIGNED');
+		const pats = data.patrols.filter((p) => p.fk_track === t.id && isRanked(statusFromGokapp(p.status)));
 		const ranked = rank(
 			pats.map((p) => ({
 				id: String(p.patrolid),

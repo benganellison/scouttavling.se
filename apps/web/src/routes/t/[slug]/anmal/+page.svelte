@@ -4,8 +4,10 @@
 	import PublicShell from '#lib/ui/public/PublicShell.svelte';
 	import TrackChip from '#lib/ui/brand/TrackChip.svelte';
 	import MembersEditor from '#lib/ui/public/MembersEditor.svelte';
+	import SameAsLeader from '#lib/ui/patrols/SameAsLeader.svelte';
 	import CopyLink from '#lib/ui/public/CopyLink.svelte';
-	import { stepOf, validateRegistration, type FormErrors, type RawRegistration } from '#lib/registration/rules.ts';
+	import { blankMember, leaderIn } from '#lib/patrolLeader.ts';
+	import { stepOf, validateRegistration, type FormErrors, type RawMember, type RawRegistration } from '#lib/registration/rules.ts';
 
 	let { data, form } = $props();
 
@@ -14,15 +16,9 @@
 	let patrolName = $state(init?.patrolName ?? '');
 	let troop = $state(init?.troop ?? '');
 	let trackId = $state(init?.trackId ?? '');
-	let members = $state(
-		init?.members.length
-			? init.members
-			: [
-					{ firstName: '', lastName: '' },
-					{ firstName: '', lastName: '' },
-					{ firstName: '', lastName: '' }
-				]
-	);
+	let members = $state<RawMember[]>(init?.members.length ? init.members : [blankMember(), blankMember(), blankMember()]);
+	const leader = $derived(leaderIn(members));
+	let contactIsLeader = $state(init?.contactIsLeader ?? false);
 	let contactName = $state(init?.contactName ?? '');
 	let contactPhone = $state(init?.contactPhone ?? '');
 	let contactEmail = $state(init?.contactEmail ?? '');
@@ -46,13 +42,22 @@
 
 	function compact() {
 		const rows = members.filter((m) => m.firstName.trim() || m.lastName.trim());
-		members = rows.length ? rows : [{ firstName: '', lastName: '' }];
+		members = rows.length ? rows : [blankMember()];
 	}
 
 	function check(upTo: 1 | 2 | 3, quiet = false): boolean {
 		// Blank rows are ignored; errors are mapped back to the row the user sees.
 		const rowOf = members.flatMap((m, i) => (m.firstName.trim() || m.lastName.trim() ? [i] : []));
-		const raw: RawRegistration = { patrolName, troop, trackId, contactName, contactPhone, contactEmail, members: rowOf.map((i) => members[i]) };
+		const raw: RawRegistration = {
+			patrolName,
+			troop,
+			trackId,
+			contactIsLeader,
+			contactName,
+			contactPhone,
+			contactEmail,
+			members: rowOf.map((i) => members[i])
+		};
 		const r = validateRegistration(
 			raw,
 			data.tracks.map((t) => t.id)
@@ -83,7 +88,7 @@
 
 	async function focusFirstError() {
 		await tick();
-		document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+		document.querySelector<HTMLElement>('[aria-invalid="true"], [aria-describedby="m-err-leader"]')?.focus();
 	}
 
 	async function next() {
@@ -235,28 +240,33 @@
 
 			<fieldset class="step" hidden={js && step !== 2}>
 				<legend><h1 id={step === 2 ? 'step-title' : undefined} tabindex="-1">Scouterna</h1></legend>
-				<p class="muted lead">För- och efternamn på de som går i patrullen. Vi frågar aldrig efter personnummer eller födelsedatum.</p>
+				<p class="muted lead">
+					För- och efternamn på de som går i patrullen, och vem som är patrulledare. Vi frågar aldrig efter personnummer eller födelsedatum.
+				</p>
 				<MembersEditor bind:members {errors} />
 			</fieldset>
 
 			<fieldset class="step" hidden={js && step !== 3}>
 				<legend><h1 id={step === 3 ? 'step-title' : undefined} tabindex="-1">Kontaktperson</h1></legend>
 				<p class="muted lead">
-					Ledaren som arrangören kan nå under tävlingen. Namn och telefon syns för arrangören och för funktionärerna vid start och mål, så att de kan ringa om
-					något händer på banan.
+					Den som arrangören kan nå under tävlingen: patrulledaren eller någon annan, till exempel en ledare i kåren. Namn och telefon syns för arrangören och
+					för funktionärerna vid start och mål, så att de kan ringa om något händer på banan.
 				</p>
-				<div class="field">
-					<label for="contactName">Namn</label>
-					<input
-						id="contactName"
-						name="contactName"
-						bind:value={contactName}
-						autocomplete="name"
-						aria-invalid={errors.contactName ? 'true' : undefined}
-						aria-describedby={errors.contactName ? 'err-contactName' : undefined}
-					/>
-					{#if errors.contactName}<span class="error-text" id="err-contactName">{errors.contactName}</span>{/if}
-				</div>
+				<SameAsLeader bind:checked={contactIsLeader} {leader} />
+				{#if !contactIsLeader}
+					<div class="field">
+						<label for="contactName">Namn</label>
+						<input
+							id="contactName"
+							name="contactName"
+							bind:value={contactName}
+							autocomplete="name"
+							aria-invalid={errors.contactName ? 'true' : undefined}
+							aria-describedby={errors.contactName ? 'err-contactName' : undefined}
+						/>
+						{#if errors.contactName}<span class="error-text" id="err-contactName">{errors.contactName}</span>{/if}
+					</div>
+				{/if}
 				<div class="field">
 					<label for="contactPhone">Mobilnummer</label>
 					<input

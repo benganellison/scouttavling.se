@@ -20,7 +20,7 @@ export async function load(event) {
 	const cid = comp.id;
 	const n = sql<number>`count(*)::int`;
 	const patrolIds = db.select({ id: schema.patrol.id }).from(schema.patrol).where(eq(schema.patrol.competitionId, cid));
-	const [patrols, members, devices, messages, invites, team] = await Promise.all([
+	const [left, members, devices, messages, invites, team] = await Promise.all([
 		personalDataLeft(cid),
 		db.select({ n }).from(schema.member).where(inArray(schema.member.patrolId, patrolIds)).then(count),
 		db.select({ n }).from(schema.device).where(eq(schema.device.competitionId, cid)).then(count),
@@ -32,7 +32,7 @@ export async function load(event) {
 			.where(and(eq(schema.competitionMember.competitionId, cid), ne(schema.competitionMember.role, 'owner')))
 			.then(count)
 	]);
-	return { counts: { patrols, members, devices, messages, invites, team } };
+	return { counts: { patrols: left.patrols, members, devices, messages, invites, team } };
 }
 
 export const actions = {

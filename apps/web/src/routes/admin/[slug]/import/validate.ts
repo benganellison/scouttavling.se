@@ -23,13 +23,15 @@ export const ImportMemberSchema = v.strictObject({
 export const ImportRowSchema = v.strictObject({
 	patrolName: v.pipe(text(80), v.minLength(1, 'Patrullnamn saknas')),
 	trackText: text(80),
-	troop: text(120),
-	contactName: text(120),
+	// Left out = the file has no such column: an update then keeps what the patrol has.
+	troop: v.optional(text(120)),
+	contactName: v.optional(text(120)),
 	// Phones are checked by shape instead (10 digits look like a short personnummer).
-	contactPhone: v.pipe(v.string(), v.trim(), v.maxLength(40), v.regex(/^[\d +()-]*$/, 'Ogiltigt telefonnummer')),
-	contactEmail: v.union([v.literal(''), v.pipe(v.string(), v.trim(), v.maxLength(160), v.email())]),
-	contactMemberNo: v.pipe(v.string(), v.regex(/^\d{0,10}$/, 'Ogiltigt medlemsnummer')),
-	members: v.pipe(v.array(ImportMemberSchema), v.maxLength(30)),
+	contactPhone: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(40), v.regex(/^[\d +()-]*$/, 'Ogiltigt telefonnummer'))),
+	contactEmail: v.optional(v.union([v.literal(''), v.pipe(v.string(), v.trim(), v.maxLength(160), v.email())])),
+	contactMemberNo: v.optional(v.pipe(v.string(), v.regex(/^\d{0,10}$/, 'Ogiltigt medlemsnummer'))),
+	members: v.optional(v.pipe(v.array(ImportMemberSchema), v.maxLength(30))),
+	leaderName: v.optional(v.pipe(text(120), noDigits)),
 	paid: v.nullable(v.boolean())
 });
 
@@ -41,6 +43,8 @@ export const ImportPayloadSchema = v.strictObject({
 
 export type ImportPayload = v.InferOutput<typeof ImportPayloadSchema>;
 export type ImportPayloadRow = v.InferOutput<typeof ImportRowSchema>;
+/** A row as the browser sends it. */
+export type ImportRowInput = v.InferInput<typeof ImportRowSchema>;
 
 export type ParseResult = { ok: true; payload: ImportPayload } | { ok: false; message: string };
 
@@ -81,7 +85,7 @@ export function matchExisting<E extends { id: string; name: string; troop: strin
 		const both = same.find((e) => e.contactMemberNo === row.contactMemberNo);
 		if (both) return both;
 	}
-	const troop = norm(row.troop);
+	const troop = norm(row.troop ?? '');
 	const withTroop = same.filter((e) => norm(e.troop) === troop);
 	if (withTroop.length === 1) return withTroop[0];
 	if (same.length === 1 && (!troop || !norm(same[0].troop))) return same[0];

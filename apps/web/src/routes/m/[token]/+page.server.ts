@@ -16,7 +16,7 @@ import {
 	windowFor
 } from '#lib/server/registration.ts';
 import { loadBranding, trackColorFor } from '#lib/server/assets.ts';
-import { canEditRegistration, dayMonth, readForm, validateManage } from '#lib/registration/rules.ts';
+import { LEADER_MISSING, canEditRegistration, dayMonth, readForm, validateManage } from '#lib/registration/rules.ts';
 import { stationsOf } from '#lib/server/queries.ts';
 
 /** Manage link: the registered contact's view (equivalent to patrol_leader for their own patrol). */
@@ -39,7 +39,7 @@ export async function load({ params, url, setHeaders, getClientAddress }) {
 	const origin = publicOrigin(url);
 	const [members, track, stations, days, count] = await Promise.all([
 		db
-			.select({ firstName: schema.member.firstName, lastName: schema.member.lastName })
+			.select({ id: schema.member.id, firstName: schema.member.firstName, lastName: schema.member.lastName, isLeader: schema.member.isLeader })
 			.from(schema.member)
 			.where(eq(schema.member.patrolId, patrol.id))
 			.orderBy(asc(schema.member.firstName), asc(schema.member.lastName)),
@@ -82,6 +82,7 @@ export async function load({ params, url, setHeaders, getClientAddress }) {
 			status: patrol.status,
 			start,
 			contactName: patrol.contactName ?? '',
+			contactIsLeader: patrol.contactIsLeader,
 			contactPhone: patrol.contactPhone ?? '',
 			contactEmail: patrol.contactEmail ?? ''
 		},
@@ -102,7 +103,8 @@ export const actions = {
 		const raw = readForm(await request.formData());
 		const v = validateManage(raw);
 		if (!v.ok) return fail(400, { errors: v.errors, values: raw });
-		await updateRegistration(comp.id, patrol.id, v.data);
-		return { saved: true };
+		const res = await updateRegistration(comp.id, patrol.id, v.data);
+		if (!res.ok) return fail(400, { errors: { leader: LEADER_MISSING }, values: raw });
+		return { saved: true, check: res.check };
 	}
 };

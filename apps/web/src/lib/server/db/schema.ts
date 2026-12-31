@@ -38,7 +38,7 @@ export const competitionRole = pgEnum('competition_role', ['owner', 'organiser',
 /**
  * The two sides of a score_conflict, as written by scores.ts (conflict) and field.ts (quarantine).
  * Every key is optional: a quarantined command may have no score yet, and "Ta bort personuppgifter"
- * strips the keys that identify a person (anonymise.ts, CONFLICT_PERSONAL_KEYS).
+ * strips the keys that identify a person (personalData.ts, CONFLICT_PERSONAL_KEYS).
  */
 export interface ConflictExisting {
 	points?: number;
@@ -325,7 +325,13 @@ export const patrol = pgTable(
 		paid: boolean('paid').notNull().default(false),
 		/** When "Betald" was ticked (null while unpaid). */
 		paidAt: timestamp('paid_at', { withTimezone: true }),
+		/**
+		 * Empty while the contact is the patrol leader: then the name is the leader's. To show, print, search or
+		 * export the contact's name, read it through `patrolColumns` (lib/server/contact.ts), never from here.
+		 */
 		contactName: text('contact_name'),
+		/** "Samma som patrulledare": the contact is whichever member leads the patrol. */
+		contactIsLeader: boolean('contact_is_leader').notNull().default(false),
 		contactPhone: text('contact_phone'),
 		contactEmail: text('contact_email'),
 		/** Links the contact to ScoutID ("my patrols"). */
@@ -341,7 +347,8 @@ export const patrol = pgTable(
 	(t) => [
 		unique('patrol_comp_number').on(t.competitionId, t.number),
 		unique('patrol_follow_token_hash').on(t.followTokenHash),
-		unique('patrol_manage_token_hash').on(t.manageTokenHash)
+		unique('patrol_manage_token_hash').on(t.manageTokenHash),
+		check('patrol_contact_name_once', sql`not (${t.contactIsLeader} and ${t.contactName} is not null)`)
 	]
 );
 
@@ -354,9 +361,16 @@ export const member = pgTable(
 			.references(() => patrol.id, { onDelete: 'cascade' }),
 		firstName: text('first_name').notNull(),
 		lastName: text('last_name').notNull().default(''),
-		troopText: text('troop_text').notNull().default('')
+		troopText: text('troop_text').notNull().default(''),
+		/** Patrol leader: at most one per patrol. Kept on the member, so it can never be somebody outside the patrol. */
+		isLeader: boolean('is_leader').notNull().default(false)
 	},
-	(t) => [index('member_patrol_idx').on(t.patrolId)]
+	(t) => [
+		index('member_patrol_idx').on(t.patrolId),
+		uniqueIndex('member_one_leader')
+			.on(t.patrolId)
+			.where(sql`${t.isLeader}`)
+	]
 );
 
 // ---------- field devices ----------

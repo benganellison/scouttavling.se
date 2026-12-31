@@ -583,3 +583,128 @@ test('08 rollen och larmet', async ({ browser }) => {
 	await hush(hq);
 	await pause(hq, 500);
 });
+
+// ---------- the patrol leader ----------
+
+test('09 patrulledaren', async ({ browser }) => {
+	const PATROL = 'Hermelinerna';
+	const IMPORTED = ['Tornfalkarna', 'Sparvhökarna'];
+	await sql`delete from patrol where competition_id = ${await compId()} and name in ${sql([PATROL, ...IMPORTED])}`;
+	const { page: hq } = await actor(browser, 'demo-09-hq', DESKTOP);
+	const { page: ph } = await actor(browser, 'demo-09-phone', PHONE, true);
+	const list = async () => {
+		await hq.goto(`/admin/${SLUG}/patrols`);
+		await hq.waitForLoadState('networkidle').catch(() => undefined);
+	};
+	/** The organiser's list, with the patrol searched for. */
+	const contact = async (name: string) => {
+		await list();
+		await hq.getByLabel('Sök').fill(PATROL);
+		await expect(hq.getByRole('row').filter({ hasText: PATROL })).toContainText(name);
+	};
+	const type = async (label: string, text: string) => {
+		await ph.getByLabel(label, { exact: true }).fill('');
+		await ph.getByLabel(label, { exact: true }).pressSequentially(text, { delay: 60 });
+		await pause(ph, 250);
+	};
+	const next = () => tap(ph, ph.getByRole('button', { name: 'Nästa' }), 700);
+
+	await loginHq(hq, 'patrols');
+	await ph.goto(`/t/${SLUG}/anmal`);
+	await ph.waitForLoadState('networkidle');
+	await together(hq, ph);
+	await say(hq, 'Till vänster arrangörens patrullista. Till höger anmäler en patrull sig i mobilen.', -1500);
+	await say(ph, 'Först patrullens namn, kår och klass.', -500);
+	await hush(hq);
+	await type('Patrullens namn', PATROL);
+	await type('Kår', 'Ekbackens scoutkår');
+	await tap(ph, ph.locator('label.option').nth(1), 500);
+	await next();
+
+	await say(ph, 'Sedan scouterna.', -1000);
+	await type('Förnamn scout 1', 'Alva');
+	await type('Efternamn scout 1', 'Ek');
+	await type('Förnamn scout 2', 'Noah');
+	await type('Efternamn scout 2', 'Lind');
+	await next();
+	await expect(ph.getByText('Välj vem av scouterna som är patrulledare')).toBeVisible();
+	await say(ph, 'En av dem måste vara patrulledare. Annars går det inte vidare.');
+	await tap(ph, ph.getByRole('radio', { name: 'Patrulledare: Alva Ek' }), 900);
+	await next();
+	await say(ph, 'Är patrulledaren också kontaktperson räcker ett kryss.');
+	await tap(ph, ph.getByRole('checkbox', { name: 'Samma som patrulledare' }), 800);
+	await expect(ph.getByLabel('Namn', { exact: true })).toHaveCount(0);
+	await expect(ph.getByTestId('contact-is-leader')).toHaveText('Alva Ek är kontaktperson.');
+	await say(ph, 'Namnet behöver inte skrivas en gång till.');
+	await type('Mobilnummer', '070-123 45 67');
+	await type('E-post', 'alva@example.org');
+	await tap(ph, ph.getByRole('button', { name: 'Skicka anmälan' }), 800);
+	await expect(ph.getByTestId('confirmation')).toContainText(`${PATROL} är anmäld!`);
+	await hush(ph);
+	await contact('Alva Ek');
+	await say(hq, 'Patrullen är anmäld, och Alva Ek står som kontakt.');
+
+	await ph.goto(new URL((await ph.getByTestId('manage-link').getAttribute('href'))!).pathname);
+	await ph.waitForLoadState('networkidle');
+	const scouts = ph.getByRole('heading', { name: 'Scouter' });
+	await scouts.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+	await hush(hq);
+	await say(ph, 'Patrullens egen länk. Efternamnet blev fel, så det rättas.');
+	await type('Efternamn scout 1', 'Eklund');
+	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
+	await expect(ph.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
+	await hush(ph);
+	await contact('Alva Eklund');
+	await say(hq, 'Namnet finns på ett enda ställe. Kontakten heter nu också Alva Eklund.');
+
+	await scouts.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+	await hush(hq);
+	await say(ph, 'Alva får förhinder och tas bort.', -600);
+	await tap(ph, ph.getByRole('button', { name: 'Ta bort scout 1 (Alva)' }), 700);
+	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
+	await expect(ph.getByRole('alert')).toHaveText('Välj vem av scouterna som är patrulledare');
+	await say(ph, 'Det går inte att spara förrän någon annan är patrulledare.');
+	await tap(ph, ph.getByRole('radio', { name: 'Patrulledare: Noah Lind' }), 700);
+	await expect(ph.getByTestId('check-contact')).toContainText('Kontaktpersonen är nu Noah Lind. Mobilnumret och e-postadressen är kvar');
+	await ph.getByTestId('check-contact').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await say(ph, 'Noah blir också kontaktperson. Appen säger vad som är kvar från Alva.');
+	await type('Mobilnummer', '070-765 43 21');
+	await type('E-post', 'noah@example.org');
+	await expect(ph.getByTestId('check-contact')).toHaveCount(0);
+	await tap(ph, ph.getByRole('button', { name: 'Spara ändringar' }), 700);
+	await expect(ph.getByRole('status').filter({ hasText: 'Sparat' })).toBeVisible();
+	await hush(ph);
+	await contact('Noah Lind');
+	await expect(hq.getByRole('row').filter({ hasText: PATROL })).toContainText('070-765 43 21');
+	await say(hq, 'Arrangören ser den nya kontakten och det nya numret.');
+	await hush(hq);
+
+	await hq.goto(`/admin/${SLUG}/import`);
+	await hq.waitForLoadState('networkidle').catch(() => undefined);
+	const csv = [
+		'Patrullnamn;Klass;Kår;Patrulledare;Medlemmar',
+		`${IMPORTED[0]};Spårare;Ekbackens scoutkår;Bo Påhittad;"Cleo Påhittad\nBo Påhittad"`,
+		`${IMPORTED[1]};Spårare;Ekbackens scoutkår;Okänd Person;"Dan Påhittad\nEva Påhittad"`
+	].join('\n');
+	await hq.locator('input[type=file]').setInputFiles({ name: 'patruller.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf-8') });
+	await say(hq, 'Patrulledaren kan också stå i en fil som importeras.');
+	await tap(hq, hq.getByRole('button', { name: 'Granska', exact: true }), 700);
+	await expect(hq.getByTestId('import-leaders')).toContainText('Patrulledaren i filen hittades inte bland medlemmarna: Sparvhökarna');
+	await expect(hq.getByRole('row').filter({ hasText: IMPORTED[0] })).toContainText('Bo Påhittad');
+	await say(hq, 'Granskningen säger till när namnet inte finns i patrullen. Patrullen importeras ändå…');
+	await tap(hq, hq.getByRole('button', { name: /^Importera 2 patruller/ }), 700);
+	await expect(hq.getByText('2 patruller importerade.')).toBeVisible();
+	await hush(hq);
+	await list();
+	await hq.getByRole('link', { name: IMPORTED[1] }).click();
+	const missing = hq.getByTestId('leader-missing');
+	await expect(missing).toContainText('Patrulledare saknas');
+	await missing.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await say(hq, '…och patrulledaren kan väljas senare.');
+	await tap(hq, hq.getByRole('radio', { name: 'Patrulledare: Eva Påhittad' }), 900);
+	await expect(missing).toHaveCount(0);
+	await tap(hq, hq.getByRole('button', { name: 'Spara ändringar' }), 900);
+	await expect(hq).toHaveURL(/saved=/);
+	await hush(hq);
+	await pause(hq, 900);
+});

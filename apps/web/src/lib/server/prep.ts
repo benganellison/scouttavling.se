@@ -1,5 +1,6 @@
 import { asc, eq } from 'drizzle-orm';
 import { scorableItems } from '@scouttavling/domain';
+import { patrolColumns } from './contact.ts';
 import { db, schema, type ItemRow, type StationRow } from './db/index.ts';
 import { loadStations as loadAllStations, tracksOf } from './queries.ts';
 
@@ -67,7 +68,7 @@ export function scoredItems(s: Pick<PrepStation, 'items'>): ItemRow[] {
 }
 
 export async function loadPatrols(competitionId: string) {
-	return db.select().from(schema.patrol).where(eq(schema.patrol.competitionId, competitionId)).orderBy(asc(schema.patrol.number));
+	return db.select(patrolColumns).from(schema.patrol).where(eq(schema.patrol.competitionId, competitionId)).orderBy(asc(schema.patrol.number));
 }
 
 /**
