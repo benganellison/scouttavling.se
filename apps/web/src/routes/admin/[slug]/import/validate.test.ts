@@ -44,6 +44,11 @@ describe('parseImportPayload', () => {
 		expect(parseImportPayload({ rows: [], createTracks: [] }).ok).toBe(false);
 	});
 
+	it('tells a field that is left out (no column) from an empty one', () => {
+		const res = parseImportPayload({ rows: [{ patrolName: 'Ekorrarna', trackText: '', contactName: '', paid: null }], createTracks: [] });
+		expect(res.ok && res.payload.rows[0]).toEqual({ patrolName: 'Ekorrarna', trackText: '', contactName: '', paid: null });
+	});
+
 	it('rejects garbage', () => {
 		expect(parseImportPayload('{not json').ok).toBe(false);
 		expect(parseImportPayload(null).ok).toBe(false);

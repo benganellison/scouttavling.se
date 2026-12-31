@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { matchAll } from './validate.ts';
+	import { fieldsInFile, matchAll, payloadRow } from './validate.ts';
 	import '#lib/ui/patrols/prep.css';
 	import { deserialize } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
@@ -88,6 +88,23 @@
 		const l = h.indexOf('Efternamn');
 		return f >= 0 && l >= 0 ? { f, l } : null;
 	});
+	/** What the file says something about: the rest is left as it is on patrols that are updated. */
+	const inFile = $derived.by(() => {
+		const fields = fieldsInFile(columns);
+		if (nameCols) fields.add('contactName');
+		return fields;
+	});
+	const KEPT_FIELDS: [TargetField, string][] = [
+		['trackText', 'klass'],
+		['troop', 'kår'],
+		['contactName', 'kontaktperson'],
+		['contactPhone', 'mobil'],
+		['contactEmail', 'e-post'],
+		['contactMemberNo', 'medlemsnummer'],
+		['members', 'medlemmar'],
+		['paid', 'betald']
+	];
+	const notInFile = $derived(KEPT_FIELDS.filter(([f]) => !inFile.has(f)).map(([, label]) => label));
 	const rows = $derived.by(() => {
 		const data = table.slice(1).filter((r) => !base.skipped || !columns.some((c) => c.field === 'registered' && (r[c.index] ?? '').toLowerCase() === 'nej'));
 		let out = base.rows.map((r, i) => {
@@ -245,28 +262,12 @@
 
 	// ---------- step 4: commit ----------
 
-	const PHONE_OK = /^[\d +()-]*$/;
-	const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 	/** Builds the payload from allow-listed fields only. */
 	function payload() {
 		const createTracks = Object.entries(trackFix)
 			.filter(([, f]) => 'create' in f)
 			.map(([name]) => name);
-		return {
-			rows: importable.map((r) => ({
-				patrolName: r.patrolName.trim(),
-				trackText: r.trackText.trim(),
-				troop: r.troop.trim(),
-				contactName: r.contactName.trim(),
-				contactPhone: PHONE_OK.test(r.contactPhone) ? r.contactPhone : '',
-				contactEmail: EMAIL_OK.test(r.contactEmail) ? r.contactEmail : '',
-				contactMemberNo: r.contactMemberNo.slice(0, 10),
-				members: r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText })),
-				paid: r.paid
-			})),
-			createTracks
-		};
+		return { rows: importable.map((r) => payloadRow(r, inFile)), createTracks };
 	}
 
 	async function commit() {
@@ -439,7 +440,7 @@
 			<div class="kpi"><span>Att importera</span><strong>{importable.length}</strong></div>
 			<div class="kpi"><span>Nya</span><strong class="good">{counts.created}</strong></div>
 			<div class="kpi"><span>Uppdateras</span><strong>{counts.updated}</strong></div>
-			<div class="kpi"><span>Scouter</span><strong>{counts.members}</strong></div>
+			<div class="kpi"><span>Scouter</span><strong>{inFile.has('members') ? counts.members : '–'}</strong></div>
 		</div>
 		<div class="split">
 			<section class="card issues" aria-labelledby="fix-h">
@@ -523,6 +524,11 @@
 
 			<section class="card preview" aria-labelledby="pv-h">
 				<h2 id="pv-h">Patrullerna</h2>
+				{#if counts.updated && notInFile.length}
+					<p class="muted small">
+						Filen har ingen kolumn för {new Intl.ListFormat('sv').format(notInFile)}. Patruller som uppdateras behåller det de redan har.
+					</p>
+				{/if}
 				<div class="pv-wrap">
 					<table class="prep-table">
 						<thead
@@ -535,12 +541,13 @@
 						<tbody>
 							{#each rows as r (r._i)}
 								{@const st = rowStatus(r)}
+								{@const update = matchStatus(r) === 'update'}
 								<tr>
 									<td class="strong">{r.patrolName || '—'}</td>
-									<td class:bad={r._unknown}>{r.trackText || '—'}</td>
-									<td>{r.troop}</td>
-									<td>{r.contactName}</td>
-									<td class="num">{r.members.length}</td>
+									<td class:bad={r._unknown}>{r.trackText || (update ? 'Behålls' : '—')}</td>
+									<td>{update && !inFile.has('troop') ? 'Behålls' : r.troop}</td>
+									<td>{update && !inFile.has('contactName') ? 'Behålls' : r.contactName}</td>
+									<td class="num">{update && !inFile.has('members') ? 'Behålls' : r.members.length}</td>
 									<td><span class="pill {st.cls}">{st.label}</span></td>
 								</tr>
 							{/each}
