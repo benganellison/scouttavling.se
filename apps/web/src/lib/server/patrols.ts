@@ -22,6 +22,7 @@ import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
 import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { MAX_MEMBERS } from '../registration/rules.ts';
+import { forgetConflictAcks } from './alarmAcks.ts';
 import { writeAudit, type Actor } from './audit.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
@@ -429,6 +430,7 @@ export async function restorePatrol(tx: Tx, competitionId: string, id: string): 
 	if (!patrol) return { result: 'gone', overFull: false };
 	if (!patrol.removedAt) return { result: 'already', overFull: false };
 	await tx.update(schema.patrolWithRemoved).set(NOT_REMOVED).where(eq(schema.patrolWithRemoved.id, id));
+	forgetConflictAcks(competitionId);
 	await recordChange(tx, competitionId, 'patrol', id);
 	const overFull = comp.maxPatrols !== null && takesSpot(patrol.status) && (await spotCount(competitionId, tx)) > comp.maxPatrols;
 	return { result: 'restored', overFull };

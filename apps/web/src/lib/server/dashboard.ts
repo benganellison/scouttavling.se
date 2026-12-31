@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { and, desc, eq, isNull, max } from 'drizzle-orm';
 import { expectedAtStations } from '@scouttavling/domain';
 import { db, schema, type CompRow } from './db/index.ts';
+import { acknowledged } from './alarmAcks.ts';
 import { latestSeq } from './changes.ts';
 import { leadDeed, openDecisions, quietWithdrawals } from './reports.ts';
 import { loadStations, stationAppliesTo } from './queries.ts';
@@ -19,15 +20,6 @@ export interface Alarm {
 	title: string;
 	detail: string;
 	href: string | null;
-}
-
-/** Acknowledged alarm keys per competition (in memory; keys embed the triggering timestamp). */
-const acks: Map<string, Set<string>> = ((globalThis as unknown as { __liveAcks?: Map<string, Set<string>> }).__liveAcks ??= new Map());
-
-export function acknowledgeAlarm(competitionId: string, key: string) {
-	const set = acks.get(competitionId) ?? new Set<string>();
-	set.add(key);
-	acks.set(competitionId, set);
 }
 
 const minutesSince = (d: Date, now: number) => Math.floor((now - d.getTime()) / 60_000);
@@ -125,7 +117,7 @@ export async function loadDashboard(comp: CompRow, now = Date.now()) {
 	});
 
 	// ---- alarms ----
-	const ack = acks.get(comp.id) ?? new Set<string>();
+	const ack = acknowledged(comp.id);
 	const alarms: Alarm[] = [];
 	const lastByPatrol = new Map<string, Date>();
 	const bump = (pid: string, at: Date | null) => {
