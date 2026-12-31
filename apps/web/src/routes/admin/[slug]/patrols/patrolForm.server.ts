@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import * as v from 'valibot';
 import { isLeaderRow } from '#lib/registration/rules.ts';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
-import { PatrolNumberTaken, createPatrol, holdForSaving, updatePatrol } from '#lib/server/patrols.ts';
+import { PatrolNumberTaken, byOrganiser, createPatrol, holdForSaving, updatePatrol } from '#lib/server/patrols.ts';
 import { lockPatrol } from '#lib/server/scores.ts';
 import { patrolMissing } from './removal.server.ts';
 
@@ -92,7 +92,7 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 	if (Object.keys(errors).length) return { error: fail(400, { values, errors }) };
 
 	const { status, ...rest } = data;
-	const by = { via: 'organiser' as const, userId };
+	const by = byOrganiser(userId);
 	const patrol = { ...rest, trackId: data.trackId || null };
 	let gone: string[] = [];
 	try {

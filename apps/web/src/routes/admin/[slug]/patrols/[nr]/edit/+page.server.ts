@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { patrolColumns } from '#lib/server/contact.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { removePatrol, removedIn } from '#lib/server/patrols.ts';
+import { byOrganiser, removePatrol, removedIn } from '#lib/server/patrols.ts';
 import { loadTracks } from '#lib/server/prep.ts';
 import { afterSave, savePatrol } from '../../patrolForm.server.ts';
 import { RESTORERS, mayRestore, patrolMissing, restoreActions } from '../../removal.server.ts';
@@ -62,7 +62,7 @@ export const actions = {
 	delete: async (event) => {
 		const { comp, user } = await requireCompetition(event, event.params.slug, RESTORERS);
 		const p = await findPatrol(comp.id, event.params.nr);
-		await db.transaction((tx) => removePatrol(tx, comp.id, p.id, { via: 'organiser', userId: user.id }));
+		await db.transaction((tx) => removePatrol(tx, comp.id, p.id, byOrganiser(user.id)));
 		redirect(303, `/admin/${comp.slug}/patrols?removed=${p.id}`);
 	}
 };

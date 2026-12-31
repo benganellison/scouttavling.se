@@ -79,13 +79,15 @@ export class PatrolGone extends Error {
 	}
 }
 
-/** Who saves, and which way in. Kept on the members a save removes, and on a patrol that is removed. */
-export interface RemovedBy {
+/** Who saves or removes, and which way in. Kept on the members a save removes, and on a patrol that is removed. */
+export interface SavedBy {
 	via: NonNullable<typeof schema.patrolWithRemoved.$inferSelect.removedVia>;
 	/** Null for the manage link and registration: a contact has no account. */
 	userId: string | null;
 }
-const removedNow = (by: RemovedBy) => ({ removedAt: new Date(), removedBy: by.userId, removedVia: by.via });
+/** For the organisers' own pages. */
+export const byOrganiser = (userId: string | null): SavedBy => ({ via: 'organiser', userId });
+const removedNow = (by: SavedBy) => ({ removedAt: new Date(), removedBy: by.userId, removedVia: by.via });
 /** In the audit log, which is also what an old page is checked against (`withoutDeleted`). */
 const DELETE_MEMBER = 'patrol.delete_member_permanently';
 const NOT_REMOVED = { removedAt: null, removedBy: null, removedVia: null };
@@ -141,7 +143,7 @@ export async function holdForSaving(tx: Tx, competitionId: string): Promise<void
 }
 
 /** Creates a patrol and tells phones. Without a number it gets the next one; a typed one can throw PatrolNumberTaken. */
-export async function createPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: RemovedBy) {
+export async function createPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: SavedBy) {
 	refuseIfArchived(await lockForNewPatrols(tx, competitionId));
 	const patrol = await insertPatrol(tx, competitionId, values, by);
 	await recordChange(tx, competitionId, 'patrol', patrol.id);
@@ -149,7 +151,7 @@ export async function createPatrol(tx: Tx, competitionId: string, values: NewPat
 }
 
 /** Changes what `values` mentions and tells phones. False when the competition has no such patrol (any more), or it is removed. */
-export async function updatePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: RemovedBy): Promise<boolean> {
+export async function updatePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: SavedBy): Promise<boolean> {
 	await holdForSaving(tx, competitionId);
 	await lockPatrol(tx, id);
 	if (!(await changePatrol(tx, competitionId, id, values, by))) return false;
@@ -177,7 +179,7 @@ export type PatrolSave = { id: null; values: NewPatrol } | { id: string; restore
  * Many patrols as one change (import): phones reload the list once. Returns the patrols' ids in the same order,
  * and how many members the save removed; throws PatrolGone when a patrol to update is gone or removed.
  */
-export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: RemovedBy): Promise<{ ids: string[]; membersRemoved: number }> {
+export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: SavedBy): Promise<{ ids: string[]; membersRemoved: number }> {
 	if (saves.some((s) => s.id === null || s.restore)) refuseIfArchived(await lockForNewPatrols(tx, competitionId));
 	else await holdForSaving(tx, competitionId);
 	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
@@ -208,7 +210,7 @@ export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSa
 	return { ids, membersRemoved: before.filter((x) => !left.has(x.id)).length };
 }
 
-async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: RemovedBy) {
+async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: SavedBy) {
 	// Nobody can retire a number meanwhile: that takes the competition's lock too.
 	if (values.number !== undefined && (await isRetired(tx, competitionId, values.number))) throw new PatrolNumberTaken(values.number);
 	const row = { ...columns(values), ...values.links, name: values.name, competitionId, paidAt: values.paid ? new Date() : null };
@@ -229,7 +231,7 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by
 	return created;
 }
 
-async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: RemovedBy): Promise<boolean> {
+async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: SavedBy): Promise<boolean> {
 	const [cur] = await tx
 		.select({
 			status: schema.patrol.status,
@@ -285,7 +287,7 @@ function sameContact(
 }
 
 /** Saves the members and who of them leads the patrol, where `values` mentions it. Returns the patrol leader. */
-async function saveMembers(tx: Tx, competitionId: string, patrolId: string, values: PatrolValues, by: RemovedBy) {
+async function saveMembers(tx: Tx, competitionId: string, patrolId: string, values: PatrolValues, by: SavedBy) {
 	if (values.members) values = { ...values, members: await withoutDeleted(tx, competitionId, patrolId, values.members) };
 	const ids = values.members && (await replaceMembers(tx, patrolId, values.members, by));
 	const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
@@ -308,7 +310,7 @@ async function saveMembers(tx: Tx, competitionId: string, patrolId: string, valu
  * (`matchMembers`) keeps their row, and their kår when it isn't mentioned. The others are removed, and
  * somebody who was removed before and is wanted again (`wasRemoved`) gets their old row back.
  */
-async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[], by: RemovedBy): Promise<string[]> {
+async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[], by: SavedBy): Promise<string[]> {
 	const all = await tx.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, patrolId));
 	const [stored, removed] = [all.filter((m) => !m.removedAt), all.filter((m) => m.removedAt)];
 	const matched = matchMembers(wanted, stored);
@@ -428,7 +430,7 @@ async function lockedMember(tx: Tx, competitionId: string, memberId: string) {
  * Hides the patrol everywhere but keeps all of it, and tells phones. Its members are not marked themselves.
  * `gone`: the competition has no such patrol, or is archived.
  */
-export async function removePatrol(tx: Tx, competitionId: string, id: string, by: RemovedBy): Promise<'removed' | 'already' | 'gone'> {
+export async function removePatrol(tx: Tx, competitionId: string, id: string, by: SavedBy): Promise<'removed' | 'already' | 'gone'> {
 	if (!(await holdCompetition(tx, competitionId))) return 'gone';
 	const patrol = await lockedPatrol(tx, competitionId, id);
 	if (!patrol) return 'gone';
