@@ -96,7 +96,9 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 					troop: 'Testkåren',
 					trackId: tracks[n % 2].id,
 					status: 'finished' as const,
-					contactName: 'Förälder Påhittad',
+					// Patrol 2's contact is its patrol leader.
+					contactName: n === 2 ? null : 'Förälder Påhittad',
+					contactIsLeader: n === 2,
 					contactEmail: 'p@example.org',
 					contactPhone: '070-3',
 					contactMemberNo: '123',
@@ -107,6 +109,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			)
 			.returning();
 		await db.insert(schema.member).values(patrols.flatMap((p) => [{ patrolId: p.id, firstName: 'Scout', lastName: 'Påhittad', troopText: 'Testkåren' }]));
+		await db.insert(schema.member).values({ patrolId: patrols[1].id, firstName: 'Ledande', lastName: 'Påhittad', isLeader: true });
 		const [invite] = await db
 			.insert(schema.invite)
 			.values({ competitionId: comp.id, role: 'station_volunteer', stationId: stations[0].id, secretHash: sha(slug) })
@@ -268,6 +271,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		const file = JSON.stringify(await personalDataExport(comp.id));
 		for (const said of [
 			'Scout',
+			'"contact":{"name":"Ledande Påhittad"',
 			'p@example.org',
 			'070-1',
 			'070-2',
@@ -305,6 +309,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 				null,
 				null
 			]);
+			expect(p.contactIsLeader).toBe(false);
 			expect(p.name).toMatch(/^Patrull \d$/);
 			expect(p.troop).toBe('Testkåren');
 		}
@@ -449,6 +454,19 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			add: (b) => db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad' }),
 			patrols: 1,
 			exported: { patrols: [{ members: [{ firstName: 'Scout', lastName: 'Påhittad', troop: '' }] }] }
+		},
+		'a patrol leader who is the contact': {
+			add: async (b) => {
+				await db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
+				await db.update(schema.patrol).set({ contactIsLeader: true }).where(eq(schema.patrol.id, b.patrol.id));
+			},
+			patrols: 1,
+			exported: { patrols: [{ contact: { name: 'Alva Påhittad', isPatrolLeader: true }, members: [{ firstName: 'Alva', patrolLeader: true }] }] }
+		},
+		'that the contact is the patrol leader': {
+			add: (b) => db.update(schema.patrol).set({ contactIsLeader: true }).where(eq(schema.patrol.id, b.patrol.id)),
+			patrols: 1,
+			exported: { patrols: [{ contact: { name: null, isPatrolLeader: true } }] }
 		},
 		"a volunteer's phone": { add: device, exported: { volunteers: [{ name: 'Volontär Påhittad', stations: ['Knopar'], stationLead: false }] } },
 		"a volunteer's report with a comment": {

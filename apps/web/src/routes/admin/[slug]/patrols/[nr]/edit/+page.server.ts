@@ -2,6 +2,7 @@ import { error, redirect } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { recordChange } from '#lib/server/changes.ts';
+import { patrolColumns } from '#lib/server/contact.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { loadTracks } from '#lib/server/prep.ts';
 import { savePatrol } from '../../patrolForm.server.ts';
@@ -9,7 +10,7 @@ import { savePatrol } from '../../patrolForm.server.ts';
 async function findPatrol(competitionId: string, nr: string) {
 	if (!/^\d{1,6}$/.test(nr)) error(404, 'Patrullen finns inte');
 	const [p] = await db
-		.select()
+		.select(patrolColumns)
 		.from(schema.patrol)
 		.where(and(eq(schema.patrol.competitionId, competitionId), eq(schema.patrol.number, Number(nr))));
 	if (!p) error(404, 'Patrullen finns inte');
@@ -34,12 +35,13 @@ export async function load(event) {
 			trackId: p.trackId ?? '',
 			troop: p.troop,
 			contactName: p.contactName ?? '',
+			contactIsLeader: p.contactIsLeader,
 			contactPhone: p.contactPhone ?? '',
 			contactEmail: p.contactEmail ?? '',
 			contactMemberNo: p.contactMemberNo ?? '',
 			paid: p.paid,
 			status: p.status,
-			members: members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText }))
+			members: members.map((m) => ({ id: m.id, firstName: m.firstName, lastName: m.lastName, troopText: m.troopText, isLeader: m.isLeader }))
 		}
 	};
 }

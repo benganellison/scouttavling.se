@@ -24,7 +24,7 @@
 	<section class="card col" aria-labelledby="rm-h">
 		<h2 id="rm-h">Tas bort</h2>
 		<ul class="list rm">
-			<li><strong>Scouternas namn</strong> <span class="muted">{n(k.members, 'scout', 'scouter')}</span></li>
+			<li><strong>Scouternas namn</strong> <span class="muted">{n(k.members, 'scout', 'scouter')}, och vilka som är patrulledare</span></li>
 			<li><strong>Kontaktpersoner</strong> <span class="muted">namn, e-post och telefon för {n(k.patrols, 'patrull', 'patruller')}</span></li>
 			<li><strong>Patrullernas länkar</strong> <span class="muted">hantera anmälan och Följ patrullen visar sedan "arkiverad"</span></li>
 			<li>

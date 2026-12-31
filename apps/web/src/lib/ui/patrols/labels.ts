@@ -35,10 +35,11 @@ export interface PatrolFormData {
 	trackId: string;
 	troop: string;
 	contactName: string;
+	contactIsLeader: boolean;
 	contactPhone: string;
 	contactEmail: string;
 	contactMemberNo: string;
 	paid: boolean;
 	status: PatrolStatus;
-	members: { firstName: string; lastName: string; troopText: string }[];
+	members: { id?: string; firstName: string; lastName: string; troopText: string; isLeader: boolean }[];
 }

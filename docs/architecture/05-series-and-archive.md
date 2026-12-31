@@ -70,8 +70,9 @@ Implementation: `anonymiseCompetition()` is the only entry point. It works in on
 
 | Table.column | Decision |
 |---|---|
-| `member.*` (first/last name, troop_text) | **Deleted** (rows). |
-| `patrol.contact_name / contact_phone / contact_email / contact_member_no` | **Nulled.** |
+| `member.*` (first/last name, troop_text, is_leader) | **Deleted** (rows). With them goes who was patrol leader. |
+| `patrol.contact_name / contact_phone / contact_email / contact_member_no` | **Nulled.** The export reads the name from the patrol leader when they are the contact. |
+| `patrol.contact_is_leader` (the contact is the patrol leader) | Set to **false**. |
 | `patrol.manage_token_hash / follow_token_hash / follow_token_enc` | **Nulled**; hashes moved to `retired_link` (hash → edition only). |
 | `patrol.number / name / troop / track_id / status / paid / paid_at / start_station_id` | Kept (results, statistics). Patrol names are team names, not personal names. |
 | `device.display_name` (volunteer name), `is_lead`, the device grant | **Deleted** (rows; grants are only valid with the device row and its invite). |

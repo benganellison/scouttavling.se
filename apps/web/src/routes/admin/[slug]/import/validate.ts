@@ -1,5 +1,6 @@
 import type { ColumnGuess, ImportRow, TargetField } from '@scouttavling/domain';
 import * as v from 'valibot';
+import { fullName, memberNamed, sameName } from '#lib/patrolLeader.ts';
 
 /**
  * Server-side gate for the import commit. The browser parses the file and
@@ -32,6 +33,7 @@ export const ImportRowSchema = v.strictObject({
 	contactEmail: v.optional(v.union([v.literal(''), v.pipe(v.string(), v.trim(), v.maxLength(160), v.email())])),
 	contactMemberNo: v.optional(v.pipe(v.string(), v.regex(/^\d{0,10}$/, 'Ogiltigt medlemsnummer'))),
 	members: v.optional(v.pipe(v.array(ImportMemberSchema), v.maxLength(30))),
+	leaderName: v.optional(v.pipe(text(120), noDigits)),
 	paid: v.nullable(v.boolean())
 });
 
@@ -68,6 +70,7 @@ export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): v.In
 			'members',
 			r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText }))
 		),
+		leaderName: ifInFile('leaderName', r.leaderName),
 		paid: r.paid
 	};
 }
@@ -132,4 +135,29 @@ export function matchAll<E extends { id: string; name: string; troop: string; co
 		if (hit) left.splice(left.indexOf(hit), 1);
 		return hit;
 	});
+}
+
+type Name = { firstName: string; lastName: string };
+export interface LeaderAfter {
+	/** Null: the patrol will have no patrol leader. */
+	name: string | null;
+	from?: 'file' | 'kept';
+	/** What the file says, when no member (or more than one) is called that. */
+	unmatched?: string;
+	/** The one who leads today, when the file's members don't have them. */
+	gone?: string;
+}
+
+/** For the review step: who leads the patrol after the import. The same outcome as saving it (`leaderName` in patrols.ts). */
+export function leaderAfter(
+	row: { leaderName?: string; members?: readonly Name[] },
+	existing: { members: readonly Name[]; leaderName: string | null } | null
+): LeaderAfter {
+	const members = row.members ?? existing?.members ?? [];
+	const named = memberNamed(row.leaderName ?? '', members);
+	if (named) return { name: fullName(named), from: 'file' };
+	const unmatched = row.leaderName ? { unmatched: row.leaderName } : {};
+	const now = existing?.leaderName;
+	if (!now) return { name: null, ...unmatched };
+	return members.some((m) => sameName(fullName(m), now)) ? { name: now, from: 'kept', ...unmatched } : { name: null, gone: now, ...unmatched };
 }

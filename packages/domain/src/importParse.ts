@@ -7,7 +7,18 @@
 export type Table = string[][];
 
 export type TargetField =
-	'patrolName' | 'trackText' | 'troop' | 'contactName' | 'contactPhone' | 'contactEmail' | 'contactMemberNo' | 'members' | 'registered' | 'paid' | 'ignore';
+	| 'patrolName'
+	| 'trackText'
+	| 'troop'
+	| 'contactName'
+	| 'contactPhone'
+	| 'contactEmail'
+	| 'contactMemberNo'
+	| 'members'
+	| 'leaderName'
+	| 'registered'
+	| 'paid'
+	| 'ignore';
 
 export const FIELD_LABELS: Record<TargetField, string> = {
 	patrolName: 'Patrullnamn',
@@ -18,6 +29,7 @@ export const FIELD_LABELS: Record<TargetField, string> = {
 	contactEmail: 'E-post',
 	contactMemberNo: 'Koppla till ScoutID (medlemsnr)',
 	members: 'Medlemmar, en per rad',
+	leaderName: 'Patrulledare',
 	registered: 'Hoppa över om ”Nej”',
 	paid: 'Betald',
 	ignore: 'Läs inte in'
@@ -118,6 +130,7 @@ const RULES: [RegExp, TargetField][] = [
 	[/patrullnamn/i, 'patrolName'],
 	[/vilken klass|^klass$/i, 'trackText'],
 	[/alla i patrullen|medlemmar|deltagare i patrullen/i, 'members'],
+	[/^patrulledare(ns namn)?$/i, 'leaderName'],
 	[/– ?scoutkår$|- ?scoutkår$|^kår$|^scoutkår$/i, 'troop'],
 	[/mobilnummer|^mobil|^telefon/i, 'contactPhone'],
 	[/epostadress|^e-?post$/i, 'contactEmail'],
@@ -232,6 +245,12 @@ export function parseMembers(text: string): ParsedMember[] {
 		});
 }
 
+/** The first name in a cell, without anything else written there (years, kår, phone numbers). */
+function nameOnly(cell: string): string {
+	const [m] = parseMembers(cell);
+	return m ? `${m.firstName} ${m.lastName}`.trim() : '';
+}
+
 // ---------- build import rows ----------
 
 export interface ImportRow {
@@ -243,6 +262,8 @@ export interface ImportRow {
 	contactEmail: string;
 	contactMemberNo: string;
 	members: ParsedMember[];
+	/** As written in the file, name only. Whether a member is called that is for the import to see. */
+	leaderName: string;
 	/** null = the file has no payment column (an update then leaves "Betald" as it is). */
 	paid: boolean | null;
 }
@@ -286,6 +307,7 @@ export function buildImport(table: Table, columns: ColumnGuess[], knownTracks: s
 			contactEmail: get(r, 'contactEmail').toLowerCase(),
 			contactMemberNo: get(r, 'contactMemberNo').replace(/\D/g, ''),
 			members: parseMembers(get(r, 'members')),
+			leaderName: nameOnly(get(r, 'leaderName')),
 			paid: col('paid') === undefined ? null : /^betald|^ja/i.test(get(r, 'paid'))
 		});
 	}

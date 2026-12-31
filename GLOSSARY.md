@@ -76,11 +76,11 @@ A scout in a patrol.
 _Avoid_: Participant
 
 **Patrol leader** (*patrulledare*):
-The scout who leads the patrol and is one of its members.
+The scout who leads the patrol. Always one of its members, and at most one per patrol.
 _Avoid_: Contact
 
 **Contact** (*kontaktperson*):
-The person the organisers reach about a patrol. Either the patrol leader or someone outside the patrol, often an adult.
+The person the organisers reach about a patrol. Either the patrol leader (*samma som patrulledare*), whose name is then the contact's name, or someone outside the patrol, often an adult.
 _Avoid_: Patrol leader, unless they are the same person
 
 **Patrol pass** (*patrullpass*):

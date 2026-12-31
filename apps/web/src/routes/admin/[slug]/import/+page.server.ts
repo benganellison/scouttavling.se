@@ -9,12 +9,29 @@ import { tracksOf } from '#lib/server/queries.ts';
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
-	const [tracks, patrols] = await Promise.all([loadTracks(comp.id), loadPatrols(comp.id)]);
+	const [tracks, patrols, members] = await Promise.all([
+		loadTracks(comp.id),
+		loadPatrols(comp.id),
+		db
+			.select({ patrolId: schema.member.patrolId, firstName: schema.member.firstName, lastName: schema.member.lastName })
+			.from(schema.member)
+			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.member.patrolId))
+			.where(eq(schema.patrol.competitionId, comp.id))
+	]);
+	const membersOf = Map.groupBy(members, (m) => m.patrolId);
 	return {
 		competition: { slug: comp.slug, name: comp.name },
 		tracks: tracks.map((t) => ({ id: t.id, name: t.name })),
-		// Only what the browser needs to label rows as "Ny" / "Uppdateras".
-		existing: patrols.map((p) => ({ id: p.id, name: p.name, troop: p.troop, contactMemberNo: p.contactMemberNo }))
+		// Only what the browser needs to label rows as "Ny" / "Uppdateras" and to say who will be patrol leader.
+		existing: patrols.map((p) => ({
+			id: p.id,
+			name: p.name,
+			troop: p.troop,
+			contactMemberNo: p.contactMemberNo,
+			contactIsLeader: p.contactIsLeader,
+			leaderName: p.leaderName,
+			members: (membersOf.get(p.id) ?? []).map(({ firstName, lastName }) => ({ firstName, lastName }))
+		}))
 	};
 }
 

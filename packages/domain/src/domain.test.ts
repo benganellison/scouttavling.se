@@ -382,3 +382,27 @@ describe('parseMembers never keeps birth data, health notes or addresses', () =>
 		for (const h of ['Patrullnamn', 'Kår', 'E-postadress', 'Mobiltelefon']) expect(isSensitiveHeader(h), h).toBe(false);
 	});
 });
+
+describe('import: patrol leader column', () => {
+	const table = (header: string, cell: string) => [
+		['Patrullnamn', header, 'Kontaktperson'],
+		['Ekorrarna', cell, 'Kim Testsson']
+	];
+	it('is found by its name, also as an answer in a Scoutnet form', () => {
+		for (const h of ['Patrulledare', 'patrulledarens namn', 'Anmälan till Hajken - Patrulledare'])
+			expect(guessColumns(table(h, 'Alva Ek')).map((c) => c.field)).toEqual(['patrolName', 'leaderName', 'contactName']);
+		expect(guessColumns(table('Patrulledarens mobilnummer', '070-1'))[1].field).toBe('contactPhone');
+		expect(guessColumns(table('Patrulledarens ålder', '14'))[1].field).toBe('ignore');
+	});
+	it('gives a name only: birth years, kår and phone numbers in the cell never leave the browser', () => {
+		const leader = (cell: string) => {
+			const t = table('Patrulledare', cell);
+			return buildImport(t, guessColumns(t), []).rows[0].leaderName;
+		};
+		expect(leader('Alva Ek')).toBe('Alva Ek');
+		expect(leader('Alva Ek, 2012, Testkåren')).toBe('Alva Ek');
+		expect(leader('Alva Ek 070-123 45 67')).toBe('Alva Ek');
+		expect(leader('Alva Ek 20120304-1234')).toBe('Alva Ek');
+		expect(leader('-')).toBe('');
+	});
+});
