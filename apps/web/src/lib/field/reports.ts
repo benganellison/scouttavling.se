@@ -80,6 +80,9 @@ function sentReport(s: LocalScore | undefined): OwnReport | null {
 /** The score is this phone's report. Rows from before `fromMe` was stored: it is when they say the same. */
 const isOwnScore = (s: ServerScore) => s.fromMe ?? (s.mine && (!s.own || sameScore(s.own, s)));
 
+/** The server has saved it, and answered that the patrol is removed, which the volunteer has not read yet. */
+export const tellsRemoval = (r: OutboxRow) => !r.removalSeen && !!r.result && 'patrolRemoved' in r.result && !!r.result.patrolRemoved;
+
 const statusKey = (slug: string, patrolId: string) => `${slug}|${patrolId}`;
 
 // ---------- writes ----------
@@ -96,8 +99,11 @@ export class PhoneReports {
 		private now: () => number = () => Date.now()
 	) {}
 
-	/** One save = one command per item, all in one group (one undo). Saves all entries or none. Returns the group id. */
-	async save(patrolId: string, entries: SaveEntry[]): Promise<string> {
+	/**
+	 * One save = one command per item, all in one group (one undo). Saves all entries or none. Returns the
+	 * group id. `number`: the patrol's, for one that has left the pack while the score was being entered.
+	 */
+	async save(patrolId: string, entries: SaveEntry[], number?: number): Promise<string> {
 		const db = this.db;
 		const groupId = uuidv7();
 		const deviceNow = this.now();
@@ -108,6 +114,7 @@ export class PhoneReports {
 			const atStation = packRow.pack.items.filter((it) => stations.has(it.stationId)).map((it) => it.id);
 			const queue = await this.queued(patrolId, atStation);
 			if (entries.some((e) => e.note)) await this.dropRefusedNotes(patrolId, atStation);
+			const named = await this.numberOf(patrolId, packRow, number);
 			for (const [i, e] of entries.entries()) {
 				const def = packRow.pack.items.find((it) => it.id === e.itemId);
 				if (!def) throw new Error('Okänt moment');
@@ -125,6 +132,7 @@ export class PhoneReports {
 					type: 'SetScore',
 					state: 'pending',
 					payload: { patrolId, itemId: e.itemId, value: e.value, style, ...(e.note ? { note: e.note } : {}) },
+					...named,
 					...(await this.baseFor(cur, queue)),
 					prevLocal: cur?.local ?? serverAsLocal(cur)
 				});
@@ -140,7 +148,9 @@ export class PhoneReports {
 		const groupId = uuidv7();
 		const deviceNow = this.now();
 		await db.transaction('rw', db.outbox, db.scores, db.packs, async () => {
-			const now = deviceNow + (await this.packRow()).offsetMs;
+			const packRow = await this.packRow();
+			const now = deviceNow + packRow.offsetMs;
+			const named = await this.numberOf(patrolId, packRow);
 			const queue = await this.queued(patrolId, itemIds);
 			await this.dropRefusedNotes(patrolId, itemIds);
 			for (const [i, itemId] of itemIds.entries()) {
@@ -155,6 +165,7 @@ export class PhoneReports {
 					type: 'VoidScore',
 					state: 'pending',
 					payload: { patrolId, itemId },
+					...named,
 					...(await this.baseFor(cur, queue)),
 					prevLocal: cur.local
 				});
@@ -174,7 +185,8 @@ export class PhoneReports {
 		const db = this.db;
 		const deviceNow = this.now();
 		await db.transaction('rw', db.outbox, db.scores, db.packs, async () => {
-			const now = deviceNow + (await this.packRow()).offsetMs;
+			const packRow = await this.packRow();
+			const now = deviceNow + packRow.offsetMs;
 			let itemId: string | null = null;
 			for (const id of itemIds) {
 				const cur = await db.scores.get(scoreKey(this.slug, patrolId, id));
@@ -192,6 +204,7 @@ export class PhoneReports {
 				type: 'SetNote',
 				state: 'pending',
 				payload: { patrolId, itemId, note: note.trim() || null },
+				...(await this.numberOf(patrolId, packRow)),
 				baseVersion: null,
 				// After everything else about the report: it may not have reached the server yet.
 				baseFrom: (await this.queued(patrolId, itemIds)).at(-1)?.commandId ?? null
@@ -219,6 +232,7 @@ export class PhoneReports {
 				type: 'SetStatus',
 				state: 'pending',
 				payload: { patrolId, status },
+				...(await this.numberOf(patrolId, packRow)),
 				baseVersion: null,
 				baseFrom: null,
 				prevStatus
@@ -254,7 +268,7 @@ export class PhoneReports {
 			} else if (row.type === 'SetScore') {
 				const itemId = row.payload.itemId as string;
 				const prev = row.prevLocal;
-				if (prev?.state === 'active') await this.save(patrolId, [{ itemId, value: prev.value, style: prev.style }]);
+				if (prev?.state === 'active') await this.save(patrolId, [{ itemId, value: prev.value, style: prev.style }], row.patrolNumber);
 				else await this.withdraw(patrolId, [itemId]);
 				queued = true;
 			}
@@ -271,6 +285,41 @@ export class PhoneReports {
 				if (cur?.problem) await db.scores.put({ ...cur, local: null, problem: null });
 			}
 		});
+	}
+
+	/** The volunteer has read that these patrols are removed. */
+	async dismissRemoved(patrolIds: string[]): Promise<void> {
+		await this.db.outbox
+			.where('slug')
+			.equals(this.slug)
+			.and((r) => tellsRemoval(r) && patrolIds.includes(r.payload.patrolId))
+			.modify({ removalSeen: true });
+	}
+
+	/** Forgets what the server refused about a patrol that is not in the pack, at every station (ReportView.gone). */
+	async dismissGone(patrolId: string): Promise<void> {
+		const db = this.db;
+		await db.transaction('rw', db.scores, db.statuses, db.outbox, async () => {
+			await db.scores
+				.where('slug')
+				.equals(this.slug)
+				.and((s) => s.patrolId === patrolId && !!s.problem)
+				.delete();
+			const status = await db.statuses.get(statusKey(this.slug, patrolId));
+			if (status && (await db.outbox.get(status.commandId))?.state !== 'pending') await db.statuses.delete(status.key);
+		});
+	}
+
+	/** The patrol's number, to store with a command about it. */
+	private async numberOf(patrolId: string, packRow: PackRow | undefined, known?: number): Promise<{ patrolNumber?: number }> {
+		const inPack = packRow?.pack.patrols.find((p) => p.id === patrolId)?.number ?? known;
+		if (inPack !== undefined) return { patrolNumber: inPack };
+		const earlier = await this.db.outbox
+			.where('slug')
+			.equals(this.slug)
+			.and((r) => r.payload.patrolId === patrolId && r.patrolNumber !== undefined)
+			.first();
+		return earlier ? { patrolNumber: earlier.patrolNumber } : {};
 	}
 
 	/** Deletes an unsent command and, if it is still the latest change, goes back to what was there before. */
@@ -359,6 +408,8 @@ function serverAsLocal(s: LocalScore | undefined): LocalValue | null {
 
 // ---------- reads ----------
 
+const byNumber = (a: { number: number | null }, b: { number: number | null }) => (a.number ?? Infinity) - (b.number ?? Infinity) || 0;
+
 /** The volunteer's comment, for the station's leads and HQ. `refused`: it did not get through, and `text` is what was written. */
 export interface Comment {
 	text: string;
@@ -389,6 +440,30 @@ export interface EarlierReport {
 	at: number;
 }
 
+/** Patrols that were removed when this phone's reports about them arrived, by number. */
+export interface RemovedNotice {
+	/** `number` null: reported with an older app. */
+	patrols: { id: string; number: number | null }[];
+	/** Saves, not score items. */
+	reports: number;
+}
+
+/** What the server has not taken about a patrol that is not in the pack: no row in the log is about it. */
+export interface GoneReport {
+	patrolId: string;
+	number: number | null;
+	/** Null when there are no points to show: a withdrawal, or a status. */
+	points: number | null;
+	stylePoints: number | null;
+	/** Set at the start & finish desk. */
+	status: PatrolStatus | null;
+	waiting: boolean;
+	/** In quarantine. */
+	review: boolean;
+	/** Why the server refused it. */
+	problem: string | null;
+}
+
 /** What the stored rows of one competition mean for the volunteer. Computed from the rows only. */
 export class ReportView {
 	/** Status changes made on this phone that the server has not confirmed, by patrol. */
@@ -401,6 +476,10 @@ export class ReportView {
 	readonly conflictCount: number;
 	/** Score items and patrol statuses the server refused (e.g. competition closed); the reason is in the log. */
 	readonly rejectedCount: number;
+	/** Null when there is nothing to tell. */
+	readonly removedNotice: RemovedNotice | null;
+	/** By patrol number. */
+	readonly gone: readonly GoneReport[];
 	private slug: string;
 	private displayName: string;
 	private scoreByKey: Map<string, LocalScore>;
@@ -417,7 +496,7 @@ export class ReportView {
 		statuses: LocalStatus[];
 		conflicts?: PackConflict[];
 		items?: { id: string; stationId: string }[];
-		patrols?: { id: string }[];
+		patrols?: { id: string; number: number }[];
 	}) {
 		const { scores, outbox } = rows;
 		this.slug = rows.slug;
@@ -438,6 +517,53 @@ export class ReportView {
 		this.rejectedCount =
 			scores.filter((s) => !s.conflict && s.problem).length +
 			outbox.filter((o) => o.type === 'SetStatus' && o.state === 'rejected' && statusOverride.get(o.payload.patrolId)?.commandId === o.commandId).length;
+		const numberOf = this.numbers(rows.patrols ?? []);
+		this.removedNotice = this.noticeOf(outbox, numberOf);
+		this.gone = patrolIds ? this.goneReports(scores, patrolIds, numberOf) : [];
+	}
+
+	/** By patrol, its number: as in the pack, else as stored with a command about it. */
+	private numbers(patrols: { id: string; number: number }[]): (patrolId: string) => number | null {
+		const stored = [...this.outboxById.values()].flatMap((o) => (o.patrolNumber === undefined ? [] : [[o.payload.patrolId, o.patrolNumber] as const]));
+		const known = new Map([...stored, ...patrols.map((p) => [p.id, p.number] as const)]);
+		return (id) => known.get(id) ?? null;
+	}
+
+	private noticeOf(outbox: OutboxRow[], numberOf: (patrolId: string) => number | null): RemovedNotice | null {
+		const told = outbox.filter(tellsRemoval);
+		if (!told.length) return null;
+		const patrols = [...new Set(told.map((o) => o.payload.patrolId))].map((id) => ({ id, number: numberOf(id) }));
+		return { patrols: patrols.sort(byNumber), reports: new Set(told.map((o) => o.groupId)).size };
+	}
+
+	private goneReports(scores: LocalScore[], inPack: Set<string>, numberOf: (patrolId: string) => number | null): GoneReport[] {
+		const out = new Map<string, GoneReport>();
+		const add = (patrolId: string, commandId: string, problem: string | null, what: Pick<GoneReport, 'points' | 'stylePoints' | 'status'>) => {
+			const state = this.outboxById.get(commandId)?.state;
+			const [waiting, review] = [state === 'pending', state === 'quarantined'];
+			if (inPack.has(patrolId) || (!waiting && !review && !problem)) return;
+			const r = out.get(patrolId);
+			out.set(patrolId, {
+				patrolId,
+				number: numberOf(patrolId),
+				points: what.points === null ? (r?.points ?? null) : (r?.points ?? 0) + what.points,
+				stylePoints: what.stylePoints === null ? (r?.stylePoints ?? null) : (r?.stylePoints ?? 0) + what.stylePoints,
+				status: what.status ?? r?.status ?? null,
+				waiting: waiting || !!r?.waiting,
+				review: review || !!r?.review,
+				problem: problem ?? r?.problem ?? null
+			});
+		};
+		for (const { patrolId, local, problem } of scores) {
+			if (!local) continue;
+			const points = local.state === 'active' ? local : { points: null, stylePoints: null };
+			add(patrolId, local.commandId, problem, { points: points.points, stylePoints: points.stylePoints, status: null });
+		}
+		for (const { patrolId, commandId, status } of this.statusOverride.values()) {
+			const r = this.outboxById.get(commandId)?.result;
+			add(patrolId, commandId, r?.result === 'rejected' ? r.reason : null, { points: null, stylePoints: null, status });
+		}
+		return [...out.values()].sort(byNumber);
 	}
 
 	/** One item's score: this phone's own unconfirmed report first, else what the server has. */

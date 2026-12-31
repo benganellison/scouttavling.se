@@ -8,8 +8,8 @@
  * after a restore it must be as in 2. So a count that includes a removed patrol fails too, not only a name.
  *
  * A NEW PLACE: add it to `places` below. One that must show removed ones (such as the export of personal
- * data) goes in `includes`, and one whose address belongs to the removed patrol in `links`. All data is
- * invented and removed afterwards.
+ * data) goes in `includes`, one whose address belongs to the removed patrol in `links`, and an answer to a
+ * phone in `replies`. All data is invented and removed afterwards.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
@@ -44,11 +44,13 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	const { db, schema } = await import('./db/index.ts');
 	const { createPatrol, removePatrol, restoreMember, restorePatrol, updatePatrol } = await import('./patrols.ts');
 	const { registerPatrol } = await import('./registration.ts');
-	const { parkReport, submitReport } = await import('./reports.ts');
+	const { listConflicts, parkReport, submitReport } = await import('./reports.ts');
 	const { redeemInvite } = await import('./field/join.ts');
 	const { authenticateDevice } = await import('./field/device.ts');
 	const { buildSnapshot } = await import('./field/snapshot.ts');
-	const { generateDeviceKey } = await import('#lib/field/protocol.ts');
+	const { syncCommands } = await import('./field/commands.ts');
+	const { leadRequest } = await import('./field/lead.ts');
+	const { generateDeviceKey, signCommand, signLeadRequest, uuidv7 } = await import('#lib/field/protocol.ts');
 	const { sha256 } = await import('./auth.ts');
 	const { patrolCodeUrl } = await import('@scouttavling/domain');
 	const { eq } = await import('drizzle-orm');
@@ -60,7 +62,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	let trackId: string, stationId: string, itemId: string, spareTrack: string;
 	let stays: Extract<Awaited<ReturnType<typeof registerPatrol>>, { ok: true }>;
 	let leaves: typeof stays;
-	const grants: Record<'station' | 'lead' | 'desk', { grant: string; deviceId: string }> = {} as never;
+	const grants: Record<'station' | 'lead' | 'desk', { grant: string; deviceId: string; privateKey: CryptoKey }> = {} as never;
 
 	/** What SvelteKit gives a load function or an endpoint, as far as these use it. */
 	function event(path: string, params: Record<string, string> = {}, as?: string) {
@@ -89,11 +91,26 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	/** Those who may import are asked about removed patrols; everything else on the page is like other places. */
 	const importPage = async () => (await page('admin/[slug]/import')()) as { removed: unknown[] };
 	const PAGES = import.meta.glob<{ load: (e: unknown) => unknown }>('../../routes/**/+page.server.ts');
+	const phone = (who: keyof typeof grants) =>
+		authenticateDevice(new Request('http://localhost/', { headers: { authorization: `Grant ${grants[who].grant}` } }), slug);
 	const pack =
 		(who: keyof typeof grants): Read =>
+		async () =>
+			buildSnapshot(await phone(who), null);
+	/** What the server answers a phone that sends a command. */
+	const command =
+		(who: keyof typeof grants, deviceSeq: number, what: () => object): Read =>
 		async () => {
-			const request = new Request('http://localhost/', { headers: { authorization: `Grant ${grants[who].grant}` } });
-			return buildSnapshot(await authenticateDevice(request, slug), null);
+			const { deviceId, privateKey } = grants[who];
+			const body = { commandId: uuidv7(), deviceId, deviceSeq, baseVersion: null, clientNow: new Date().toISOString(), prev: null, ...what() };
+			return (await syncCommands(await phone(who), [await signCommand(privateKey, body as never)])).results[0];
+		};
+	const deed =
+		(what: () => object): Read =>
+		async () => {
+			const { deviceId, privateKey } = grants.lead;
+			const body = { requestId: uuidv7(), deviceId, competitionId: comp.id, clientNow: new Date().toISOString(), ...what() };
+			return leadRequest(await phone('lead'), await signLeadRequest(privateKey, body as never));
 		};
 
 	/** Shows present patrols, members, scores or conflicts, or counts them. */
@@ -148,6 +165,31 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		},
 		form: { read: page('admin/[slug]/patrols/[nr]/edit', '', { nr: '103' }), answer: { status: 404 } },
 		'HQ’s page': { read: page('admin/[slug]/patrol/[nr]', '', { nr: '103' }), answer: { status: 404 } }
+	};
+
+	/** What phones that have not heard about the removal send, and the answers. They say what is so already, so nothing changes. */
+	let gone: { patrolId: string; conflictId: string; seen: string };
+	const replies: Record<string, { read: Read; answer: object }> = {
+		'to a report': {
+			read: command('station', 1, () => ({ type: 'SetScore', payload: { patrolId: gone.patrolId, itemId, value: 20, style: null } })),
+			answer: { result: 'duplicate', patrolRemoved: true }
+		},
+		'to a report that differs': {
+			read: command('lead', 1, () => ({ type: 'SetScore', payload: { patrolId: gone.patrolId, itemId, value: 19, style: null } })),
+			answer: { result: 'conflict', patrolRemoved: true }
+		},
+		'to a status': {
+			read: command('desk', 1, () => ({ type: 'SetStatus', payload: { patrolId: gone.patrolId, status: 'active' } })),
+			answer: { result: 'duplicate', patrolRemoved: true }
+		},
+		'to a lead’s decision': {
+			read: deed(() => ({ type: 'Decide', conflictId: gone.conflictId, seen: gone.seen, choice: { use: 'report', deviceId: grants.lead.deviceId } })),
+			answer: { ok: false, code: 'gone' }
+		},
+		'to a lead’s correction': {
+			read: deed(() => ({ type: 'Correct', patrolId: gone.patrolId, itemId, baseVersion: 1, seen: gone.seen, value: 1, style: null })),
+			answer: { ok: false, code: 'gone' }
+		}
 	};
 
 	/** What a place shows, as plain data without what differs from one moment to the next. */
@@ -241,7 +283,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			await db
 				.insert(schema.invite)
 				.values({ competitionId: comp.id, stationId: role === 'startfinish' ? null : stationId, role, lead, secretHash: await sha256(secret) });
-			grants[who] = await redeemInvite({ secret, displayName: `Telefon ${who}`, publicJwk: (await generateDeviceKey()).publicJwk });
+			const { privateKey, publicJwk } = await generateDeviceKey();
+			grants[who] = { ...(await redeemInvite({ secret, displayName: `Telefon ${who}`, publicJwk })), privateKey };
 		}
 		// In contact already, or reading a phone's pack would change what HQ sees.
 		await db.update(schema.device).set({ lastSeenAt: new Date() }).where(eq(schema.device.competitionId, comp.id));
@@ -286,6 +329,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		for (const [name, l] of Object.entries(links)) presentLinks[name] = await shown(l.read);
 		for (const name of Object.keys(places)) expect(present[name], `${name} shows nothing about them, so it proves nothing`).not.toEqual(before[name]);
 
+		const open = (await listConflicts(comp.id)).find((c) => c.patrolId === id)!;
+		gone = { patrolId: id, conflictId: open.id, seen: open.seen };
 		await db.transaction(async (tx) => {
 			await updatePatrol(tx, comp.id, await idOf(101), { members: [{ firstName: 'Alva', lastName: 'Påhittad' }] }, by());
 			expect(await removePatrol(tx, comp.id, id, by())).toBe('removed');
@@ -299,6 +344,11 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			const answer = await answerOf(l.read);
 			expect(answer, name).toMatchObject(l.answer as object);
 			expect(JSON.stringify([answer, (answer as { body?: unknown }).body]), name).not.toContain(MARKER);
+		}
+		for (const [name, { read, answer }] of Object.entries(replies)) {
+			const reply = await read();
+			expect(reply, `the reply ${name}`).toMatchObject(answer);
+			expect(JSON.stringify(reply), `the reply ${name}`).not.toContain(MARKER);
 		}
 		for (const [name, read] of Object.entries(includes)) expect(JSON.stringify(await shown(read)), name).toContain(MARKER);
 

@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { recordChange } from '#lib/server/changes.ts';
-import { acknowledgeAlarm, loadDashboard } from '#lib/server/dashboard.ts';
+import { acknowledgeAlarm } from '#lib/server/alarmAcks.ts';
+import { loadDashboard } from '#lib/server/dashboard.ts';
 import { liveKey, nextCheck } from '#lib/live.ts';
 
 export async function load(event) {

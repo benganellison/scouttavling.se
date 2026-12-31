@@ -960,6 +960,132 @@ describe('what an older app or server has left out', () => {
 	});
 });
 
+describe('a patrol that is removed while the phone has no coverage', () => {
+	const removed: Answer = (c) => ({ commandId: c.commandId, result: 'accepted', version: 2, patrolRemoved: true });
+	const packWith = async (p: Awaited<ReturnType<typeof phone>>, present: boolean, scores: object[] = []) => {
+		const { pack } = (await p.db.packs.get(SLUG))!;
+		return { ...pack, unchanged: false, serverTime: new Date().toISOString(), patrols: present ? [{ id: PATROL, number: 12, name: 'Vargarna' }] : [], scores };
+	};
+	/** A whole round: the phone sends what waits, and then fetches the pack, with or without the patrol. */
+	async function round(p: Awaited<ReturnType<typeof phone>>, answer: Answer, pack: object) {
+		const fetch = (async (url: string, init?: RequestInit) => {
+			if (!String(url).endsWith('/sync/commands')) return Response.json(pack);
+			const bodies = (JSON.parse(String(init!.body)) as { commands: string[] }).commands.map((j) => peekJws<CommandBody>(j));
+			return Response.json({ results: bodies.map(answer) });
+		}) as typeof globalThis.fetch;
+		await new SyncEngine(p.db, SLUG, fetch).run();
+	}
+	const unchanged = () => ({ unchanged: true, cursor: 1, serverTime: new Date().toISOString() });
+
+	it('the volunteer is told which one, until it is dismissed: also after the patrol has left the pack, and hours later', async () => {
+		const p = await phone();
+		p.clock.now = Date.now() - 5 * 3600_000;
+		await p.reports.save(PATROL, plain(12));
+		await p.send(removed);
+		const told = { patrols: [{ id: PATROL, number: 12 }], reports: 1 };
+		expect((await p.view()).removedNotice).toEqual(told);
+		await round(p, removed, await packWith(p, false));
+		expect((await p.view()).removedNotice).toEqual(told);
+		expect(await p.db.scores.count()).toBe(0);
+		expect(JSON.stringify([await p.db.outbox.toArray(), await p.db.scores.toArray()])).not.toContain('Vargarna');
+		await p.reports.dismissRemoved([PATROL]);
+		expect((await p.view()).removedNotice).toBeNull();
+		await round(p, removed, unchanged());
+		expect(await p.db.outbox.count()).toBe(0);
+	});
+
+	it('the notice goes when the patrol is back, whether or not the phone has the new pack already, and does not return', async () => {
+		for (const pack of ['fetched', 'already there']) {
+			const p = await phone();
+			await p.reports.save(PATROL, plain(12));
+			await p.send(removed);
+			expect((await p.view()).removedNotice).not.toBeNull();
+			await round(p, removed, pack === 'fetched' ? await packWith(p, true) : unchanged());
+			expect((await p.view()).removedNotice).toBeNull();
+			await round(p, removed, await packWith(p, false));
+			expect((await p.view()).removedNotice).toBeNull();
+		}
+	});
+
+	it('a conflict and a second answer say it too; an older server says nothing, and nothing is told', async () => {
+		for (const [answer, told] of [
+			[(c: CommandBody) => ({ ...differ(c), patrolRemoved: true }) as CommandResult, true],
+			[(c: CommandBody) => ({ commandId: c.commandId, result: 'duplicate', patrolRemoved: true }) as CommandResult, true],
+			[differ, false],
+			[accept(2), false]
+		] as const) {
+			const p = await phone();
+			await p.reports.save(PATROL, plain(12));
+			await round(p, answer, await packWith(p, false));
+			const view = await p.view();
+			expect(view.removedNotice !== null).toBe(told);
+			expect(view).toMatchObject({ conflictCount: 0, rejectedCount: 0, pendingCount: 0, gone: [] });
+		}
+	});
+
+	it('what is unsent, refused or in quarantine is listed with its number and points, and is as before when the patrol is back', async () => {
+		for (const [answer, expected, sync] of [
+			[null, { waiting: true, review: false, problem: null }, 'pending'],
+			[refuse, { waiting: false, review: false, problem: 'Tävlingen är avslutad' }, 'problem'],
+			[quarantine, { waiting: false, review: true, problem: null }, 'review']
+		] as const) {
+			const p = await phone();
+			await p.reports.save(PATROL, plain(12));
+			if (answer) await p.send(answer);
+			const before = (await p.view()).score(PATROL, PLAIN);
+			expect((await p.view()).gone).toEqual([]);
+			// Fetched by a lead's decision, say: that does not send everything first.
+			const pull = async (pack: object) => new SyncEngine(p.db, SLUG, (async () => Response.json(pack)) as typeof globalThis.fetch).pull();
+			await pull(await packWith(p, false));
+			expect((await p.view()).gone).toEqual([{ patrolId: PATROL, number: 12, points: 12, stylePoints: 0, status: null, ...expected }]);
+			await pull(await packWith(p, true));
+			expect((await p.view()).gone).toEqual([]);
+			expect((await p.view()).score(PATROL, PLAIN)).toEqual(before);
+			expect(before!.sync).toBe(sync);
+		}
+	});
+
+	it('a refused report can be taken out of the log, at whichever station it was made', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		await round(p, refuse, await packWith(p, false));
+		expect((await p.view()).rejectedCount).toBe(1);
+		await p.reports.dismissGone(PATROL);
+		expect(await p.view()).toMatchObject({ rejectedCount: 0, gone: [] });
+	});
+
+	it('the desk: a status that is saved is told, and one that is refused is listed until it is dismissed', async () => {
+		const p = await phone();
+		await p.reports.setStatus(PATROL, 'finished');
+		await round(p, removed, await packWith(p, false));
+		expect((await p.view()).removedNotice).toMatchObject({ patrols: [{ number: 12 }] });
+		const q = await phone();
+		await q.reports.setStatus(PATROL, 'finished');
+		await round(q, refuse, await packWith(q, false));
+		expect((await q.view()).gone).toMatchObject([{ number: 12, points: null, status: 'finished', problem: 'Tävlingen är avslutad' }]);
+		await q.reports.dismissGone(PATROL);
+		expect(await q.view()).toMatchObject({ rejectedCount: 0, gone: [] });
+	});
+
+	it('that goes while the score is being entered can still be reported, with its number', async () => {
+		const p = await phone();
+		const row = (await p.db.packs.get(SLUG))!;
+		await p.db.packs.put({ ...row, pack: { ...row.pack, patrols: [] } });
+		await p.reports.save(PATROL, plain(12), 12);
+		expect((await p.view()).gone).toMatchObject([{ number: 12, waiting: true }]);
+		await round(p, removed, await packWith(p, false));
+		expect((await p.view()).removedNotice).toMatchObject({ patrols: [{ number: 12 }] });
+	});
+
+	it('reported by an app that did not store the number is told without it', async () => {
+		const p = await phone();
+		await p.reports.save(PATROL, plain(12));
+		await p.db.outbox.toCollection().modify((r) => void delete r.patrolNumber);
+		await round(p, removed, await packWith(p, false));
+		expect((await p.view()).removedNotice).toMatchObject({ patrols: [{ id: PATROL, number: null }] });
+	});
+});
+
 describe('unsent reports stored before the app was updated', () => {
 	/** Written out in full: this is what is on the phones. It must keep working if the code changes. */
 	async function stored(p: Awaited<ReturnType<typeof phone>>) {
@@ -1007,12 +1133,13 @@ describe('unsent reports stored before the app was updated', () => {
 		expect(await p.waiting()).toEqual([]);
 	});
 
-	it('are stored in the same shape by this version', async () => {
+	it('are stored in the same shape by this version, with the patrol number added', async () => {
 		const p = await phone();
 		const old = await phone();
 		await stored(old);
 		await p.reports.save(PATROL, plain(12));
 		const shape = async (x: typeof p) => [await x.db.outbox.toArray(), await x.db.scores.toArray()].map(([r]) => Object.keys(r).sort());
-		expect(await shape(p)).toEqual(await shape(old));
+		const [row, score] = await shape(old);
+		expect(await shape(p)).toEqual([[...row, 'patrolNumber'].sort(), score]);
 	});
 });

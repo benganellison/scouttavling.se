@@ -65,6 +65,18 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 			payload: { patrolId, itemId, value, style: null }
 		});
 
+	const withdrawal = (patrolId: string) =>
+		signCommand(key.privateKey, {
+			commandId: uuidv7(),
+			deviceId,
+			deviceSeq: ++seq,
+			baseVersion: null,
+			clientNow: new Date().toISOString(),
+			prev: null,
+			type: 'VoidScore',
+			payload: { patrolId, itemId }
+		});
+
 	beforeAll(async () => {
 		await db.delete(schema.competition).where(eq(schema.competition.slug, SLUG));
 		const [comp] = await db
@@ -137,6 +149,68 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 		const stored = await db.select().from(schema.command).where(eq(schema.command.competitionId, compId));
 		expect(stored.find((c) => c.id === late)).toMatchObject({ payload: {}, result: 'rejected' });
 		expect(JSON.stringify(stored)).not.toContain(id);
+	});
+
+	it('the answer about a removed patrol says so, also when it is sent again, and no longer after a restore', async () => {
+		const { removePatrol, restorePatrol } = await import('./patrols.ts');
+		const [{ id }] = await db.insert(schema.patrolWithRemoved).values({ competitionId: compId, number: 151, name: 'Hemligheten' }).returning();
+		const [{ inviteId }] = await db.select().from(schema.device).where(eq(schema.device.id, deviceId));
+		const [other] = await db
+			.insert(schema.device)
+			.values({ competitionId: compId, inviteId, role: 'station_volunteer', stationIds: [stationId], displayName: 'Den andra', publicJwk: { kty: 'EC' } })
+			.returning();
+		const send = async (...jws: string[]) => (await syncCommands(await ctx(), jws)).results;
+		const before = await score(id, 5);
+		expect((await send(before))[0]).not.toHaveProperty('patrolRemoved');
+		await db.transaction((tx) => removePatrol(tx, compId, id, { via: 'organiser', userId: null }));
+
+		const change = await score(id, 7);
+		const same = await score(id, 7);
+		const note = await comment(id, 'Hej');
+		const first = await send(change, same, note);
+		expect(first).toMatchObject([
+			{ result: 'accepted', version: 2, patrolRemoved: true },
+			{ result: 'duplicate', version: 2, patrolRemoved: true },
+			{ result: 'accepted', patrolRemoved: true }
+		]);
+		// The answer was lost, and the phone sends everything again.
+		expect(await send(change, same, note)).toMatchObject(first.map(() => ({ result: 'duplicate', patrolRemoved: true })));
+
+		// Somebody else's report stands: a conflict, and the same answer when it is sent again.
+		await send(await withdrawal(id));
+		await submitReport({ competitionId: compId, patrolId: id, itemId, deviceId: other.id, raw: { value: 3, style: null } });
+		const differs = await score(id, 9);
+		const conflict = (await send(differs))[0];
+		expect(conflict).toMatchObject({ result: 'conflict', server: { points: 3 }, patrolRemoved: true });
+		expect((await send(differs))[0]).toEqual(conflict);
+		expect(JSON.stringify([first, conflict])).not.toContain('Hemligheten');
+
+		await db.transaction((tx) => restorePatrol(tx, compId, id));
+		expect((await send(await score(id, 9)))[0]).not.toHaveProperty('patrolRemoved');
+		await db.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)); // its open conflict is not for the tests below
+	});
+
+	it('the desk hears it too when it sets the status', async () => {
+		const { removePatrol } = await import('./patrols.ts');
+		const [{ id }] = await db.insert(schema.patrolWithRemoved).values({ competitionId: compId, number: 152, name: 'Statusen' }).returning();
+		await db.transaction((tx) => removePatrol(tx, compId, id, { via: 'organiser', userId: null }));
+		const secret = randomToken(16);
+		await db.insert(schema.invite).values({ competitionId: compId, role: 'startfinish', secretHash: await sha256(secret) });
+		const deskKey = await generateDeviceKey();
+		const desk = await redeemInvite({ secret, displayName: 'Start och mål', publicJwk: deskKey.publicJwk });
+		const request = new Request('http://localhost/', { headers: { authorization: `Grant ${desk.grant}` } });
+		const status = await signCommand(deskKey.privateKey, {
+			commandId: uuidv7(),
+			deviceId: desk.deviceId,
+			deviceSeq: 1,
+			baseVersion: null,
+			clientNow: new Date().toISOString(),
+			prev: null,
+			type: 'SetStatus',
+			payload: { patrolId: id, status: 'finished' }
+		});
+		const { results } = await syncCommands(await authenticateDevice(request, SLUG), [status]);
+		expect(results).toMatchObject([{ result: 'accepted', patrolRemoved: true }]);
 	});
 
 	it('a signed comment is saved on the report, once', async () => {
