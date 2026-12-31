@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leaderAfter } from './review.ts';
+import { decidedRow, leaderAfter, overLimit } from './review.ts';
 
 describe('the patrol leader after the import (review step)', () => {
 	const alva = { firstName: 'Alva', lastName: 'Påhittad', troopText: '' };
@@ -33,5 +33,53 @@ describe('the patrol leader after the import (review step)', () => {
 	it('says which name in the file is nobody in the patrol', () => {
 		expect(leaderAfter({ leaderName: 'Okänd Person', members: [bo] }, null)).toEqual({ name: null, unmatched: 'Okänd Person' });
 		expect(leaderAfter({ leaderName: 'Okänd Person' }, existing)).toEqual({ name: 'Alva Påhittad', from: 'kept', unmatched: 'Okänd Person' });
+	});
+});
+
+describe('what is sent for a row', () => {
+	const file = {
+		patrolName: 'Ekorrarna',
+		trackText: 'Spårare',
+		troop: 'Testkåren',
+		contactName: 'Kim Testsson',
+		contactPhone: '070-1',
+		contactMemberNo: '555',
+		members: [{ firstName: 'Alva', lastName: 'Påhittad', troopText: '' }],
+		paid: true
+	};
+	const [present, removed] = [{ id: 'p' }, { id: 'r' }];
+
+	it('says if the patrol is new or updated', () => {
+		expect(decidedRow(file, { present: null, removed: null }, undefined)).toEqual({ ...file, action: 'create', patrolId: null });
+		expect(decidedRow(file, { present, removed: null }, undefined)).toEqual({ ...file, action: 'update', patrolId: 'p' });
+	});
+	it('is nothing at all for a removed patrol until somebody chooses', () => {
+		expect(decidedRow(file, { present: null, removed }, undefined)).toBeNull();
+		expect(decidedRow(file, { present: null, removed }, 'restore')).toEqual({ ...file, action: 'restore', patrolId: 'r' });
+	});
+	it('has no names or phone numbers of people when the row is skipped', () => {
+		expect(decidedRow(file, { present: null, removed }, 'skip')).toEqual({
+			patrolName: 'Ekorrarna',
+			troop: 'Testkåren',
+			contactMemberNo: '555',
+			trackText: '',
+			paid: null,
+			action: 'skip',
+			patrolId: 'r'
+		});
+	});
+});
+
+describe('the warning for a full competition', () => {
+	const back = { takesSpot: true };
+	it('comes when a restored patrol makes it more than the limit', () => {
+		expect(overLimit({ max: 10, taken: 10 }, 0, [back])).toBe(11);
+		expect(overLimit({ max: 10, taken: 8 }, 2, [back])).toBe(11);
+		expect(overLimit({ max: 10, taken: 9 }, 0, [back])).toBeNull();
+		expect(overLimit({ max: null, taken: 99 }, 0, [back])).toBeNull();
+	});
+	it('but not when nothing restored takes a spot', () => {
+		expect(overLimit({ max: 10, taken: 10 }, 1, [])).toBeNull();
+		expect(overLimit({ max: 10, taken: 10 }, 0, [{ takesSpot: false }])).toBeNull();
 	});
 });

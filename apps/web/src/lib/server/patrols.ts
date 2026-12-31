@@ -71,6 +71,13 @@ export class PatrolNumberTaken extends Error {
 	}
 }
 
+/** A patrol to save is gone, or removed. */
+export class PatrolGone extends Error {
+	constructor(readonly id: string) {
+		super(`Patrol ${id} is gone`);
+	}
+}
+
 /** Who saves, and which way in. Kept on the members a save removes, and on a patrol that is removed. */
 export interface RemovedBy {
 	via: NonNullable<typeof schema.patrolWithRemoved.$inferSelect.removedVia>;
@@ -136,14 +143,15 @@ export async function updatePatrol(tx: Tx, competitionId: string, id: string, va
 	return true;
 }
 
-export type PatrolSave = { id: null; values: NewPatrol } | { id: string; values: PatrolValues };
+/** `restore`: the patrol is removed, and comes back with this save. */
+export type PatrolSave = { id: null; values: NewPatrol } | { id: string; restore?: boolean; values: PatrolValues };
 
 /**
  * Many patrols as one change (import): phones reload the list once. Returns the patrols' ids in the
- * same order; throws when a patrol to update is gone or removed.
+ * same order; throws PatrolGone when a patrol to update is gone or removed.
  */
 export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: RemovedBy): Promise<string[]> {
-	if (saves.some((s) => s.id === null)) await lockForNewPatrols(tx, competitionId);
+	if (saves.some((s) => s.id === null || s.restore)) await lockForNewPatrols(tx, competitionId);
 	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
 	const known = saves.flatMap((s) => (s.id === null ? [] : [s.id]));
 	if (known.length)
@@ -153,11 +161,17 @@ export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSa
 			.where(inArray(schema.patrolWithRemoved.id, known))
 			.orderBy(asc(schema.patrolWithRemoved.id))
 			.for('update');
+	const back = saves.flatMap((s) => (s.id !== null && s.restore ? [s.id] : []));
+	if (back.length)
+		await tx
+			.update(schema.patrolWithRemoved)
+			.set(NOT_REMOVED)
+			.where(and(eq(schema.patrolWithRemoved.competitionId, competitionId), inArray(schema.patrolWithRemoved.id, back)));
 	const ids: string[] = [];
 	for (const s of saves) {
 		if (s.id === null) ids.push((await insertPatrol(tx, competitionId, s.values, by)).id);
 		else if (await changePatrol(tx, competitionId, s.id, s.values, by)) ids.push(s.id);
-		else throw new Error('A patrol to update is gone');
+		else throw new PatrolGone(s.id);
 	}
 	await recordChange(tx, competitionId, 'patrol', null);
 	return ids;

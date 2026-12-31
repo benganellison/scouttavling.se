@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchExisting, parseImportPayload } from './validate.ts';
+import { matchExisting, matchRows, parseImportPayload, stillAsReviewed } from './validate.ts';
 
 const row = (over: Record<string, unknown> = {}) => ({
 	patrolName: 'Ekorrarna',
@@ -11,6 +11,8 @@ const row = (over: Record<string, unknown> = {}) => ({
 	contactMemberNo: '1234567',
 	members: [{ firstName: 'Alva', lastName: 'Påhitt', troopText: '' }],
 	paid: false,
+	action: 'create',
+	patrolId: null,
 	...over
 });
 
@@ -45,8 +47,11 @@ describe('parseImportPayload', () => {
 	});
 
 	it('tells a field that is left out (no column) from an empty one', () => {
-		const res = parseImportPayload({ rows: [{ patrolName: 'Ekorrarna', trackText: '', contactName: '', paid: null }], createTracks: [] });
-		expect(res.ok && res.payload.rows[0]).toEqual({ patrolName: 'Ekorrarna', trackText: '', contactName: '', paid: null });
+		const res = parseImportPayload({
+			rows: [{ patrolName: 'Ekorrarna', trackText: '', contactName: '', paid: null, action: 'create', patrolId: null }],
+			createTracks: []
+		});
+		expect(res.ok && res.payload.rows[0]).toEqual({ patrolName: 'Ekorrarna', trackText: '', contactName: '', paid: null, action: 'create', patrolId: null });
 	});
 
 	it('rejects garbage', () => {
@@ -58,6 +63,19 @@ describe('parseImportPayload', () => {
 	it("refuses birth data in the patrol leader's name, even past the browser", () => {
 		expect(parseImportPayload({ rows: [row({ leaderName: 'Alva Påhittad' })], createTracks: [] }).ok).toBe(true);
 		expect(parseImportPayload({ rows: [row({ leaderName: 'Alva Påhittad 2012' })], createTracks: [] }).ok).toBe(false);
+	});
+});
+
+describe('a page opened before rows said what to do with them', () => {
+	it('is told to reload, also when only one row lacks it', () => {
+		const { action: _, patrolId: __, ...old } = row();
+		for (const rows of [[old], [row(), old]]) {
+			expect(parseImportPayload({ rows, createTracks: [] })).toEqual({ ok: false, message: expect.stringMatching(/Ladda om.*Ingenting har importerats/) });
+		}
+	});
+	it('no other choices than the four', () => {
+		expect(parseImportPayload({ rows: [row({ action: 'delete' })], createTracks: [] }).ok).toBe(false);
+		expect(parseImportPayload({ rows: [row({ patrolId: 'x' })], createTracks: [] }).ok).toBe(false);
 	});
 });
 
@@ -98,5 +116,60 @@ describe('matchExisting', () => {
 	});
 	it('returns null for new patrols', () => {
 		expect(matchExisting({ patrolName: 'Bävrarna', contactMemberNo: '', troop: '' }, existing)).toBeNull();
+	});
+});
+
+describe('matchRows: rows that match a removed patrol', () => {
+	const patrol = (id: string, name: string, troop = '', contactMemberNo: string | null = null) => ({ id, name, troop, contactMemberNo });
+	const file = (patrolName: string, troop = '', contactMemberNo = '') => ({ patrolName, troop, contactMemberNo });
+	const ids = (...a: Parameters<typeof matchRows>) => matchRows(...a).map((m) => [m.present?.id ?? null, m.removed?.id ?? null]);
+
+	it('are found by the same rules as present ones', () => {
+		const removed = [patrol('r1', 'Ekorrarna', 'Testkåren', '555'), patrol('r2', 'Vargarna', 'Testkåren')];
+		expect(ids([file('ekorrarna', 'Annankåren', '555'), file('Vargarna', 'testkåren')], [], removed)).toEqual([
+			[null, 'r1'],
+			[null, 'r2']
+		]);
+		expect(ids([file('Vargarna')], [], removed)).toEqual([[null, 'r2']]);
+		expect(ids([file('Vargarna', 'Annankåren')], [], removed)).toEqual([[null, null]]);
+	});
+	it('a present patrol wins, whichever row comes first', () => {
+		const present = [patrol('p', 'Vargarna', 'Testkåren')];
+		const removed = [patrol('r', 'Vargarna', 'Testkåren')];
+		expect(ids([file('Vargarna', 'Testkåren')], present, removed)).toEqual([['p', null]]);
+		expect(ids([file('Vargarna', 'Testkåren'), file('Vargarna', 'Testkåren')], present, removed)).toEqual([
+			['p', null],
+			[null, 'r']
+		]);
+	});
+	it('several removed ones are no reason to add a duplicate without asking: the latest removed (first) is offered', () => {
+		const removed = [patrol('late', 'Vargarna', 'Testkåren'), patrol('early', 'Vargarna', 'Testkåren'), patrol('other', 'Vargarna', 'Annankåren')];
+		expect(ids([file('Vargarna', 'Testkåren')], [], removed)).toEqual([[null, 'late']]);
+		expect(ids([file('Vargarna', 'Annankåren')], [], removed)).toEqual([[null, 'other']]);
+		expect(ids([file('Vargarna')], [], removed)).toEqual([[null, 'late']]);
+	});
+});
+
+describe('stillAsReviewed', () => {
+	const p = { id: 'p' };
+	const other = { id: 'q' };
+	it.each([
+		['create', null, { present: null, removed: null }, true],
+		// The same file sent twice: the second one updates what the first one made.
+		['create', null, { present: p, removed: null }, true],
+		['create', null, { present: null, removed: p }, false],
+		['update', 'p', { present: p, removed: null }, true],
+		['update', 'p', { present: other, removed: null }, false],
+		['update', 'p', { present: null, removed: p }, false],
+		['update', 'p', { present: null, removed: null }, false],
+		['restore', 'p', { present: null, removed: p }, true],
+		['restore', 'p', { present: p, removed: null }, false],
+		['restore', 'p', { present: null, removed: other }, false],
+		['restore', 'p', { present: null, removed: null }, false],
+		['skip', 'p', { present: null, removed: p }, true],
+		['skip', 'p', { present: p, removed: null }, false],
+		['skip', 'p', { present: null, removed: null }, false]
+	] as const)('%s %s against %o: %s', (action, patrolId, now, same) => {
+		expect(stillAsReviewed({ action, patrolId }, now)).toBe(same);
 	});
 });
