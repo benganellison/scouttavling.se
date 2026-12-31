@@ -31,8 +31,8 @@ export async function anonymiseCompetition(competitionId: string, actor: Actor):
 		if (comp.status !== 'closed') throw new Error('Bara en avslutad tävling kan arkiveras');
 		const [{ patrols }] = await tx
 			.select({ patrols: sql<number>`count(*)::int` })
-			.from(schema.patrol)
-			.where(eq(schema.patrol.competitionId, competitionId));
+			.from(schema.patrolWithRemoved)
+			.where(eq(schema.patrolWithRemoved.competitionId, competitionId));
 		if (comp.anonymisedAt) {
 			const left = await personalDataLeftIn(tx, competitionId);
 			if (!left.patrols && !left.other) return { patrols, changed: false };

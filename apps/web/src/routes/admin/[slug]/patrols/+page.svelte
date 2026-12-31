@@ -1,11 +1,12 @@
 <script lang="ts">
 	import TrackChip from '#lib/ui/brand/TrackChip.svelte';
 	import '#lib/ui/patrols/prep.css';
+	import RemovalNotice from '#lib/ui/patrols/RemovalNotice.svelte';
 	import StatusPill from '#lib/ui/patrols/StatusPill.svelte';
 	import { PATROL_STATUS_LABEL, STATUS_ORDER } from '#lib/ui/patrols/labels.ts';
 	import { enhance } from '$app/forms';
 
-	let { data } = $props();
+	let { data, form } = $props();
 
 	let q = $state('');
 	let track = $state('');
@@ -33,10 +34,13 @@
 			<p>{data.patrols.length} patruller · {memberTotal} scouter</p>
 		</div>
 		<div class="row">
+			{#if data.mayRestore}<a class="btn btn-ghost" href="{base}/patrols/removed">Borttagna</a>{/if}
 			<a class="btn" href="{base}/import">Importera</a>
 			<a class="btn btn-accent" href="{base}/patrols/new">+ Lägg till patrull</a>
 		</div>
 	</header>
+
+	<RemovalNotice answer={form?.removal} undo={data.undo} />
 
 	<div class="filters row">
 		<div class="field grow">

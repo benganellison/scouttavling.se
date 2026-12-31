@@ -111,7 +111,10 @@ function userIdsIn(loaded: { table: PersonalTable; rows: Row[] }[]): string[] {
 
 async function loadNames(tx: Tx, competitionId: string, userIds: string[]): Promise<Names> {
 	const s = schema;
-	const patrols = await tx.select({ id: s.patrol.id, number: s.patrol.number }).from(s.patrol).where(eq(s.patrol.competitionId, competitionId));
+	const patrols = await tx
+		.select({ id: s.patrolWithRemoved.id, number: s.patrolWithRemoved.number })
+		.from(s.patrolWithRemoved)
+		.where(eq(s.patrolWithRemoved.competitionId, competitionId));
 	const tracks = await tx.select({ id: s.track.id, name: s.track.name }).from(s.track).where(eq(s.track.competitionId, competitionId));
 	const stations = await tx.select({ id: s.station.id, name: s.station.name }).from(s.station).where(eq(s.station.competitionId, competitionId));
 	const items = await tx

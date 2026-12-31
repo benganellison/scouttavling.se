@@ -1,5 +1,5 @@
 import { loadBranding, trackColorFor } from '#lib/server/assets.ts';
-import { refuseIfSuspended } from '#lib/server/suspended.ts';
+import { refuseIfRemoved, refuseIfSuspended } from '#lib/server/suspended.ts';
 import { error, redirect } from '@sveltejs/kit';
 import { archivedLinkTarget } from '#lib/server/anonymise.ts';
 import { and, eq } from 'drizzle-orm';
@@ -27,7 +27,8 @@ export async function load({ params, setHeaders, getClientAddress, depends }) {
 		error(404, 'Länken finns inte eller har slutat gälla');
 	}
 	refuseIfSuspended(row.comp);
-	setHeaders(NO_STORE);
+	setHeaders(NO_STORE); // first, so that no browser keeps the answer for a removed patrol
+	refuseIfRemoved(row.patrol);
 	const { patrol, comp } = row;
 	const compInfo = { name: comp.name, slug: comp.slug, status: comp.status, publicResults: comp.publicResults };
 	// Shared by every follower of the competition (each polls every 10 s): cached per competition.

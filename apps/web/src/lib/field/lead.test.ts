@@ -484,7 +484,7 @@ describe('who decides', () => {
 			statuses: [],
 			conflicts,
 			items: [{ id: ITEM, stationId: STATION }],
-			patrols: [{ id: PATROL }]
+			patrols: [{ id: PATROL, number: 12 }]
 		});
 	it('the lead or HQ, except when HQ has decided something here', () => {
 		expect(view([listed()]).conflicts[0].hqOnly).toBe(false);

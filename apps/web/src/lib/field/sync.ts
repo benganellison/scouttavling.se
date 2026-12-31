@@ -6,6 +6,7 @@
  * FieldApp (app.svelte.ts).
  */
 import { MAX_BATCH, sha256b64url, signCommand, type CommandBody, type CommandResult, type PatrolStatus } from './protocol.ts';
+import { tellsRemoval } from './reports.ts';
 import { PACK_FORMAT, scoreKey, type FieldDB, type LocalScore, type OutboxRow, type Pack, type ServerScore } from './db.ts';
 
 /** The grant no longer works (expired, disconnected, replaced): the UI asks the volunteer to re-join. */
@@ -113,8 +114,8 @@ export class SyncEngine {
 	/**
 	 * Settled reports (accepted or duplicate) older than two hours leave the outbox: it is reread on
 	 * every change, and after a long day it would hold thousands of signed rows. Kept: everything that
-	 * still needs attention (pending, conflict, rejected, quarantined) and any row a waiting report
-	 * builds on (its result is that report's version base).
+	 * still needs attention (pending, conflict, rejected, quarantined, or about a removed patrol until the
+	 * volunteer has read that) and any row a waiting report builds on (its result is that report's version base).
 	 */
 	async pruneOutbox() {
 		const db = this.db;
@@ -122,7 +123,9 @@ export class SyncEngine {
 		await db.transaction('rw', db.outbox, async () => {
 			const rows = await db.outbox.where('slug').equals(this.slug).toArray();
 			const needed = new Set(rows.filter((r) => r.state === 'pending' && r.baseFrom).map((r) => r.baseFrom!));
-			const old = rows.filter((r) => (r.state === 'accepted' || r.state === 'duplicate') && r.createdAt < cutoff && !needed.has(r.commandId));
+			const old = rows.filter(
+				(r) => (r.state === 'accepted' || r.state === 'duplicate') && r.createdAt < cutoff && !needed.has(r.commandId) && !tellsRemoval(r)
+			);
 			if (old.length) await db.outbox.bulkDelete(old.map((r) => r.commandId));
 		});
 	}
@@ -239,7 +242,10 @@ export class SyncEngine {
 		const cur = await db.packs.get(this.slug);
 		if (snap.unchanged) {
 			// Nothing that concerns this phone changed: move the cursor on, so the next check starts here.
-			if (cur) await db.packs.update(this.slug, { offsetMs, fetchedAt: t1, cursor: Math.max(cur.cursor, snap.cursor) });
+			if (cur) {
+				await db.packs.update(this.slug, { offsetMs, fetchedAt: t1, cursor: Math.max(cur.cursor, snap.cursor) });
+				await this.dropOldNotices(cur.pack);
+			}
 			return;
 		}
 		const pack = snap as Pack;
@@ -283,11 +289,21 @@ export class SyncEngine {
 			}
 			if (changed.length) await db.scores.bulkPut(changed);
 			await this.dropGone(pack, [...existing.values()]);
+			await this.dropOldNotices(pack);
 		});
 	}
 
+	/** Patrols in the pack just checked with the server are not removed, or no longer: there is nothing left to tell. */
+	private async dropOldNotices(pack: Pack) {
+		await this.db.outbox
+			.where('slug')
+			.equals(this.slug)
+			.and((r) => tellsRemoval(r) && pack.patrols.some((p) => p.id === r.payload.patrolId))
+			.modify({ removalSeen: true });
+	}
+
 	/**
-	 * Rows for scores the server no longer has (HQ deleted the patrol, or the phone changed station): nothing
+	 * Rows for scores the server no longer has (the patrol is removed, or the phone changed station): nothing
 	 * else would ever clear a conflict in them. What the volunteer reported and the server has not taken stays.
 	 */
 	private async dropGone(pack: Pack, rows: LocalScore[]) {

@@ -1,17 +1,22 @@
 <script lang="ts">
 	import ItemInput from '#lib/field/ui/ItemInput.svelte';
 	import NoteField from '#lib/field/ui/NoteField.svelte';
+	import PatrolMissing from '#lib/field/ui/PatrolMissing.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { evaluate, isCheckpointOnly, scorableItems } from '@scouttavling/domain';
 	import { useField, hhmm, shortTroop, UNDO_MS, type PackItem } from '#lib/field/app.svelte.ts';
 	import { whoDecides } from '#lib/field/lead.ts';
+	import { patrolOnPage } from '#lib/field/patrolOnPage.svelte.ts';
 	import TrackChip from '#lib/ui/brand/TrackChip.svelte';
 	import Icon from '#lib/field/ui/Icon.svelte';
 
 	const app = useField();
 	const base = `/f/${app.slug}`;
-	const patrol = $derived(app.patrolByNumber.get(Number(page.params.nr)) ?? null);
+	const onPage = patrolOnPage(app, () => Number(page.params.nr));
+	/** Removed while something was being entered here: it can still be reported, and is kept with the patrol. */
+	const removed = $derived.by(() => (entered || saved || busy || failed ? onPage.gone : null));
+	const patrol = $derived(onPage.patrol ?? removed);
 
 	let values = $state<Record<string, number | null>>({});
 	let styles = $state<Record<string, number | null>>({});
@@ -86,9 +91,15 @@
 		return 'Välj stilpoäng';
 	});
 
-	const earlier = $derived(patrol ? app.earlier(patrol.id) : null);
+	const stored = $derived(patrol ? app.earlier(patrol.id) : null);
 	/** Something here would be lost: it is not what the page started with. */
 	const entered = $derived(!!note.trim() || manual.some((i) => values[i.id] !== start.values[i.id] || (i.styleEnabled && styles[i.id] !== start.styles[i.id])));
+	/** Leaves the phone with the patrol, but its line stays on the page: the number pad is below it. */
+	let last = $state.raw<{ patrolId: string; report: NonNullable<typeof stored> } | null>(null);
+	$effect.pre(() => {
+		if (patrol && stored) last = { patrolId: patrol.id, report: stored };
+	});
+	const earlier = $derived(stored ?? (removed && last?.patrolId === removed.id ? last.report : null));
 	const unsaved = $derived(!saved && (failed || (app.lostAccess && entered)));
 	// Nothing to lose: the ordinary page for a phone without access.
 	$effect(() => {
@@ -110,7 +121,7 @@
 					note: idx === 0 && note.trim() ? note.trim() : null
 				}))
 			];
-			const groupId = await app.saveScores(patrol.id, entries);
+			const groupId = await app.saveScores(patrol, entries);
 			navigator.vibrate?.(80);
 			tick = Date.now();
 			saved = { groupId, at: tick, line: checkin ? `${patrol.name} incheckade ${hhmm(app.serverNow())}` : `${patrol.name} · ${sumText}` };
@@ -135,10 +146,7 @@
 </script>
 
 {#if !patrol}
-	<main class="missing">
-		<h1>Patrull {page.params.nr} finns inte</h1>
-		<a class="btn btn-primary" href="{base}/scan">Tillbaka</a>
-	</main>
+	<PatrolMissing nr={page.params.nr} gone={!!onPage.gone} back="{base}/scan" />
 {:else}
 	<div class="screen">
 		<header inert={!!saved}>
@@ -146,11 +154,19 @@
 			<span class="pnr">{patrol.number}</span>
 			<div class="pwho">
 				<h1 class="pname">{patrol.name}</h1>
-				<span class="psub"
-					><TrackChip color={app.pack?.tracks.find((t) => t.id === patrol.trackId)?.color} size={11} />
-					{patrol.track} · {shortTroop(patrol.troop)} · {app.station?.code}
-					{app.station?.name}</span
-				>
+				<!-- In the place of a line that is there anyway: nothing may move under a finger on the number pad. -->
+				<span role="status">
+					{#if removed}
+						<strong class="psub removed" data-testid="patrol-removed">Borttagen. Du kan ändå spara.</strong>
+					{/if}
+				</span>
+				{#if !removed}
+					<span class="psub"
+						><TrackChip color={app.pack?.tracks.find((t) => t.id === patrol.trackId)?.color} size={11} />
+						{patrol.track} · {shortTroop(patrol.troop)} · {app.station?.code}
+						{app.station?.name}</span
+					>
+				{/if}
 			</div>
 		</header>
 
@@ -253,14 +269,6 @@
 {/if}
 
 <style>
-	.missing {
-		flex: 1;
-		display: flex;
-		flex-direction: column;
-		gap: 16px;
-		align-items: center;
-		justify-content: center;
-	}
 	.screen {
 		flex: 1;
 		min-height: 0;
@@ -320,6 +328,9 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	strong.removed {
+		color: var(--danger);
 	}
 	main {
 		flex: 1;

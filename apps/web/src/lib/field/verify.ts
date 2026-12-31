@@ -147,7 +147,7 @@ async function processOne(body: CommandBody, ctx: BatchContext, deps: BatchDeps,
 		if (!claim.fresh) {
 			const prev = claim.result;
 			return prev.result === 'accepted' || prev.result === 'duplicate'
-				? { commandId: body.commandId, result: 'duplicate', version: prev.version }
+				? { commandId: body.commandId, result: 'duplicate', version: prev.version, ...(prev.patrolRemoved ? { patrolRemoved: true } : {}) }
 				: { ...prev, commandId: body.commandId };
 		}
 		const detail: Record<string, unknown> = {};

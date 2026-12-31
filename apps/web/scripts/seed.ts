@@ -211,7 +211,7 @@ async function main() {
 		[144, 'Hjortarna', 'Upptäckare', 'Tallbergets scoutkår']
 	];
 	const patrols = await db
-		.insert(s.patrol)
+		.insert(s.patrolWithRemoved)
 		.values(
 			patrolDefs.map(([number, name, track, troop], i) => {
 				// Invented registration and payment dates: from September to April; the last three have not paid yet.
@@ -235,7 +235,7 @@ async function main() {
 		)
 		.returning();
 	await db
-		.insert(s.member)
+		.insert(s.memberWithRemoved)
 		.values(
 			patrols.flatMap((p) =>
 				['Elsa', 'Noah', 'Maja', 'Liam'].map((firstName, i) => ({ patrolId: p.id, firstName, lastName: ['Ek', 'Berg', 'Lind', 'Holm'][i], isLeader: i === 0 }))
@@ -398,7 +398,7 @@ async function main() {
 		[114, 'Järvarna', 'Utmanare', 'Sjöviks sjöscoutkår', 0.73]
 	];
 	const prevPatrols = await db
-		.insert(s.patrol)
+		.insert(s.patrolWithRemoved)
 		.values(
 			prevDefs.map(([number, name, track, troop, skill], i) => {
 				const createdAt = new Date(Date.UTC(2026, 1, 2 + i * 6, 9 + (i % 8), 30));

@@ -5,8 +5,8 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildImport, guessColumns, parseCsv } from '@scouttavling/domain';
 import { databaseReady, databaseUrl } from '#lib/server/testing/dbTestEnv.ts';
-import { fieldsInFile, leaderAfter, payloadRow } from './review.ts';
-import { matchAll } from './validate.ts';
+import { decidedRow, fieldsInFile, leaderAfter, payloadRow, type FileRow, type RemovedChoice } from './review.ts';
+import { matchRows, type ImportRowInput } from './validate.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -16,9 +16,10 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('import (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
-	const { asc, eq, inArray } = await import('drizzle-orm');
+	const { asc, eq, inArray, isNotNull, sql } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { loadPatrols } = await import('#lib/server/prep.ts');
+	const { deletePatrolForever, removePatrol, restorePatrol } = await import('#lib/server/patrols.ts');
 	const { actions, load } = await import('./+page.server.ts');
 
 	const run = randomBytes(4).toString('hex');
@@ -53,17 +54,36 @@ describe.skipIf(!ok)('import (database)', async () => {
 		const columns = guessColumns(table);
 		return buildImport(table, columns, ['Spårare']).rows.map((r) => payloadRow(r, fieldsInFile(columns)));
 	}
-	const importCsv = (csv: string) => commit(read(csv));
-	async function commit(rows: ReturnType<typeof read>) {
-		const url = `http://localhost/admin/${comp.slug}/import`;
-		const res = await actions.commit({
+	const importCsv = (csv: string, choice?: RemovedChoice) => commit(read(csv), choice);
+	const commit = async (rows: FileRow[], choice?: RemovedChoice) => {
+		const res = await send(await review(rows, choice));
+		if (!('done' in res)) throw new Error(JSON.stringify(res));
+		return res.done;
+	};
+	const openPage = (user = userId) =>
+		load({
 			params: { slug: comp.slug },
-			request: new Request(url, { method: 'POST', body: new URLSearchParams({ payload: JSON.stringify({ rows, createTracks: [] }) }) }),
+			request: new Request('http://localhost/'),
+			locals: { user: { id: user, name: 'Ägare', siteAdmin: false } }
+		} as unknown as Parameters<typeof load>[0]);
+	/** The rows with what the review step makes of them, when the page is opened now. */
+	async function review(rows: FileRow[], choice?: RemovedChoice): Promise<ImportRowInput[]> {
+		const page = await openPage();
+		const matches = matchRows(rows, page.existing, page.removed);
+		return rows.map((r, i) => {
+			const row = decidedRow(r, matches[i], choice);
+			if (!row) throw new Error(`${r.patrolName}: no choice made`);
+			return row;
+		});
+	}
+	async function send(rows: object[], createTracks: string[] = []) {
+		const url = `http://localhost/admin/${comp.slug}/import`;
+		return actions.commit({
+			params: { slug: comp.slug },
+			request: new Request(url, { method: 'POST', body: new URLSearchParams({ payload: JSON.stringify({ rows, createTracks }) }) }),
 			locals: { user: { id: userId, name: 'Ägare', siteAdmin: false } }
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the parts of the event the action uses
 		} as any);
-		if (!('done' in res)) throw new Error(JSON.stringify(res));
-		return res.done;
 	}
 	const patrols = () => db.select().from(schema.patrol).where(eq(schema.patrol.competitionId, comp.id)).orderBy(asc(schema.patrol.number));
 	const members = () =>
@@ -74,6 +94,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 			.where(eq(schema.patrol.competitionId, comp.id))
 			.orderBy(asc(schema.member.firstName));
 
+	const NONE = { imported: 0, created: 0, updated: 0, restored: 0, skipped: 0, linked: 0, members: 0, overFull: false };
 	const FILE = [
 		'Patrullnamn;Klass;Kår;Kontaktperson;Mobil;E-post;Medlemsnummer;Betald;Medlemmar',
 		'Ekorrarna;Spårare;Testkåren;Kim Testsson;070-123 45 67;kim@example.org;3900101;Ja;"Alva Påhittad, Testkåren\nBo Påhittad"',
@@ -81,12 +102,29 @@ describe.skipIf(!ok)('import (database)', async () => {
 	].join('\n');
 
 	it('the same file twice changes nothing: no duplicates, same numbers, same members', async () => {
-		expect(await importCsv(FILE)).toEqual({ imported: 2, created: 2, updated: 0, linked: 2, members: 3 });
+		expect(await importCsv(FILE)).toEqual({ ...NONE, imported: 2, created: 2, linked: 2, members: 3 });
 		const [before, scouts] = [await patrols(), await members()];
 		expect(before.map((p) => p.number)).toEqual([101, 102]);
-		expect(await importCsv(FILE)).toEqual({ imported: 2, created: 0, updated: 2, linked: 2, members: 3 });
+		expect(await importCsv(FILE)).toEqual({ ...NONE, imported: 2, updated: 2, linked: 2, members: 3 });
 		expect(await patrols()).toEqual(before);
 		expect(await members()).toEqual(scouts);
+	});
+
+	it('a member who is no longer in the file is removed, and the same one again when it is; nobody else is', async () => {
+		await importCsv(FILE);
+		const scouts = await members();
+		const removed = async () =>
+			(await db.select().from(schema.memberWithRemoved).where(isNotNull(schema.memberWithRemoved.removedVia)))
+				.filter((m) => scouts.some((s) => s.id === m.id))
+				.map((m) => [m.firstName, m.removedBy, m.removedVia]);
+		await importCsv(FILE);
+		expect(await removed()).toEqual([]);
+		const without = FILE.replace('\nBo Påhittad', '');
+		await importCsv(without);
+		await importCsv(without);
+		expect(await removed()).toEqual([['Bo', userId, 'import']]);
+		await importCsv(FILE);
+		expect([await removed(), await members()]).toEqual([[], scouts]);
 	});
 
 	it('the same file twice at the same moment makes each patrol once', async () => {
@@ -123,7 +161,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 		expect(await importCsv(file(';', ';Dan Påhittad'))).toMatchObject({ created: 0, updated: 2, members: 3 });
 		expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Bo', 'Dan']);
 		await kept();
-		// A page opened before this rule sends an empty list.
+		// An empty list means the same.
 		await commit(read(file(';', ';Dan Påhittad')).map((r) => ({ ...r, members: r.members ?? [] })));
 		await kept();
 	});
@@ -183,10 +221,10 @@ describe.skipIf(!ok)('import (database)', async () => {
 			await importCsv(FILE);
 			const [p] = await patrols();
 			await db
-				.update(schema.member)
+				.update(schema.memberWithRemoved)
 				.set({ isLeader: true })
-				.where(eq(schema.member.id, (await members())[0].id));
-			await db.update(schema.patrol).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrol.id, p.id));
+				.where(eq(schema.memberWithRemoved.id, (await members())[0].id));
+			await db.update(schema.patrolWithRemoved).set({ contactIsLeader: true, contactName: null }).where(eq(schema.patrolWithRemoved.id, p.id));
 			for (const csv of [
 				file(['', '']),
 				file(['Okänd Person', '']),
@@ -209,18 +247,13 @@ describe.skipIf(!ok)('import (database)', async () => {
 		/** One patrol whose contact is its leader, if it has one; then what the review step says about the file, and the patrol afterwards. */
 		async function both(stored: Member[], csv: string) {
 			const [p] = await db
-				.insert(schema.patrol)
+				.insert(schema.patrolWithRemoved)
 				.values({ competitionId: comp.id, number: 101, name: 'Ekorrarna', troop: 'Testkåren', contactIsLeader: true, contactPhone: '070-123 45 67' })
 				.returning();
-			await db.insert(schema.member).values(stored.map((s) => ({ ...s, patrolId: p.id })));
-			const event = {
-				params: { slug: comp.slug },
-				request: new Request('http://localhost/'),
-				locals: { user: { id: userId, name: 'Ägare', siteAdmin: false } }
-			};
-			const page = await load(event as unknown as Parameters<typeof load>[0]);
+			await db.insert(schema.memberWithRemoved).values(stored.map((s) => ({ ...s, patrolId: p.id })));
+			const page = await openPage();
 			const rows = read(csv);
-			const said = leaderAfter(rows[0], matchAll(rows, page.existing)[0]);
+			const said = leaderAfter(rows[0], matchRows(rows, page.existing, page.removed)[0].present);
 			await importCsv(csv);
 			const [after] = await loadPatrols(comp.id);
 			return { said, after };
@@ -271,8 +304,148 @@ describe.skipIf(!ok)('import (database)', async () => {
 		});
 	});
 
+	describe('a row that matches a removed patrol', () => {
+		const by = () => ({ via: 'organiser' as const, userId });
+		const idOf = async (name: string) => (await patrols()).find((p) => p.name === name)!.id;
+		const remove = (id: string) => db.transaction((tx) => removePatrol(tx, comp.id, id, by()));
+		/** Everything the import could have touched. */
+		const everything = async () => ({
+			patrols: await db
+				.select()
+				.from(schema.patrolWithRemoved)
+				.where(eq(schema.patrolWithRemoved.competitionId, comp.id))
+				.orderBy(asc(schema.patrolWithRemoved.number)),
+			members: (
+				await db
+					.select({ m: schema.memberWithRemoved })
+					.from(schema.memberWithRemoved)
+					.innerJoin(schema.patrolWithRemoved, eq(schema.patrolWithRemoved.id, schema.memberWithRemoved.patrolId))
+					.where(eq(schema.patrolWithRemoved.competitionId, comp.id))
+					.orderBy(asc(schema.memberWithRemoved.id))
+			).map((r) => r.m),
+			tracks: await db.select().from(schema.track).where(eq(schema.track.competitionId, comp.id)),
+			changes: await db.$count(schema.changeLog, eq(schema.changeLog.competitionId, comp.id))
+		});
+		const CHANGED = { status: 409, data: { changed: true, message: expect.stringContaining('Ingenting har importerats') } };
+		const changedFile = FILE.replace('070-123 45 67', '070-999 88 77');
+		let ekorrarna: string;
+		beforeEach(async () => {
+			await importCsv(FILE);
+			ekorrarna = await idOf('Ekorrarna');
+		});
+
+		it('is restored with its number and members, and then updated from the file', async () => {
+			const [before, scouts] = [await patrols(), await members()];
+			await remove(ekorrarna);
+			expect(await importCsv(changedFile, 'restore')).toEqual({ ...NONE, imported: 2, updated: 1, restored: 1, linked: 2, members: 3 });
+			expect(await patrols()).toEqual([{ ...before[0], contactPhone: '070-999 88 77' }, before[1]]);
+			expect(await members()).toEqual(scouts);
+		});
+
+		it('is left alone when it is skipped, also its class; the rest of the file is imported', async () => {
+			await remove(ekorrarna);
+			const before = await everything();
+			const rows = await review(read(changedFile.replace('070-765 43 21', '070-111 22 33')), 'skip');
+			const res = await send(
+				rows.map((r) => (r.action === 'skip' ? { ...r, trackText: 'Nya klassen' } : r)),
+				['Nya klassen']
+			);
+			expect(res).toEqual({ done: { ...NONE, imported: 1, updated: 1, skipped: 1, linked: 1, members: 1 } });
+			const after = await everything();
+			expect(after).toEqual({ ...before, patrols: [before.patrols[0], { ...before.patrols[1], contactPhone: '070-111 22 33' }], changes: before.changes + 1 });
+		});
+
+		it('members removed before the patrol was stay removed, unless the file has them', async () => {
+			await importCsv(FILE.replace('\nBo Påhittad', ''));
+			await remove(ekorrarna);
+			await importCsv('Patrullnamn;Kår\nEkorrarna;Testkåren', 'restore');
+			expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Cleo']);
+			await remove(ekorrarna);
+			await importCsv(FILE, 'restore');
+			expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Bo', 'Cleo']);
+			expect((await everything()).members).toHaveLength(3);
+		});
+
+		it('from an old page is refused, and nothing changes, whatever the rows match', async () => {
+			for (const gone of [false, true]) {
+				if (gone) await remove(ekorrarna);
+				const before = await everything();
+				expect(await send(read(changedFile), ['Spårare'])).toMatchObject({ status: 400, data: { message: expect.stringContaining('Ladda om') } });
+				expect(await everything()).toEqual(before);
+			}
+		});
+
+		it('stops the whole import when it was removed, restored or permanently deleted after the review', async () => {
+			const extra = 'Nykomlingarna;Nya klassen;Testkåren;;;;;Nej;"Dan Påhittad"';
+			const csv = `${changedFile}\n${extra}`;
+			const stops = async (rows: ImportRowInput[]) => {
+				const before = await everything();
+				expect(await send(rows, ['Nya klassen'])).toMatchObject(CHANGED);
+				expect(await everything()).toEqual(before);
+			};
+			const known = await review(read(csv));
+			await remove(ekorrarna);
+			await stops(known);
+			const [restore, skip] = [await review(read(csv), 'restore'), await review(read(csv), 'skip')];
+			await db.transaction((tx) => restorePatrol(tx, comp.id, ekorrarna));
+			await stops(restore);
+			await stops(skip);
+			await remove(ekorrarna);
+			await db.transaction((tx) => deletePatrolForever(tx, comp.id, ekorrarna, { kind: 'user', userId }));
+			await stops(restore);
+			await stops(skip);
+		});
+
+		it('stops it too when the removal comes between the matching and the saving', async () => {
+			const rows = await review(read(changedFile));
+			const before = await everything();
+			let sent!: ReturnType<typeof send>;
+			await db.transaction(async (tx) => {
+				await removePatrol(tx, comp.id, ekorrarna, by());
+				const [{ pid }] = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+				// Doesn't see the uncommitted removal when it matches, and then waits for the patrol.
+				sent = send(rows);
+				const waiting = () => db.execute(sql`select 1 from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`);
+				await expect.poll(async () => (await waiting()).length, { timeout: 20_000 }).toBeGreaterThan(0);
+			});
+			expect(await sent).toMatchObject(CHANGED);
+			const after = await everything();
+			expect(after.patrols[0]).toMatchObject({ contactPhone: before.patrols[0].contactPhone, removedVia: 'organiser' });
+			expect([after.patrols[1], after.members]).toEqual([before.patrols[1], before.members]);
+		});
+
+		it('two imports that both restore it: the second changes nothing', async () => {
+			await remove(ekorrarna);
+			const rows = await review(read(FILE), 'restore');
+			const res = await Promise.all([send(rows), send(rows)]);
+			expect(res.filter((r) => 'done' in r)).toHaveLength(1);
+			expect(res.find((r) => !('done' in r))).toMatchObject(CHANGED);
+			expect((await patrols()).map((p) => p.number)).toEqual([101, 102]);
+		});
+
+		it('may be restored into a full competition, which the answer says', async () => {
+			await remove(ekorrarna);
+			await db.update(schema.competition).set({ maxPatrols: 1 }).where(eq(schema.competition.id, comp.id));
+			expect((await openPage()).spots).toEqual({ max: 1, taken: 1 });
+			expect(await importCsv(FILE, 'restore')).toMatchObject({ restored: 1, overFull: true });
+			expect(await importCsv(FILE)).toMatchObject({ restored: 0, overFull: false });
+		});
+
+		it('is sent to those who may import only, without people', async () => {
+			await remove(ekorrarna);
+			const found = { id: ekorrarna, number: 101, name: 'Ekorrarna', troop: 'Testkåren', contactMemberNo: '3900101' };
+			for (const role of ['owner', 'organiser', 'hq'] as const) {
+				await db.update(schema.competitionMember).set({ role }).where(eq(schema.competitionMember.competitionId, comp.id));
+				const page = await openPage();
+				expect(page.removed, role).toEqual(role === 'hq' ? [] : [{ ...found, takesSpot: true }]);
+				if (role === 'hq') expect(JSON.stringify(page)).not.toContain('Ekorrarna');
+				expect(JSON.stringify(page)).not.toMatch(/Alva|Kim Testsson/);
+			}
+		});
+	});
+
 	it('a new patrol from a file with only names gets the usual empty values', async () => {
-		expect(await importCsv('Patrullnamn\nNykomlingarna')).toEqual({ imported: 1, created: 1, updated: 0, linked: 0, members: 0 });
+		expect(await importCsv('Patrullnamn\nNykomlingarna')).toEqual({ ...NONE, imported: 1, created: 1 });
 		expect((await patrols())[0]).toMatchObject({ number: 101, troop: '', trackId: null, contactName: null, contactPhone: null, paid: false });
 	});
 });

@@ -3,22 +3,30 @@
  * import and the manage link each validate their own input and then come here. This module owns the
  * patrol number, the date paid, the members (who keep their row, and their kår, while they remain),
  * who of them is patrol leader, and the change notice to phones. Status changes go through setPatrolStatus.
+ * It is also the only way to remove, restore and permanently delete a patrol or a member.
  *
  * A key that is absent means "not mentioned": an update leaves the value alone, a new patrol gets the
  * default. `''`, `null` and `[]` mean "empty" and are saved as such. One exception: the contact's member
  * number goes with the contact, so a save that brings in another one without mentioning a number clears it.
  *
- * Lock order: the competition (only when patrols are created, for the numbers), then the patrol, then
- * change_seq in recordChange (see scores.ts). An edit never locks the competition.
+ * A removed patrol can't be saved: for createPatrol, updatePatrol and savePatrols it does not exist, except
+ * that its number is taken. The same goes for the number of a permanently deleted one.
+ *
+ * Lock order: the competition, then the patrol, then change_seq in recordChange (see scores.ts). Creating,
+ * restoring and permanent deletion lock the competition, one at a time. Removing only holds it against
+ * "Ta bort personuppgifter" (`holdCompetition`), and an edit never locks it.
  */
 import { randomUUID } from 'node:crypto';
-import type { PatrolStatusValue } from '@scouttavling/domain';
-import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
+import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
+import { MAX_MEMBERS } from '../registration/rules.ts';
+import { forgetConflictAcks } from './alarmAcks.ts';
+import { writeAudit, type Actor } from './audit.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
-import { contactNameSql } from './contact.ts';
-import { setPatrolStatus } from './patrolStatus.ts';
+import { patrolColumns } from './contact.ts';
+import { patrolsWhere, setPatrolStatus } from './patrolStatus.ts';
 import { lockPatrol } from './scores.ts';
 
 export interface MemberValues {
@@ -54,7 +62,7 @@ export interface PatrolValues {
 }
 
 /** The private links registration makes together with the patrol (hashes only, see registration.ts). */
-type PatrolLinks = Pick<typeof schema.patrol.$inferInsert, 'manageTokenHash' | 'followTokenHash' | 'followTokenEnc'>;
+type PatrolLinks = Pick<typeof schema.patrolWithRemoved.$inferInsert, 'manageTokenHash' | 'followTokenHash' | 'followTokenEnc'>;
 export type NewPatrol = PatrolValues & { name: string; links?: PatrolLinks };
 
 /** Another patrol in the competition already has the number. */
@@ -64,13 +72,51 @@ export class PatrolNumberTaken extends Error {
 	}
 }
 
-/** The number the next new patrol gets (withdrawn patrols keep theirs). */
+/** A patrol to save is gone, or removed. */
+export class PatrolGone extends Error {
+	constructor(readonly id: string) {
+		super(`Patrol ${id} is gone`);
+	}
+}
+
+/** Who saves, and which way in. Kept on the members a save removes, and on a patrol that is removed. */
+export interface RemovedBy {
+	via: NonNullable<typeof schema.patrolWithRemoved.$inferSelect.removedVia>;
+	/** Null for the manage link and registration: a contact has no account. */
+	userId: string | null;
+}
+const removedNow = (by: RemovedBy) => ({ removedAt: new Date(), removedBy: by.userId, removedVia: by.via });
+const NOT_REMOVED = { removedAt: null, removedBy: null, removedVia: null };
+
+/** The number the next new patrol gets: after every one that is or has been in use, also by withdrawn, removed and permanently deleted patrols. */
 export async function nextPatrolNumber(competitionId: string, q: Queryable = db): Promise<number> {
 	const [row] = await q
-		.select({ n: max(schema.patrol.number) })
-		.from(schema.patrol)
-		.where(eq(schema.patrol.competitionId, competitionId));
+		.select({
+			n: sql<
+				number | null
+			>`greatest(max(${schema.patrolWithRemoved.number}), (select max(r.number) from ${schema.retiredPatrolNumber} r where r.competition_id = ${competitionId}))`
+		})
+		.from(schema.patrolWithRemoved)
+		.where(eq(schema.patrolWithRemoved.competitionId, competitionId));
 	return row?.n ? row.n + 1 : 101;
+}
+
+async function isRetired(tx: Tx, competitionId: string, number: number): Promise<boolean> {
+	const r = schema.retiredPatrolNumber;
+	const rows = await tx
+		.select({ number: r.number })
+		.from(r)
+		.where(and(eq(r.competitionId, competitionId), eq(r.number, number)));
+	return rows.length > 0;
+}
+
+/** Patrols that take a spot. */
+export async function spotCount(competitionId: string, q: Pick<Queryable, 'select'> = db): Promise<number> {
+	const [r] = await q
+		.select({ n: sql<number>`count(*)::int` })
+		.from(schema.patrol)
+		.where(and(eq(schema.patrol.competitionId, competitionId), patrolsWhere(takesSpot)));
+	return r?.n ?? 0;
 }
 
 /**
@@ -83,71 +129,89 @@ export async function lockForNewPatrols(tx: Tx, competitionId: string): Promise<
 }
 
 /** Creates a patrol and tells phones. Without a number it gets the next one; a typed one can throw PatrolNumberTaken. */
-export async function createPatrol(tx: Tx, competitionId: string, values: NewPatrol, userId: string | null = null) {
+export async function createPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: RemovedBy) {
 	await lockForNewPatrols(tx, competitionId);
-	const patrol = await insertPatrol(tx, competitionId, values, userId);
+	const patrol = await insertPatrol(tx, competitionId, values, by);
 	await recordChange(tx, competitionId, 'patrol', patrol.id);
 	return patrol;
 }
 
-/** Changes what `values` mentions and tells phones. False when the competition has no such patrol (any more). */
-export async function updatePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, userId: string | null = null): Promise<boolean> {
+/** Changes what `values` mentions and tells phones. False when the competition has no such patrol (any more), or it is removed. */
+export async function updatePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: RemovedBy): Promise<boolean> {
 	await lockPatrol(tx, id);
-	if (!(await changePatrol(tx, competitionId, id, values, userId))) return false;
+	if (!(await changePatrol(tx, competitionId, id, values, by))) return false;
 	await recordChange(tx, competitionId, 'patrol', id);
 	return true;
 }
 
-export type PatrolSave = { id: null; values: NewPatrol } | { id: string; values: PatrolValues };
+/** `restore`: the patrol is removed, and comes back with this save. */
+export type PatrolSave = { id: null; values: NewPatrol } | { id: string; restore?: boolean; values: PatrolValues };
 
 /**
  * Many patrols as one change (import): phones reload the list once. Returns the patrols' ids in the
- * same order; throws when a patrol to update is gone.
+ * same order; throws PatrolGone when a patrol to update is gone or removed.
  */
-export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], userId: string | null = null): Promise<string[]> {
-	if (saves.some((s) => s.id === null)) await lockForNewPatrols(tx, competitionId);
+export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: RemovedBy): Promise<string[]> {
+	if (saves.some((s) => s.id === null || s.restore)) await lockForNewPatrols(tx, competitionId);
 	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
 	const known = saves.flatMap((s) => (s.id === null ? [] : [s.id]));
 	if (known.length)
-		await tx.select({ id: schema.patrol.id }).from(schema.patrol).where(inArray(schema.patrol.id, known)).orderBy(asc(schema.patrol.id)).for('update');
+		await tx
+			.select({ id: schema.patrolWithRemoved.id })
+			.from(schema.patrolWithRemoved)
+			.where(inArray(schema.patrolWithRemoved.id, known))
+			.orderBy(asc(schema.patrolWithRemoved.id))
+			.for('update');
+	const back = saves.flatMap((s) => (s.id !== null && s.restore ? [s.id] : []));
+	if (back.length)
+		await tx
+			.update(schema.patrolWithRemoved)
+			.set(NOT_REMOVED)
+			.where(and(eq(schema.patrolWithRemoved.competitionId, competitionId), inArray(schema.patrolWithRemoved.id, back)));
 	const ids: string[] = [];
 	for (const s of saves) {
-		if (s.id === null) ids.push((await insertPatrol(tx, competitionId, s.values, userId)).id);
-		else if (await changePatrol(tx, competitionId, s.id, s.values, userId)) ids.push(s.id);
-		else throw new Error('A patrol to update is gone');
+		if (s.id === null) ids.push((await insertPatrol(tx, competitionId, s.values, by)).id);
+		else if (await changePatrol(tx, competitionId, s.id, s.values, by)) ids.push(s.id);
+		else throw new PatrolGone(s.id);
 	}
 	await recordChange(tx, competitionId, 'patrol', null);
 	return ids;
 }
 
-async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, userId: string | null) {
+async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: RemovedBy) {
+	// Nobody can retire a number meanwhile: that takes the competition's lock too.
+	if (values.number !== undefined && (await isRetired(tx, competitionId, values.number))) throw new PatrolNumberTaken(values.number);
 	const row = { ...columns(values), ...values.links, name: values.name, competitionId, paidAt: values.paid ? new Date() : null };
 	let created: { id: string; number: number } | undefined;
 	while (!created) {
 		// An edit can take the number at this moment (it doesn't wait for us): then try the next one.
 		const number = values.number ?? (await nextPatrolNumber(competitionId, tx));
 		[created] = await tx
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values({ ...row, number })
-			.onConflictDoNothing({ target: [schema.patrol.competitionId, schema.patrol.number] })
-			.returning({ id: schema.patrol.id, number: schema.patrol.number });
+			.onConflictDoNothing({ target: [schema.patrolWithRemoved.competitionId, schema.patrolWithRemoved.number] })
+			.returning({ id: schema.patrolWithRemoved.id, number: schema.patrolWithRemoved.number });
 		if (!created && values.number !== undefined) throw new PatrolNumberTaken(number);
 	}
 	if (values.status && values.status !== 'registered')
-		await setPatrolStatus(tx, { competitionId, patrolId: created.id, from: 'registered', to: values.status, userId, feed: false });
-	await saveMembers(tx, created.id, values);
+		await setPatrolStatus(tx, { competitionId, patrolId: created.id, from: 'registered', to: values.status, userId: by.userId, feed: false });
+	await saveMembers(tx, created.id, values, by);
 	return created;
 }
 
-async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, userId: string | null): Promise<boolean> {
-	const mine = and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId));
+async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: RemovedBy): Promise<boolean> {
 	const [cur] = await tx
-		.select({ status: schema.patrol.status, contactIsLeader: schema.patrol.contactIsLeader, contactName: contactNameSql, leaderId: schema.member.id })
+		.select({
+			status: schema.patrol.status,
+			contactIsLeader: schema.patrol.contactIsLeader,
+			contactName: patrolColumns.contactName,
+			leaderId: schema.member.id
+		})
 		.from(schema.patrol)
 		.leftJoin(schema.member, and(eq(schema.member.patrolId, schema.patrol.id), eq(schema.member.isLeader, true)))
-		.where(mine);
+		.where(and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId)));
 	if (!cur) return false;
-	const leader = await saveMembers(tx, id, values);
+	const leader = await saveMembers(tx, id, values, by);
 	if (cur.contactIsLeader && values.contactIsLeader === undefined && values.contactName)
 		values = leader && sameName(values.contactName, fullName(leader)) ? { ...values, contactName: undefined } : { ...values, contactIsLeader: false };
 	// Left as it is, the number would tie the patrol to the former contact's ScoutID.
@@ -155,19 +219,21 @@ async function changePatrol(tx: Tx, competitionId: string, id: string, values: P
 	const set = {
 		...columns(values),
 		// Set the first time "Betald" is ticked (saving again keeps the date), cleared when unticked.
-		paidAt: values.paid === undefined ? undefined : values.paid ? sql`coalesce(${schema.patrol.paidAt}, now())` : null
+		paidAt: values.paid === undefined ? undefined : values.paid ? sql`coalesce(${schema.patrolWithRemoved.paidAt}, now())` : null
 	};
 	if (Object.values(set).some((v) => v !== undefined)) {
 		try {
-			await tx.update(schema.patrol).set(set).where(mine);
+			await tx.update(schema.patrolWithRemoved).set(set).where(eq(schema.patrolWithRemoved.id, id));
 		} catch (e) {
 			const cause = (e as { cause?: { constraint_name?: string } }).cause;
 			if (values.number !== undefined && cause?.constraint_name === 'patrol_comp_number') throw new PatrolNumberTaken(values.number);
 			throw e;
 		}
+		// Only now: the update may have waited for the patrol that had the number to be permanently deleted.
+		if (values.number !== undefined && (await isRetired(tx, competitionId, values.number))) throw new PatrolNumberTaken(values.number);
 	}
 	if (values.status && values.status !== cur.status)
-		await setPatrolStatus(tx, { competitionId, patrolId: id, from: cur.status, to: values.status, userId, feed: false });
+		await setPatrolStatus(tx, { competitionId, patrolId: id, from: cur.status, to: values.status, userId: by.userId, feed: false });
 	return true;
 }
 
@@ -189,8 +255,8 @@ function sameContact(
 }
 
 /** Saves the members and who of them leads the patrol, where `values` mentions it. Returns the patrol leader. */
-async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues) {
-	const ids = values.members && (await replaceMembers(tx, patrolId, values.members));
+async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues, by: RemovedBy) {
+	const ids = values.members && (await replaceMembers(tx, patrolId, values.members, by));
 	const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
 	const now = members.find((m) => m.isLeader);
 	let next = now;
@@ -200,33 +266,57 @@ async function saveMembers(tx: Tx, patrolId: string, values: PatrolValues) {
 	} else if (values.leaderName) next = memberNamed(values.leaderName, members) ?? now;
 	if (next?.id !== now?.id) {
 		// The old one first: a patrol has one at most.
-		if (now) await tx.update(schema.member).set({ isLeader: false }).where(eq(schema.member.id, now.id));
-		if (next) await tx.update(schema.member).set({ isLeader: true }).where(eq(schema.member.id, next.id));
+		if (now) await tx.update(schema.memberWithRemoved).set({ isLeader: false }).where(eq(schema.memberWithRemoved.id, now.id));
+		if (next) await tx.update(schema.memberWithRemoved).set({ isLeader: true }).where(eq(schema.memberWithRemoved.id, next.id));
 	}
 	return next;
 }
 
 /**
  * Makes `wanted` the patrol's members, and returns their ids in the same order. A member who remains
- * (`matchMembers`) keeps their row, and their kår when it isn't mentioned.
+ * (`matchMembers`) keeps their row, and their kår when it isn't mentioned. The others are removed, and
+ * somebody who was removed before and is wanted again (`wasRemoved`) gets their old row back.
  */
-async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[]): Promise<string[]> {
-	const stored = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
+async function replaceMembers(tx: Tx, patrolId: string, wanted: MemberValues[], by: RemovedBy): Promise<string[]> {
+	const all = await tx.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, patrolId));
+	const [stored, removed] = [all.filter((m) => !m.removedAt), all.filter((m) => m.removedAt)];
 	const matched = matchMembers(wanted, stored);
 	const kept = new Set(matched.map((m) => m.old?.id));
 	const gone = stored.filter((m) => !kept.has(m.id)).map((m) => m.id);
-	if (gone.length) await tx.delete(schema.member).where(inArray(schema.member.id, gone));
-	const added: (typeof schema.member.$inferInsert)[] = [];
+	if (gone.length)
+		await tx
+			.update(schema.memberWithRemoved)
+			.set({ ...removedNow(by), isLeader: false })
+			.where(inArray(schema.memberWithRemoved.id, gone));
+	const added: (typeof schema.memberWithRemoved.$inferInsert)[] = [];
 	const ids: string[] = [];
 	for (const [i, { old, firstName, lastName }] of matched.entries()) {
 		const { troopText } = wanted[i];
+		const back = old ? undefined : wasRemoved(wanted[i], removed);
+		if (back) {
+			removed.splice(removed.indexOf(back), 1);
+			ids.push(back.id);
+			await tx
+				.update(schema.memberWithRemoved)
+				.set({ firstName, lastName, troopText, ...NOT_REMOVED })
+				.where(eq(schema.memberWithRemoved.id, back.id));
+			continue;
+		}
 		ids.push(old?.id ?? randomUUID());
 		if (!old) added.push({ id: ids[i], patrolId, firstName, lastName, troopText });
 		else if (old.firstName !== firstName || old.lastName !== lastName || (troopText !== undefined && old.troopText !== troopText))
-			await tx.update(schema.member).set({ firstName, lastName, troopText }).where(eq(schema.member.id, old.id));
+			await tx.update(schema.memberWithRemoved).set({ firstName, lastName, troopText }).where(eq(schema.memberWithRemoved.id, old.id));
 	}
-	if (added.length) await tx.insert(schema.member).values(added);
+	if (added.length) await tx.insert(schema.memberWithRemoved).values(added);
 	return ids;
+}
+
+/** The removed member that a new one is: by id, or the only one with the name (and the kår, when it is mentioned). */
+function wasRemoved<M extends typeof schema.memberWithRemoved.$inferSelect>(wanted: MemberValues, removed: readonly M[]): M | undefined {
+	const byId = removed.find((m) => m.id === wanted.id);
+	if (byId) return byId;
+	const hits = removed.filter((m) => sameName(fullName(m), fullName(wanted)) && (wanted.troopText === undefined || sameName(m.troopText, wanted.troopText)));
+	return hits.length === 1 ? hits[0] : undefined;
 }
 
 /** The mentioned values as columns (undefined = left out of the statement). */
@@ -244,4 +334,201 @@ function columns(v: PatrolValues) {
 		contactMemberNo: contact(v.contactMemberNo),
 		paid: v.paid
 	};
+}
+
+// ---------- remove, restore, delete permanently ----------
+
+/** Locks the competition until the transaction ends. Null when it is archived: then nothing in it is removed, restored or deleted. */
+async function lockCompetition(tx: Tx, competitionId: string): Promise<CompRow | null> {
+	const comp = await lockForNewPatrols(tx, competitionId);
+	return comp && !comp.anonymisedAt ? comp : null;
+}
+
+/** Only keeps "Ta bort personuppgifter" out: it either comes before us, or waits. False when it has been run. */
+async function holdCompetition(tx: Tx, competitionId: string): Promise<boolean> {
+	const [comp] = await tx
+		.select({ anonymisedAt: schema.competition.anonymisedAt })
+		.from(schema.competition)
+		.where(eq(schema.competition.id, competitionId))
+		.for('key share');
+	return !!comp && !comp.anonymisedAt;
+}
+
+/** Locks the patrol and reads it, removed or not. */
+async function lockedPatrol(tx: Tx, competitionId: string, id: string) {
+	const [row] = await tx
+		.select()
+		.from(schema.patrolWithRemoved)
+		.where(and(eq(schema.patrolWithRemoved.id, id), eq(schema.patrolWithRemoved.competitionId, competitionId)))
+		.for('update');
+	return row;
+}
+
+/** Locks the member's patrol, and reads both. `gone` when the competition has no such member. */
+async function lockedMember(tx: Tx, competitionId: string, memberId: string) {
+	const find = async () => (await tx.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.id, memberId)))[0];
+	const found = await find();
+	const patrol = found && (await lockedPatrol(tx, competitionId, found.patrolId));
+	// Read again under the lock.
+	const member = patrol && (await find());
+	return member ? { member, patrol } : null;
+}
+
+/**
+ * Hides the patrol everywhere but keeps all of it, and tells phones. Its members are not marked themselves.
+ * `gone`: the competition has no such patrol, or is archived.
+ */
+export async function removePatrol(tx: Tx, competitionId: string, id: string, by: RemovedBy): Promise<'removed' | 'already' | 'gone'> {
+	if (!(await holdCompetition(tx, competitionId))) return 'gone';
+	const patrol = await lockedPatrol(tx, competitionId, id);
+	if (!patrol) return 'gone';
+	if (patrol.removedAt) return 'already';
+	await tx.update(schema.patrolWithRemoved).set(removedNow(by)).where(eq(schema.patrolWithRemoved.id, id));
+	await recordChange(tx, competitionId, 'patrol', id);
+	return 'removed';
+}
+
+/** Brings a removed patrol back as it was. `overFull`: the competition now has more patrols than its limit. */
+export async function restorePatrol(tx: Tx, competitionId: string, id: string): Promise<{ result: 'restored' | 'already' | 'gone'; overFull: boolean }> {
+	const comp = await lockCompetition(tx, competitionId);
+	const patrol = comp && (await lockedPatrol(tx, competitionId, id));
+	if (!patrol) return { result: 'gone', overFull: false };
+	if (!patrol.removedAt) return { result: 'already', overFull: false };
+	await tx.update(schema.patrolWithRemoved).set(NOT_REMOVED).where(eq(schema.patrolWithRemoved.id, id));
+	forgetConflictAcks(competitionId);
+	await recordChange(tx, competitionId, 'patrol', id);
+	const overFull = comp.maxPatrols !== null && takesSpot(patrol.status) && (await spotCount(competitionId, tx)) > comp.maxPatrols;
+	return { result: 'restored', overFull };
+}
+
+/**
+ * Brings a removed member back, never as patrol leader. `full`: the patrol has as many members as a
+ * registration may have. `gone`: also while the patrol itself is removed, which must be restored first.
+ */
+export async function restoreMember(tx: Tx, competitionId: string, memberId: string): Promise<'restored' | 'already' | 'full' | 'gone'> {
+	if (!(await holdCompetition(tx, competitionId))) return 'gone';
+	const at = await lockedMember(tx, competitionId, memberId);
+	if (!at || at.patrol.removedAt) return 'gone';
+	if (!at.member.removedAt) return 'already';
+	const present = await tx.select({ id: schema.member.id }).from(schema.member).where(eq(schema.member.patrolId, at.patrol.id));
+	if (present.length >= MAX_MEMBERS) return 'full';
+	await tx.update(schema.memberWithRemoved).set(NOT_REMOVED).where(eq(schema.memberWithRemoved.id, memberId));
+	await recordChange(tx, competitionId, 'patrol', at.patrol.id);
+	return 'restored';
+}
+
+/** `present`: it is not removed, and only what is removed can be deleted. */
+export type DeletedForever = 'deleted' | 'present' | 'gone';
+
+/**
+ * Deletes a removed patrol for good, with everything about it, also what phones sent (their comments are in
+ * the command log). Only its number stays, so that nobody else gets it. Owners only: the caller checks that.
+ */
+export async function deletePatrolForever(tx: Tx, competitionId: string, id: string, by: Actor): Promise<DeletedForever> {
+	const comp = await lockCompetition(tx, competitionId);
+	const patrol = comp && (await lockedPatrol(tx, competitionId, id));
+	if (!patrol) return 'gone';
+	if (!patrol.removedAt) return 'present';
+	const members = await tx.$count(schema.memberWithRemoved, eq(schema.memberWithRemoved.patrolId, id));
+	const scores = await tx.$count(schema.score, eq(schema.score.patrolId, id));
+	const reports = await tx.$count(schema.report, eq(schema.report.patrolId, id));
+	await tx.insert(schema.retiredPatrolNumber).values({ competitionId, number: patrol.number }).onConflictDoNothing();
+	await tx
+		.update(schema.command)
+		.set({ payload: {}, resultDetail: null })
+		.where(and(eq(schema.command.competitionId, competitionId), sql`${schema.command.payload}->'payload'->>'patrolId' = ${id}`));
+	await tx.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id));
+	await writeAudit(tx, by, {
+		action: 'patrol.delete_forever',
+		targetType: 'competition',
+		targetId: competitionId,
+		competitionId,
+		details: { patrolId: id, members, scores, reports }
+	});
+	return 'deleted';
+}
+
+/** Deletes a member for good, who is removed or whose patrol is. Owners only: the caller checks that. */
+export async function deleteMemberForever(tx: Tx, competitionId: string, memberId: string, by: Actor): Promise<DeletedForever> {
+	if (!(await holdCompetition(tx, competitionId))) return 'gone';
+	const at = await lockedMember(tx, competitionId, memberId);
+	if (!at) return 'gone';
+	if (!at.member.removedAt && !at.patrol.removedAt) return 'present';
+	await tx.delete(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.id, memberId));
+	await writeAudit(tx, by, {
+		action: 'patrol.delete_member',
+		targetType: 'competition',
+		targetId: competitionId,
+		competitionId,
+		details: { patrolId: at.patrol.id, memberId }
+	});
+	return 'deleted';
+}
+
+/**
+ * What is removed in a competition, latest first. `patrols` have all their members, those removed earlier
+ * marked by their own `removedAt`. `members` are the removed ones of patrols that are present.
+ */
+export async function removedIn(competitionId: string, q: Queryable = db) {
+	const p = schema.patrolWithRemoved;
+	const m = schema.memberWithRemoved;
+	const countOf = (t: typeof schema.score | typeof schema.report) => sql<number>`(select count(*)::int from ${t} where ${t.patrolId} = "patrol"."id")`;
+	const patrols = await q
+		.select({
+			id: p.id,
+			number: p.number,
+			name: p.name,
+			troop: p.troop,
+			trackId: p.trackId,
+			status: p.status,
+			contactMemberNo: p.contactMemberNo,
+			removedAt: sql<Date>`${p.removedAt}`.mapWith(p.removedAt),
+			removedBy: schema.appUser.name,
+			removedVia: p.removedVia,
+			scores: countOf(schema.score),
+			reports: countOf(schema.report)
+		})
+		.from(p)
+		.leftJoin(schema.appUser, eq(schema.appUser.id, p.removedBy))
+		.where(and(eq(p.competitionId, competitionId), isNotNull(p.removedAt)))
+		.orderBy(desc(p.removedAt), asc(p.number));
+	const members = await q
+		.select({
+			id: m.id,
+			patrolId: m.patrolId,
+			patrolNumber: p.number,
+			patrolName: p.name,
+			firstName: m.firstName,
+			lastName: m.lastName,
+			troopText: m.troopText,
+			isLeader: m.isLeader,
+			removedAt: m.removedAt,
+			removedBy: schema.appUser.name,
+			removedVia: m.removedVia,
+			patrolRemoved: sql<boolean>`${p.removedAt} is not null`
+		})
+		.from(m)
+		.innerJoin(p, eq(p.id, m.patrolId))
+		.leftJoin(schema.appUser, eq(schema.appUser.id, m.removedBy))
+		.where(and(eq(p.competitionId, competitionId), or(isNotNull(m.removedAt), isNotNull(p.removedAt))))
+		.orderBy(desc(m.removedAt), asc(m.lastName), asc(m.firstName));
+	const ofRemoved = Map.groupBy(
+		members.filter((x) => x.patrolRemoved),
+		(x) => x.patrolId
+	);
+	return {
+		patrols: patrols.map((x) => ({ ...x, members: ofRemoved.get(x.id) ?? [] })),
+		members: members.flatMap(({ patrolRemoved, removedAt, ...x }) => (patrolRemoved || !removedAt ? [] : [{ ...x, removedAt }]))
+	};
+}
+
+/** Changes whenever a patrol is removed or restored: for what is kept in memory and must not outlive that. */
+export async function removalMark(competitionId: string): Promise<string> {
+	const p = schema.patrolWithRemoved;
+	const rows = await db
+		.select({ id: p.id })
+		.from(p)
+		.where(and(eq(p.competitionId, competitionId), isNotNull(p.removedAt)))
+		.orderBy(asc(p.id));
+	return rows.map((r) => r.id).join();
 }

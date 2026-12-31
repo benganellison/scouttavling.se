@@ -1,15 +1,33 @@
 import { fail } from '@sveltejs/kit';
+import { takesSpot } from '@scouttavling/domain';
 import { count, eq, inArray } from 'drizzle-orm';
-import { requireCompetition } from '#lib/server/auth.ts';
-import { db, schema } from '#lib/server/db/index.ts';
-import { lockForNewPatrols, savePatrols } from '#lib/server/patrols.ts';
+import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
+import { db, schema, type Tx } from '#lib/server/db/index.ts';
+import { PatrolGone, lockForNewPatrols, removedIn, savePatrols, spotCount } from '#lib/server/patrols.ts';
 import { loadPatrols, loadTracks } from '#lib/server/prep.ts';
-import { matchAll, parseImportPayload } from './validate.ts';
+import { matchRows, parseImportPayload, stillAsReviewed } from './validate.ts';
 import { tracksOf } from '#lib/server/queries.ts';
 
+const MAY_IMPORT: CompetitionRole[] = ['owner', 'organiser'];
+/** What was reviewed can't be done any more. The page then reads the patrols again (`changed`). */
+const changed = () =>
+	fail(409, { changed: true, message: 'Patrullerna har ändrats sedan du granskade filen. Ingenting har importerats. Granska raderna igen.' });
+
+/** Removed patrols, latest first, with only what finds them and tells them apart. */
+const removedPatrols = async (competitionId: string) =>
+	(await removedIn(competitionId)).patrols.map((p) => ({
+		id: p.id,
+		number: p.number,
+		name: p.name,
+		troop: p.troop,
+		contactMemberNo: p.contactMemberNo,
+		takesSpot: takesSpot(p.status)
+	}));
+
 export async function load(event) {
-	const { comp } = await requireCompetition(event, event.params.slug);
-	const [tracks, patrols, members] = await Promise.all([
+	const { comp, roles } = await requireCompetition(event, event.params.slug);
+	const mayImport = roles.some((r) => MAY_IMPORT.includes(r));
+	const [tracks, patrols, members, removed, taken] = await Promise.all([
 		loadTracks(comp.id),
 		loadPatrols(comp.id),
 		db
@@ -22,7 +40,9 @@ export async function load(event) {
 			})
 			.from(schema.member)
 			.innerJoin(schema.patrol, eq(schema.patrol.id, schema.member.patrolId))
-			.where(eq(schema.patrol.competitionId, comp.id))
+			.where(eq(schema.patrol.competitionId, comp.id)),
+		mayImport ? removedPatrols(comp.id) : [],
+		spotCount(comp.id)
 	]);
 	const membersOf = Map.groupBy(members, (m) => m.patrolId);
 	return {
@@ -36,13 +56,15 @@ export async function load(event) {
 			contactMemberNo: p.contactMemberNo,
 			contactIsLeader: p.contactIsLeader,
 			members: (membersOf.get(p.id) ?? []).map(({ patrolId: _, ...m }) => m)
-		}))
+		})),
+		removed,
+		spots: { max: comp.maxPatrols, taken }
 	};
 }
 
 export const actions = {
 	commit: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { comp, user } = await requireCompetition(event, event.params.slug, MAY_IMPORT);
 		const form = await event.request.formData();
 		const keys = [...form.keys()];
 		if (keys.some((k) => k !== 'payload')) return fail(400, { message: 'Okända fält i importen' });
@@ -50,49 +72,74 @@ export const actions = {
 		if (!parsed.ok) return fail(400, { message: parsed.message });
 		const { rows, createTracks } = parsed.payload;
 
-		const result = await db.transaction(async (tx) => {
+		const commit = async (tx: Tx) => {
 			// Before looking at what exists: the same file imported twice at once must not make every patrol twice.
-			await lockForNewPatrols(tx, comp.id);
+			// Restoring and permanent deletion wait for it too.
+			const { maxPatrols, anonymisedAt } = await lockForNewPatrols(tx, comp.id);
+			if (anonymisedAt) return null;
+			const existing = await tx
+				.select({ id: schema.patrol.id, name: schema.patrol.name, troop: schema.patrol.troop, contactMemberNo: schema.patrol.contactMemberNo })
+				.from(schema.patrol)
+				.where(eq(schema.patrol.competitionId, comp.id));
+			// Only patrols that existed before this import, each matched at most once (matchRows): a file
+			// with two "Vargarna" must not turn into one patrol overwritten by the second row.
+			const removed = (await removedIn(comp.id, tx)).patrols;
+			const matches = matchRows(rows, existing, removed);
+			if (!rows.every((r, i) => stillAsReviewed(r, matches[i]))) return null;
+			const saved = rows.flatMap((row, i) => (row.action === 'skip' ? [] : [{ row, match: matches[i] }]));
+
 			const tracks = await tracksOf(comp.id, tx);
 			const byName = new Map(tracks.map((t) => [t.name.toLowerCase(), t.id]));
 			let sort = Math.max(0, ...tracks.map((t) => t.sort));
-			const wanted = new Set(rows.map((r) => r.trackText.toLowerCase()));
+			const wanted = new Set(saved.map(({ row }) => row.trackText.toLowerCase()));
 			for (const name of new Set(createTracks)) {
 				if (byName.has(name.toLowerCase()) || !wanted.has(name.toLowerCase())) continue;
 				const [t] = await tx.insert(schema.track).values({ competitionId: comp.id, name, sort: ++sort }).returning();
 				byName.set(name.toLowerCase(), t.id);
 			}
 
-			const existing = await tx
-				.select({ id: schema.patrol.id, name: schema.patrol.name, troop: schema.patrol.troop, contactMemberNo: schema.patrol.contactMemberNo })
-				.from(schema.patrol)
-				.where(eq(schema.patrol.competitionId, comp.id));
-			// Only patrols that existed before this import, each matched at most once (matchAll): a file
-			// with two "Vargarna" must not turn into one patrol overwritten by the second row.
-			const hits = matchAll(rows, existing);
-			const ids = await savePatrols(
-				tx,
-				comp.id,
-				rows.map((r, i) => {
-					const { patrolName, trackText, paid, members, ...rest } = r;
-					// An update never erases what the file does not say: without a column the field is absent
-					// (null for "Betald"), and an empty or unknown class keeps the patrol's class.
-					// No members in the row keeps the patrol's too (pages opened before an update can still send an empty list).
-					const values = {
-						...rest,
-						name: patrolName,
-						trackId: byName.get(trackText.toLowerCase()),
-						paid: paid ?? undefined,
-						members: members?.length ? members : undefined
-					};
-					return { id: hits[i]?.id ?? null, values };
-				})
-			);
-			const updated = hits.filter(Boolean).length;
-			const linked = rows.filter((r) => r.contactMemberNo).length;
+			const ids = saved.length
+				? await savePatrols(
+						tx,
+						comp.id,
+						saved.map(({ row, match }) => {
+							const { patrolName, trackText, paid, members, action: _, patrolId: __, ...rest } = row;
+							// An update never erases what the file does not say: without a column the field is absent
+							// (null for "Betald"), and an empty or unknown class keeps the patrol's class.
+							// No members in the row, or an empty list, keeps the patrol's too.
+							const values = {
+								...rest,
+								name: patrolName,
+								trackId: byName.get(trackText.toLowerCase()),
+								paid: paid ?? undefined,
+								members: members?.length ? members : undefined
+							};
+							return match.removed ? { id: match.removed.id, restore: true, values } : { id: match.present?.id ?? null, values };
+						}),
+						{ via: 'import', userId: user.id }
+					)
+				: [];
+			const updated = saved.filter(({ match }) => match.present).length;
+			const back = saved.flatMap(({ match }) => match.removed ?? []);
 			const [members] = await tx.select({ n: count() }).from(schema.member).where(inArray(schema.member.patrolId, ids));
-			return { imported: ids.length, created: ids.length - updated, updated, linked, members: members.n };
-		});
-		return { done: result };
+			return {
+				imported: ids.length,
+				created: ids.length - updated - back.length,
+				updated,
+				restored: back.length,
+				skipped: rows.length - saved.length,
+				linked: saved.filter(({ row }) => row.contactMemberNo).length,
+				members: members.n,
+				overFull: maxPatrols !== null && back.some((p) => takesSpot(p.status)) && (await spotCount(comp.id, tx)) > maxPatrols
+			};
+		};
+		try {
+			const done = await db.transaction(commit);
+			return done ? { done } : changed();
+		} catch (e) {
+			// Removing doesn't wait for the lock above: a patrol can go between the matching and the saving.
+			if (e instanceof PatrolGone) return changed();
+			throw e;
+		}
 	}
 };

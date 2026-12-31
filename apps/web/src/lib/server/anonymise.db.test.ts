@@ -87,7 +87,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			.values(stations.map((s) => ({ stationId: s.id, sort: 1, name: s.name, mode: 'RANGE' as const, min: 0, max: 20 })))
 			.returning();
 		const patrols = await db
-			.insert(schema.patrol)
+			.insert(schema.patrolWithRemoved)
 			.values(
 				[1, 2, 3, 4, 5, 6].map((n) => ({
 					competitionId: comp.id,
@@ -108,8 +108,10 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 				}))
 			)
 			.returning();
-		await db.insert(schema.member).values(patrols.flatMap((p) => [{ patrolId: p.id, firstName: 'Scout', lastName: 'Påhittad', troopText: 'Testkåren' }]));
-		await db.insert(schema.member).values({ patrolId: patrols[1].id, firstName: 'Ledande', lastName: 'Påhittad', isLeader: true });
+		await db
+			.insert(schema.memberWithRemoved)
+			.values(patrols.flatMap((p) => [{ patrolId: p.id, firstName: 'Scout', lastName: 'Påhittad', troopText: 'Testkåren' }]));
+		await db.insert(schema.memberWithRemoved).values({ patrolId: patrols[1].id, firstName: 'Ledande', lastName: 'Påhittad', isLeader: true });
 		const [invite] = await db
 			.insert(schema.invite)
 			.values({ competitionId: comp.id, role: 'station_volunteer', stationId: stations[0].id, secretHash: sha(slug) })
@@ -399,7 +401,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: owner.id, role: 'owner' });
 		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 1, name: 'Knopar' }).returning();
 		const [item] = await db.insert(schema.scoreItem).values({ stationId: station.id, sort: 1, name: 'Råbandsknop', mode: 'RANGE' }).returning();
-		const [patrol] = await db.insert(schema.patrol).values({ competitionId: comp.id, number: 101, name: 'Lommarna' }).returning();
+		const [patrol] = await db.insert(schema.patrolWithRemoved).values({ competitionId: comp.id, number: 101, name: 'Lommarna' }).returning();
 		const [score] = await db
 			.insert(schema.score)
 			.values({ competitionId: comp.id, patrolId: patrol.id, itemId: item.id, points: 7, raw: { value: 7, style: null }, origin: 'admin' })
@@ -432,41 +434,62 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	/** What the spec says the check covers: how to add it, how many patrols it counts for, and what the export then says. */
 	const ITEMS: Record<string, { add: (b: Bare) => Promise<unknown>; patrols?: number; exported: unknown }> = {
 		"a contact's name": {
-			add: (b) => db.update(schema.patrol).set({ contactName: 'Förälder Påhittad' }).where(eq(schema.patrol.id, b.patrol.id)),
+			add: (b) => db.update(schema.patrolWithRemoved).set({ contactName: 'Förälder Påhittad' }).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: { patrols: [{ number: 101, contact: { name: 'Förälder Påhittad' } }] }
 		},
 		"a contact's member number": {
-			add: (b) => db.update(schema.patrol).set({ contactMemberNo: '4711' }).where(eq(schema.patrol.id, b.patrol.id)),
+			add: (b) => db.update(schema.patrolWithRemoved).set({ contactMemberNo: '4711' }).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: { patrols: [{ contact: { memberNo: '4711' } }] }
 		},
 		'an encrypted follow link': {
 			add: (b) =>
 				db
-					.update(schema.patrol)
+					.update(schema.patrolWithRemoved)
 					.set({ followTokenEnc: `enc-${b.mark}` })
-					.where(eq(schema.patrol.id, b.patrol.id)),
+					.where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: {}
 		},
 		'a member': {
-			add: (b) => db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad' }),
+			add: (b) => db.insert(schema.memberWithRemoved).values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad' }),
 			patrols: 1,
 			exported: { patrols: [{ members: [{ firstName: 'Scout', lastName: 'Påhittad', troop: '' }] }] }
 		},
 		'a patrol leader who is the contact': {
 			add: async (b) => {
-				await db.insert(schema.member).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
-				await db.update(schema.patrol).set({ contactIsLeader: true }).where(eq(schema.patrol.id, b.patrol.id));
+				await db.insert(schema.memberWithRemoved).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
+				await db.update(schema.patrolWithRemoved).set({ contactIsLeader: true }).where(eq(schema.patrolWithRemoved.id, b.patrol.id));
 			},
 			patrols: 1,
 			exported: { patrols: [{ contact: { name: 'Alva Påhittad', isPatrolLeader: true }, members: [{ firstName: 'Alva', patrolLeader: true }] }] }
 		},
 		'that the contact is the patrol leader': {
-			add: (b) => db.update(schema.patrol).set({ contactIsLeader: true }).where(eq(schema.patrol.id, b.patrol.id)),
+			add: (b) => db.update(schema.patrolWithRemoved).set({ contactIsLeader: true }).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
 			patrols: 1,
 			exported: { patrols: [{ contact: { name: null, isPatrolLeader: true } }] }
+		},
+		'a removed member': {
+			add: (b) =>
+				db
+					.insert(schema.memberWithRemoved)
+					.values({ patrolId: b.patrol.id, firstName: 'Scout', lastName: 'Påhittad', removedAt: new Date(), removedBy: b.helper.id, removedVia: 'organiser' }),
+			patrols: 1,
+			exported: { patrols: [{ members: [{ firstName: 'Scout', removed: { by: 'Hjälpare Påhittad', via: 'organiser' } }] }] }
+		},
+		'the contact, members and links of a removed patrol': {
+			add: async (b) => {
+				await db.insert(schema.memberWithRemoved).values({ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad', isLeader: true });
+				await db
+					.update(schema.patrolWithRemoved)
+					.set({ contactIsLeader: true, contactPhone: '070-3', manageTokenHash: `hash-${b.mark}`, removedAt: new Date(), removedVia: 'organiser' })
+					.where(eq(schema.patrolWithRemoved.id, b.patrol.id));
+			},
+			patrols: 1,
+			exported: {
+				patrols: [{ number: 101, contact: { name: 'Alva Påhittad', phone: '070-3' }, members: [{ firstName: 'Alva' }], removed: { via: 'organiser' } }]
+			}
 		},
 		"a volunteer's phone": { add: device, exported: { volunteers: [{ name: 'Volontär Påhittad', stations: ['Knopar'], stationLead: false }] } },
 		"a volunteer's report with a comment": {
@@ -595,6 +618,31 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		await anonymiseCompetition(b.comp.id, b.actor);
 		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
 		expect(await overdue(b.comp.slug)).toBeUndefined();
+	});
+
+	it('leaves no member, and an archived link, of a removed patrol, and nobody who touched it', async () => {
+		const b = await bare();
+		const token = randomBytes(16).toString('base64url');
+		await db.insert(schema.memberWithRemoved).values([
+			{ patrolId: b.patrol.id, firstName: 'Alva', lastName: 'Påhittad' },
+			{ patrolId: b.patrol.id, firstName: 'Bo', lastName: 'Påhittad', removedAt: new Date(), removedVia: 'import' }
+		]);
+		await db.insert(schema.statusEvent).values({ patrolId: b.patrol.id, status: 'active', userId: b.helper.id });
+		await db.update(schema.score).set({ note: 'Alva grät', userId: b.helper.id }).where(eq(schema.score.id, b.score.id));
+		await db
+			.update(schema.patrolWithRemoved)
+			.set({ manageTokenHash: sha(token), removedAt: new Date(), removedBy: b.helper.id, removedVia: 'organiser' })
+			.where(eq(schema.patrolWithRemoved.id, b.patrol.id));
+
+		await anonymiseCompetition(b.comp.id, b.actor);
+		expect(await db.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, b.patrol.id))).toEqual([]);
+		expect(await archivedLinkTarget(token)).toBe(`/arkiverad/${b.comp.slug}`);
+		const about = [
+			await db.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, b.patrol.id)),
+			await db.select().from(schema.statusEvent).where(eq(schema.statusEvent.patrolId, b.patrol.id)),
+			await db.select().from(schema.score).where(eq(schema.score.patrolId, b.patrol.id))
+		];
+		expect(JSON.stringify(about)).not.toMatch(new RegExp(`grät|${b.helper.id}|${sha(token)}`));
 	});
 
 	it('does not count the owners, and exports them all the same', async () => {
