@@ -32,7 +32,7 @@ Patrols can be imported from a spreadsheet. It is read in the browser, and every
 
 A patrol or scout that is removed by mistake can be restored, with its scores and reports. "Ångra" is offered right after the removal, and later everything is on the page Borttagna. A volunteer who reports a removed patrol is told, and the report counts if the patrol is restored.
 
-VIDEO-LINK-REMOVED-PATROLS
+https://github.com/user-attachments/assets/e20e1b47-6694-4d79-bffd-c7af78870f74
 
 The contact can remove a scout with the patrol's link, and an organiser can undo it. In an import, a row that matches a removed patrol asks whether to restore it or skip the row. Only owners can delete something permanently.
 
