@@ -5,7 +5,8 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildImport, guessColumns, parseCsv } from '@scouttavling/domain';
 import { databaseReady, databaseUrl } from '#lib/server/testing/dbTestEnv.ts';
-import { fieldsInFile, payloadRow } from './review.ts';
+import { fieldsInFile, leaderAfter, payloadRow } from './review.ts';
+import { matchAll } from './validate.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -18,7 +19,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 	const { asc, eq, inArray } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { loadPatrols } = await import('#lib/server/prep.ts');
-	const { actions } = await import('./+page.server.ts');
+	const { actions, load } = await import('./+page.server.ts');
 
 	const run = randomBytes(4).toString('hex');
 	const comps: string[] = [];
@@ -46,11 +47,14 @@ describe.skipIf(!ok)('import (database)', async () => {
 		if (userId) await db.delete(schema.appUser).where(eq(schema.appUser.id, userId));
 	});
 
-	/** Reads the CSV as the page does and commits it. */
-	async function importCsv(csv: string) {
+	/** The rows of a CSV, as the page sends them. */
+	function read(csv: string) {
 		const table = parseCsv(csv);
 		const columns = guessColumns(table);
-		const rows = buildImport(table, columns, ['Spårare']).rows.map((r) => payloadRow(r, fieldsInFile(columns)));
+		return buildImport(table, columns, ['Spårare']).rows.map((r) => payloadRow(r, fieldsInFile(columns)));
+	}
+	async function importCsv(csv: string) {
+		const rows = read(csv);
 		const url = `http://localhost/admin/${comp.slug}/import`;
 		const res = await actions.commit({
 			params: { slug: comp.slug },
@@ -170,6 +174,73 @@ describe.skipIf(!ok)('import (database)', async () => {
 			// The column alone is enough: the members are already here.
 			await importCsv('Patrullnamn;Kår;Patrulledare\nEkorrarna;Testkåren;Bo Påhittad');
 			expect((await loadPatrols(comp.id))[0]).toMatchObject({ leaderName: 'Bo Påhittad', contactName: 'Bo Påhittad' });
+		});
+	});
+
+	describe('the review step says what saving does', () => {
+		type Member = { firstName: string; lastName: string; troopText?: string; isLeader?: boolean };
+		const m = (firstName: string, lastName: string, more: Partial<Member> = {}): Member => ({ firstName, lastName, ...more });
+		const lead = { isLeader: true };
+		/** One patrol whose contact is its leader, if it has one; then what the review step says about the file, and the patrol afterwards. */
+		async function both(stored: Member[], csv: string) {
+			const [p] = await db
+				.insert(schema.patrol)
+				.values({ competitionId: comp.id, number: 101, name: 'Ekorrarna', troop: 'Testkåren', contactIsLeader: true, contactPhone: '070-123 45 67' })
+				.returning();
+			await db.insert(schema.member).values(stored.map((s) => ({ ...s, patrolId: p.id })));
+			const event = {
+				params: { slug: comp.slug },
+				request: new Request('http://localhost/'),
+				locals: { user: { id: userId, name: 'Ägare', siteAdmin: false } }
+			};
+			const page = await load(event as unknown as Parameters<typeof load>[0]);
+			const rows = read(csv);
+			const said = leaderAfter(rows[0], matchAll(rows, page.existing)[0]);
+			await importCsv(csv);
+			const [after] = await loadPatrols(comp.id);
+			return { said, after };
+		}
+		const file = (members: string, more: [string, string][] = []) =>
+			`${['Patrullnamn', 'Kår', 'Medlemmar', ...more.map(([h]) => h)].join(';')}\nEkorrarna;Testkåren;"${members}"${more.map(([, v]) => `;${v}`).join('')}`;
+
+		it('a name split in another way is the same member, and keeps the split it has', async () => {
+			const { said, after } = await both([m('Anna Maria', 'Ek', lead), m('Bo', 'Påhittad')], file('Anna Maria Ek\nBo Påhittad'));
+			expect(after).toMatchObject({ leaderName: 'Anna Maria Ek', contactName: 'Anna Maria Ek' });
+			expect(said).toMatchObject({ name: 'Anna Maria Ek', from: 'kept' });
+			const names = await db
+				.select({ first: schema.member.firstName, last: schema.member.lastName })
+				.from(schema.member)
+				.where(eq(schema.member.patrolId, after.id));
+			expect(names).toContainEqual({ first: 'Anna Maria', last: 'Ek' });
+			expect(names).toHaveLength(2);
+		});
+
+		const cases: [string, Member[], string][] = [
+			['the same members', [m('Alva', 'Ek', lead), m('Bo', 'Ek')], file('Bo Ek\nAlva Ek')],
+			['other case and spaces', [m('Alva', 'Ek', lead)], file('ALVA  ek')],
+			['another split', [m('Anna Maria', 'Ek', lead)], file('Anna Maria Ek')],
+			['two splits of one name', [m('Anna', 'Maria Ek'), m('Anna Maria', 'Ek', lead)], file('Anna Maria Ek')],
+			['the leader is gone', [m('Alva', 'Ek', lead), m('Bo', 'Ek')], file('Bo Ek')],
+			['the leader is gone, and the file names a contact', [m('Alva', 'Ek', lead)], file('Bo Ek', [['Kontaktperson', 'Kim Testsson']])],
+			['the leader is gone, and the contact cell is empty', [m('Alva', 'Ek', lead)], file('Bo Ek', [['Kontaktperson', '']])],
+			['the file names another leader', [m('Alva', 'Ek', lead), m('Bo', 'Ek')], file('Alva Ek\nBo Ek', [['Patrulledare', 'Bo Ek']])],
+			[
+				'the file names a leader split in another way',
+				[m('Alva', 'Ek', lead), m('Anna Maria', 'Ek')],
+				file('Alva Ek\nAnna Maria Ek', [['Patrulledare', 'Anna Maria Ek']])
+			],
+			['the file names nobody in the patrol', [m('Alva', 'Ek', lead)], file('Alva Ek', [['Patrulledare', 'Okänd Person']])],
+			['two with one name, one in the file', [m('Bo', 'Ek'), m('Bo', 'Ek', lead)], file('Bo Ek')],
+			[
+				'two with one name, told apart by kår',
+				[m('Bo', 'Ek', { troopText: 'Testkåren' }), m('Bo', 'Ek', { troopText: 'Annankåren', ...lead })],
+				file('Bo Ek, Testkåren')
+			],
+			['a contact who leads, without a leader', [m('Alva', 'Ek')], file('Alva Ek')]
+		];
+		it.each(cases)('%s', async (_, stored, csv) => {
+			const { said, after } = await both(stored, csv);
+			expect({ leader: said.name, contact: said.contactName }).toEqual({ leader: after.leaderName, contact: after.contactName });
 		});
 	});
 

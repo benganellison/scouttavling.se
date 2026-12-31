@@ -227,6 +227,14 @@ test('import: the review step says who leads, when the column is missing and whe
 	await expect(notice).toContainText('1 patrull importeras utan patrulledare');
 	await expect(row(a)).toContainText('Bo Påhittad (behålls)');
 	await commit();
+
+	// The contact is the leader, and the file's members don't have them.
+	await sql`update patrol set contact_is_leader = true, contact_name = null where name = ${a}`;
+	await review('Patrullnamn;Kår;Medlemmar', [`${a};Testkåren;"Alva Påhittad"`, `${b};Testkåren;"Cleo Påhittad"`]);
+	await expect(notice).toContainText(`Dagens patrulledare finns inte med i filens medlemslista: ${a}.`);
+	await expect(hq.getByTestId('import-contact-gone')).toContainText(`Kontaktpersonens namn försvinner för ${a}`);
+	await expect(row(a).getByText('Saknas')).toHaveCount(2); // leader and contact
+	await hq.screenshot({ path: 'e2e/screenshots/leader-import-contact.png', fullPage: true });
 	const leaders =
 		await sql`select p.name, m.first_name from patrol p left join member m on m.patrol_id = p.id and m.is_leader where p.name in ${sql(IMPORTED)} order by p.name desc`;
 	expect(leaders.map((l) => [l.name, l.first_name])).toEqual([

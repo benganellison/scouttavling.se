@@ -1,6 +1,6 @@
 /** The import's review step in the browser: what is sent for a reviewed row, and what will come of it. Pure, no DB. */
 import type { ColumnGuess, ImportRow, TargetField } from '@scouttavling/domain';
-import { fullName, memberNamed, sameName } from '#lib/patrolLeader.ts';
+import { fullName, matchMembers, memberNamed, sameName } from '#lib/patrolLeader.ts';
 import type { ImportRowInput } from './validate.ts';
 
 const PHONE_OK = /^[\d +()-]*$/;
@@ -32,7 +32,7 @@ export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): Impo
 	};
 }
 
-type Name = { firstName: string; lastName: string };
+type Member = { firstName: string; lastName: string; troopText: string };
 export interface LeaderAfter {
 	/** Null: the patrol will have no patrol leader. */
 	name: string | null;
@@ -41,18 +41,25 @@ export interface LeaderAfter {
 	unmatched?: string;
 	/** The one who leads today, when the file's members don't have them. */
 	gone?: string;
+	/** Only when the contact is the patrol leader today: the contact's name afterwards. */
+	contactName?: string | null;
 }
 
-/** For the review step: who leads the patrol after the import. The same outcome as saving it (`leaderName` in patrols.ts). */
+/** For the review step: who leads the patrol after the import, by the same rules as saving it (`saveMembers` in patrols.ts). */
 export function leaderAfter(
-	row: { leaderName?: string; members?: readonly Name[] },
-	existing: { members: readonly Name[]; leaderName: string | null } | null
+	row: { leaderName?: string; members?: readonly Member[]; contactName?: string },
+	existing: { members: readonly (Member & { isLeader: boolean })[]; contactIsLeader: boolean } | null
 ): LeaderAfter {
-	const members = row.members ?? existing?.members ?? [];
+	const stored = existing?.members ?? [];
+	const members = row.members ? matchMembers(row.members, stored).map(({ old, ...name }) => ({ ...name, isLeader: old?.isLeader ?? false })) : stored;
 	const named = memberNamed(row.leaderName ?? '', members);
-	if (named) return { name: fullName(named), from: 'file' };
-	const unmatched = row.leaderName ? { unmatched: row.leaderName } : {};
-	const now = existing?.leaderName;
-	if (!now) return { name: null, ...unmatched };
-	return members.some((m) => sameName(fullName(m), now)) ? { name: now, from: 'kept', ...unmatched } : { name: null, gone: now, ...unmatched };
+	const next = named ?? members.find((m) => m.isLeader);
+	const before = stored.find((m) => m.isLeader);
+	const name = next ? fullName(next) : null;
+	const res: LeaderAfter = { name };
+	if (next) res.from = named ? 'file' : 'kept';
+	else if (before) res.gone = fullName(before);
+	if (row.leaderName && !named) res.unmatched = row.leaderName;
+	if (existing?.contactIsLeader) res.contactName = row.contactName && !(name && sameName(row.contactName, name)) ? row.contactName : name;
+	return res;
 }

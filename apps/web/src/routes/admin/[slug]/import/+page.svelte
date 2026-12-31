@@ -131,21 +131,13 @@
 	const matchStatus = (r: { _i: number }) => (matches.get(r._i) ? 'update' : 'new');
 
 	/** Who will be patrol leader, row by row. A patrol is imported without one too. */
-	const leaders = $derived(
-		new Map(
-			importable.map((r) => [
-				r._i,
-				leaderAfter(
-					{ leaderName: inFile.has('leaderName') ? r.leaderName : undefined, members: inFile.has('members') ? r.members : undefined },
-					matches.get(r._i) ?? null
-				)
-			])
-		)
-	);
+	const leaders = $derived(new Map(importable.map((r) => [r._i, leaderAfter(payloadRow(r, inFile), matches.get(r._i) ?? null)])));
 	const named = (pick: (l: ReturnType<typeof leaderAfter>) => unknown) => importable.filter((r) => pick(leaders.get(r._i)!)).map((r) => r.patrolName.trim());
 	const withoutLeader = $derived(named((l) => !l.name));
 	const leaderNoMatch = $derived(named((l) => l.unmatched));
 	const leaderGone = $derived(named((l) => l.gone));
+	/** The contact was the patrol leader, and nobody else takes over. */
+	const contactGone = $derived(named((l) => l.contactName === null && l.gone));
 	const listed = (names: string[]) => new Intl.ListFormat('sv').format(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
 
 	type RowStatus = { label: string; cls: string };
@@ -547,6 +539,11 @@
 							<strong>Alla patruller får inte någon patrulledare</strong>
 						{/if}
 						{#if leaderGone.length}<span class="muted">Dagens patrulledare finns inte med i filens medlemslista: {listed(leaderGone)}.</span>{/if}
+						{#if contactGone.length}
+							<span data-testid="import-contact-gone">
+								Patrulledaren var också kontaktperson. Kontaktpersonens namn försvinner för {listed(contactGone)}: skriv ett nytt under Patruller.
+							</span>
+						{/if}
 						<span class="muted">
 							{#if withoutLeader.length}
 								{withoutLeader.length}
@@ -585,7 +582,12 @@
 									<td class="strong">{r.patrolName || '—'}</td>
 									<td class:bad={r._unknown}>{r.trackText || (update ? 'Behålls' : '—')}</td>
 									<td>{update && !inFile.has('troop') ? 'Behålls' : r.troop}</td>
-									<td>{update && (!inFile.has('contactName') || (!r.contactName && matches.get(r._i)?.contactIsLeader)) ? 'Behålls' : r.contactName}</td>
+									<td
+										>{#if leader?.contactName === null}<span class="muted">Saknas</span>{:else if leader?.contactName}{leader.contactName}{:else}{update &&
+											!inFile.has('contactName')
+												? 'Behålls'
+												: r.contactName}{/if}</td
+									>
 									<td class="num">{update && !inFile.has('members') ? 'Behålls' : r.members.length}</td>
 									<td
 										>{#if leader?.name}{leader.name}{leader.from === 'kept' ? ' (behålls)' : ''}{:else}<span class="muted">Saknas</span>{/if}</td
