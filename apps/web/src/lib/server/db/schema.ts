@@ -38,7 +38,7 @@ export const competitionRole = pgEnum('competition_role', ['owner', 'organiser',
 /**
  * The two sides of a score_conflict, as written by scores.ts (conflict) and field.ts (quarantine).
  * Every key is optional: a quarantined command may have no score yet, and "Ta bort personuppgifter"
- * strips the keys that identify a person (anonymise.ts, CONFLICT_PERSONAL_KEYS).
+ * strips the keys that identify a person (personalData.ts, CONFLICT_PERSONAL_KEYS).
  */
 export interface ConflictExisting {
 	points?: number;

@@ -5,6 +5,7 @@ import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { recordChange } from '#lib/server/changes.ts';
 import { personalDataLeft } from '#lib/server/anonymise.ts';
+import type { PersonalDataLeft } from '#lib/server/personalData.ts';
 import { editionYearOf, stripYear } from '#lib/server/series.ts';
 import { stationsOf } from '#lib/server/queries.ts';
 
@@ -46,7 +47,7 @@ export async function load(event) {
 
 	// After the competition: the personal-data reminder and "Skapa <serie> <år+1>".
 	// Only owners may remove personal data; organisers see who to ask instead.
-	let after: { personalLeft: number; nextName: string; nextExists: string | null; isOwner: boolean; ownerNames: string[] } | null = null;
+	let after: { personalLeft: PersonalDataLeft; nextName: string; nextExists: string | null; isOwner: boolean; ownerNames: string[] } | null = null;
 	if (comp.status === 'closed') {
 		const year = editionYearOf(comp) + 1;
 		const series = comp.seriesId ? (await db.select().from(schema.series).where(eq(schema.series.id, comp.seriesId)).limit(1))[0] : null;
@@ -69,7 +70,7 @@ export async function load(event) {
 						.orderBy(asc(schema.appUser.name))
 				).map((o) => o.name);
 		after = {
-			personalLeft: comp.anonymisedAt ? 0 : await personalDataLeft(cid),
+			personalLeft: comp.anonymisedAt ? { patrols: 0, other: false } : await personalDataLeft(cid),
 			nextName: `${series?.name ?? stripYear(comp.name)} ${year}`,
 			nextExists: next?.slug ?? null,
 			isOwner,

@@ -29,7 +29,9 @@
 					<a class="card hit" href="/site-admin/c/{c.slug}" data-testid="overdue-{c.slug}">
 						<div class="top"><strong class="name">{c.name}</strong><StatusPill status={c.status as 'draft' | 'live' | 'closed'} /></div>
 						<span class="muted small"
-							>Slutade {when(c.endDate)} · {c.patrols} {c.patrols === 1 ? 'patrull' : 'patruller'} med personuppgifter · ägare {c.owners ?? 'saknas'}</span
+							>Slutade {when(c.endDate)} · {c.patrols
+								? `${c.patrols} ${c.patrols === 1 ? 'patrull' : 'patruller'} med personuppgifter`
+								: 'personuppgifter om funktionärer eller arrangörer'} · ägare {c.owners ?? 'saknas'}</span
 						>
 					</a>
 				</li>

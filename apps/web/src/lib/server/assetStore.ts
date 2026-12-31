@@ -147,8 +147,3 @@ export async function copyAssets(q: Q, from: AssetOwner, to: AssetOwner): Promis
 		});
 	}
 }
-
-/** Forgets who uploaded the owner's images (used by "Ta bort personuppgifter"). */
-export async function clearUploader(q: Q, owner: AssetOwner): Promise<void> {
-	await q.update(schema.asset).set({ uploadedBy: null }).where(ownerWhere(owner));
-}
