@@ -34,7 +34,8 @@ const VOLATILE = new Set([
 	'lastSeenAt',
 	'takenAt',
 	'nextNumber',
-	'lastActivity'
+	'lastActivity',
+	'printedAt'
 ]);
 
 type Read = () => Promise<unknown>;
