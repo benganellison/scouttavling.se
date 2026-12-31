@@ -80,6 +80,7 @@
 		skipped: number;
 		linked: number;
 		members: number;
+		membersRemoved: number;
 		overFull: boolean;
 	} | null>(null);
 
@@ -711,6 +712,14 @@
 				{#if done.skipped}{done.skipped} {done.skipped === 1 ? 'rad' : 'rader'} hoppades över.{/if}
 				{#if done.linked}{done.linked} kontaktpersoner är kopplade till ScoutID via medlemsnummer.{/if}
 			</p>
+			{#if done.membersRemoved}
+				<p data-testid="import-members-removed">
+					{done.membersRemoved === 1
+						? '1 medlem som inte finns i filen är nu borttagen'
+						: `${done.membersRemoved} medlemmar som inte finns i filen är nu borttagna`}. Blev det fel? Återställ under
+					<a href="{base_}/patrols/removed">Borttagna</a>.
+				</p>
+			{/if}
 			{#if done.overFull}<p data-testid="import-over-limit">Tävlingen har nu fler patruller än de {data.spots.max} den har plats för.</p>{/if}
 			<div class="row">
 				<a class="btn btn-accent" href="{base_}/distribution">Fördela startkontroller</a>
@@ -990,6 +999,10 @@
 		margin: 0;
 		color: var(--on-brand);
 		font-size: 16px;
+	}
+	.donebox p a {
+		color: inherit;
+		font-weight: 700;
 	}
 	.donebox .small {
 		font-size: 13px;

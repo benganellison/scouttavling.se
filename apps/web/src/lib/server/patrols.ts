@@ -174,10 +174,10 @@ export async function setStartStation(tx: Tx, competitionId: string, id: string,
 export type PatrolSave = { id: null; values: NewPatrol } | { id: string; restore?: boolean; values: PatrolValues };
 
 /**
- * Many patrols as one change (import): phones reload the list once. Returns the patrols' ids in the
- * same order; throws PatrolGone when a patrol to update is gone or removed.
+ * Many patrols as one change (import): phones reload the list once. Returns the patrols' ids in the same order,
+ * and how many members the save removed; throws PatrolGone when a patrol to update is gone or removed.
  */
-export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: RemovedBy): Promise<string[]> {
+export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: RemovedBy): Promise<{ ids: string[]; membersRemoved: number }> {
 	if (saves.some((s) => s.id === null || s.restore)) refuseIfArchived(await lockForNewPatrols(tx, competitionId));
 	else await holdForSaving(tx, competitionId);
 	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
@@ -195,14 +195,17 @@ export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSa
 			.update(schema.patrolWithRemoved)
 			.set(NOT_REMOVED)
 			.where(and(eq(schema.patrolWithRemoved.competitionId, competitionId), inArray(schema.patrolWithRemoved.id, back)));
+	const m = schema.member;
+	const before = known.length ? await tx.select({ id: m.id }).from(m).where(inArray(m.patrolId, known)) : [];
 	const ids: string[] = [];
 	for (const s of saves) {
 		if (s.id === null) ids.push((await insertPatrol(tx, competitionId, s.values, by)).id);
 		else if (await changePatrol(tx, competitionId, s.id, s.values, by)) ids.push(s.id);
 		else throw new PatrolGone(s.id);
 	}
+	const left = new Set(known.length ? (await tx.select({ id: m.id }).from(m).where(inArray(m.patrolId, known))).map((x) => x.id) : []);
 	await recordChange(tx, competitionId, 'patrol', null);
-	return ids;
+	return { ids, membersRemoved: before.filter((x) => !left.has(x.id)).length };
 }
 
 async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: RemovedBy) {

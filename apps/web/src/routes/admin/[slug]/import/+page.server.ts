@@ -99,7 +99,7 @@ export const actions = {
 				byName.set(name.toLowerCase(), t.id);
 			}
 
-			const ids = saved.length
+			const { ids, membersRemoved } = saved.length
 				? await savePatrols(
 						tx,
 						comp.id,
@@ -119,7 +119,7 @@ export const actions = {
 						}),
 						{ via: 'import', userId: user.id }
 					)
-				: [];
+				: { ids: [], membersRemoved: 0 };
 			const updated = saved.filter(({ match }) => match.present).length;
 			const back = saved.flatMap(({ match }) => match.removed ?? []);
 			const [members] = await tx.select({ n: count() }).from(schema.member).where(inArray(schema.member.patrolId, ids));
@@ -131,6 +131,7 @@ export const actions = {
 				skipped: rows.length - saved.length,
 				linked: saved.filter(({ row }) => row.contactMemberNo).length,
 				members: members.n,
+				membersRemoved,
 				overFull: maxPatrols !== null && back.some((p) => takesSpot(p.status)) && (await spotCount(comp.id, tx)) > maxPatrols
 			};
 		};

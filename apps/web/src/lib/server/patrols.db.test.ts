@@ -493,7 +493,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 	describe('several patrols in one save', () => {
 		it('creates and updates them, and tells phones once', async () => {
 			const { id } = await create(full);
-			const saved = await db.transaction((tx) =>
+			const { ids: saved } = await db.transaction((tx) =>
 				savePatrols(
 					tx,
 					comp.id,
