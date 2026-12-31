@@ -342,6 +342,18 @@ describe.skipIf(!ok)('import (database)', async () => {
 			expect(await members()).toEqual(scouts);
 		});
 
+		it('makes acknowledged conflict alarms sound again when it is restored, and not otherwise', async () => {
+			const { acknowledgeAlarm, acknowledged } = await import('#lib/server/alarmAcks.ts');
+			acknowledgeAlarm(comp.id, 'conflict:x');
+			acknowledgeAlarm(comp.id, 'offline:x');
+			await importCsv(FILE);
+			await remove(ekorrarna);
+			await importCsv(FILE, 'skip');
+			expect([...acknowledged(comp.id)]).toEqual(['conflict:x', 'offline:x']);
+			await importCsv(FILE, 'restore');
+			expect([...acknowledged(comp.id)]).toEqual(['offline:x']);
+		});
+
 		it('is left alone when it is skipped, also its class; the rest of the file is imported', async () => {
 			await remove(ekorrarna);
 			const before = await everything();

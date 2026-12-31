@@ -22,7 +22,6 @@ import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { MAX_MEMBERS } from '../registration/rules.ts';
-import { forgetConflictAcks } from './alarmAcks.ts';
 import { writeAudit, type Actor } from './audit.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
@@ -436,14 +435,16 @@ export async function removePatrol(tx: Tx, competitionId: string, id: string, by
 	return 'removed';
 }
 
-/** Brings a removed patrol back as it was. `overFull`: the competition now has more patrols than its limit. */
+/**
+ * Brings a removed patrol back as it was. `overFull`: the competition now has more patrols than its limit.
+ * Whoever commits it then calls forgetConflictAcks (alarmAcks.ts), as after `savePatrols` with `restore`.
+ */
 export async function restorePatrol(tx: Tx, competitionId: string, id: string): Promise<{ result: 'restored' | 'already' | 'gone'; overFull: boolean }> {
 	const comp = await lockCompetition(tx, competitionId);
 	const patrol = comp && (await lockedPatrol(tx, competitionId, id));
 	if (!patrol) return { result: 'gone', overFull: false };
 	if (!patrol.removedAt) return { result: 'already', overFull: false };
 	await tx.update(schema.patrolWithRemoved).set(NOT_REMOVED).where(eq(schema.patrolWithRemoved.id, id));
-	forgetConflictAcks(competitionId);
 	await recordChange(tx, competitionId, 'patrol', id);
 	const overFull = comp.maxPatrols !== null && takesSpot(patrol.status) && (await spotCount(competitionId, tx)) > comp.maxPatrols;
 	return { result: 'restored', overFull };

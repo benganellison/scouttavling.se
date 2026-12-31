@@ -9,7 +9,10 @@ export function acknowledgeAlarm(competitionId: string, key: string) {
 
 export const acknowledged = (competitionId: string): ReadonlySet<string> => acks.get(competitionId) ?? new Set();
 
-/** A restored patrol brings its open conflicts back: they alarm again, though the same ones were acknowledged before. */
+/**
+ * For every way to restore a patrol, once it is committed: its open conflicts are back, and must alarm though
+ * the same ones were acknowledged before. All of the competition's do, since one alarm is about several conflicts.
+ */
 export function forgetConflictAcks(competitionId: string) {
 	const set = acks.get(competitionId);
 	for (const key of set ?? []) if (key.startsWith('conflict:')) set!.delete(key);

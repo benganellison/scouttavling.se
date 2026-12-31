@@ -982,7 +982,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		});
 
 		it('comes again when a removed patrol is restored, also when its conflict was acknowledged; meanwhile there is none', async () => {
-			const { acknowledgeAlarm, acknowledged } = await import('./alarmAcks.ts');
+			const { acknowledgeAlarm, acknowledged, forgetConflictAcks } = await import('./alarmAcks.ts');
 			const { removePatrol, restorePatrol } = await import('./patrols.ts');
 			await heard(lead, at(0));
 			const first = (await alarm(at(20)))!;
@@ -996,6 +996,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect((await mine()).lead!.conflicts).toEqual([]);
 			expect(await act(lead, old, { competitionId: own.comp.id })).toMatchObject({ status: 404, answer: { ok: false, code: 'gone' } });
 			await db.transaction((tx) => restorePatrol(tx, own.comp.id, p.id));
+			forgetConflictAcks(own.comp.id);
 			expect(await alarm(at(20))).toMatchObject({ title: '1 öppen poängkonflikt' });
 			expect((await mine()).lead!.conflicts).toMatchObject([{ patrolId: p.id }]);
 			expect([...acknowledged(own.comp.id)]).toEqual(['offline:x']);

@@ -206,6 +206,25 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			expect((await removed()).patrols).toHaveLength(0);
 		});
 
+		it('makes acknowledged conflict alarms sound again, but only when a patrol came back', async () => {
+			const { acknowledgeAlarm, acknowledged } = await import('#lib/server/alarmAcks.ts');
+			const { id } = await create('Ekorrarna');
+			await remove(id);
+			await create('Vargarna');
+			await db.update(schema.competition).set({ maxPatrols: 1 }).where(eq(schema.competition.id, comp.id));
+			acknowledgeAlarm(comp.id, 'conflict:x');
+			acknowledgeAlarm(comp.id, 'offline:x');
+			const both = ['conflict:x', 'offline:x'];
+			await act('organiser', 'restorePatrol', ['id', id]); // asked about the full competition
+			await act('organiser', 'restorePatrol', ['id', randomUUID()]);
+			expect([...acknowledged(comp.id)]).toEqual(both);
+			await act('organiser', 'restorePatrol', ['id', id], ['anyway', '1']);
+			expect([...acknowledged(comp.id)]).toEqual(['offline:x']);
+			acknowledgeAlarm(comp.id, 'conflict:x');
+			await act('organiser', 'restorePatrol', ['id', id]);
+			expect([...acknowledged(comp.id)].sort()).toEqual(both);
+		});
+
 		it('says so when the patrol already has 12 members', async () => {
 			const twelve = Array.from({ length: 12 }, (_, i) => scout(`Scout ${i + 1}`, i === 0));
 			const { id } = await create('Ekorrarna', [...twelve.slice(0, 11), scout('Över')]);

@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { takesSpot } from '@scouttavling/domain';
 import { count, eq, inArray } from 'drizzle-orm';
+import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { PatrolGone, lockForNewPatrols, removedIn, savePatrols, spotCount } from '#lib/server/patrols.ts';
@@ -135,6 +136,7 @@ export const actions = {
 		};
 		try {
 			const done = await db.transaction(commit);
+			if (done?.restored) forgetConflictAcks(comp.id);
 			return done ? { done } : changed();
 		} catch (e) {
 			// Removing doesn't wait for the lock above: a patrol can go between the matching and the saving.

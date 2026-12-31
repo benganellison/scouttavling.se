@@ -3,6 +3,7 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { fullName } from '#lib/patrolLeader.ts';
 import { MAX_MEMBERS } from '#lib/registration/rules.ts';
+import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { deleteMemberForever, deletePatrolForever, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
@@ -49,6 +50,7 @@ export const restoreActions = {
 				if (res.overFull && form.get('anyway') !== '1') throw new Full();
 				return res;
 			});
+			if (result === 'restored') forgetConflictAcks(comp.id);
 			if (result === 'gone') return warn(PATROL_GONE);
 			if (result === 'already') return ok('Patrullen är redan återställd.');
 			if (overFull)
