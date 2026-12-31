@@ -87,6 +87,7 @@ test('2–3: register through all 3 steps; confirmation shows both links', async
 	await page.getByLabel('Efternamn scout 4').fill('Berg');
 	await page.getByRole('button', { name: 'Ta bort scout 3' }).click();
 	await expect(page.getByLabel('Förnamn scout 3')).toHaveValue('Selma');
+	await page.getByRole('radio', { name: 'Patrulledare: Alva Ek' }).check();
 	await shot(page, 'step2');
 	await page.getByRole('button', { name: 'Nästa' }).click();
 
