@@ -84,7 +84,7 @@ export const actions = {
 				.where(eq(schema.patrol.competitionId, comp.id));
 			// Only patrols that existed before this import, each matched at most once (matchRows): a file
 			// with two "Vargarna" must not turn into one patrol overwritten by the second row.
-			const removed = (await removedIn(comp.id, tx)).patrols;
+			const removed = (await removedIn(comp.id, { q: tx })).patrols;
 			const matches = matchRows(rows, existing, removed);
 			if (!rows.every((r, i) => stillAsReviewed(r, matches[i]))) return null;
 			const saved = rows.flatMap((row, i) => (row.action === 'skip' ? [] : [{ row, match: matches[i] }]));

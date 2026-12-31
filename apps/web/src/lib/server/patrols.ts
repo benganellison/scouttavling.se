@@ -551,11 +551,12 @@ export async function deleteMemberForever(tx: Tx, competitionId: string, memberI
 /**
  * What is removed in a competition, latest first. `patrols` have all their members, those removed earlier
  * marked by their own `removedAt`, and with `contactGoes` when permanent deletion takes the contact details too.
- * `members` are the removed ones of patrols that are present.
+ * `members` are the removed ones of patrols that are present. With `patrolId`: only that patrol and its members.
  */
-export async function removedIn(competitionId: string, q: Queryable = db) {
+export async function removedIn(competitionId: string, { patrolId, q = db }: { patrolId?: string; q?: Queryable } = {}) {
 	const p = schema.patrolWithRemoved;
 	const m = schema.memberWithRemoved;
+	const here = and(eq(p.competitionId, competitionId), patrolId === undefined ? undefined : eq(p.id, patrolId));
 	const countOf = (t: typeof schema.score | typeof schema.report) => sql<number>`(select count(*)::int from ${t} where ${t.patrolId} = "patrol"."id")`;
 	const patrols = await q
 		.select({
@@ -576,7 +577,7 @@ export async function removedIn(competitionId: string, q: Queryable = db) {
 		})
 		.from(p)
 		.leftJoin(schema.appUser, eq(schema.appUser.id, p.removedBy))
-		.where(and(eq(p.competitionId, competitionId), isNotNull(p.removedAt)))
+		.where(and(here, isNotNull(p.removedAt)))
 		.orderBy(desc(p.removedAt), asc(p.number));
 	const members = await q
 		.select({
@@ -596,7 +597,7 @@ export async function removedIn(competitionId: string, q: Queryable = db) {
 		.from(m)
 		.innerJoin(p, eq(p.id, m.patrolId))
 		.leftJoin(schema.appUser, eq(schema.appUser.id, m.removedBy))
-		.where(and(eq(p.competitionId, competitionId), or(isNotNull(m.removedAt), isNotNull(p.removedAt))))
+		.where(and(here, or(isNotNull(m.removedAt), isNotNull(p.removedAt))))
 		.orderBy(desc(m.removedAt), asc(m.lastName), asc(m.firstName));
 	const ofRemoved = Map.groupBy(
 		members.filter((x) => x.patrolRemoved),
@@ -620,6 +621,13 @@ export async function patrolsWith(where: { trackId: string } | { startStationId:
 		.from(p)
 		.where('trackId' in where ? eq(p.trackId, where.trackId) : eq(p.startStationId, where.startStationId));
 	return { present: all - removed, removed };
+}
+
+/** Whether the competition has a removed patrol with this id or number. */
+export async function isRemoved(competitionId: string, which: { id: string } | { number: number }): Promise<boolean> {
+	const p = schema.patrolWithRemoved;
+	const it = 'id' in which ? eq(p.id, which.id) : eq(p.number, which.number);
+	return (await db.$count(p, and(eq(p.competitionId, competitionId), it, isNotNull(p.removedAt)))) > 0;
 }
 
 /** Changes whenever a patrol is removed or restored: for what is kept in memory and must not outlive that. */

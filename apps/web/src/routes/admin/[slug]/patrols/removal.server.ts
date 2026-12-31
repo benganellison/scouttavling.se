@@ -6,7 +6,7 @@ import { MAX_MEMBERS } from '#lib/registration/rules.ts';
 import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { deleteMemberForever, deletePatrolForever, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
+import { deleteMemberForever, deletePatrolForever, isRemoved, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
 import type { RemovalAnswer, Undo } from '#lib/ui/patrols/removal.ts';
 
 /**
@@ -42,7 +42,7 @@ export const restoreActions = {
 		const form = await event.request.formData();
 		const [id] = uuids([form.get('id')]);
 		if (!id) return warn(PATROL_GONE);
-		const which = (await removedIn(comp.id)).patrols.find((p) => p.id === id);
+		const [which] = (await removedIn(comp.id, { patrolId: id })).patrols;
 		const name = which ? `${which.number} ${which.name}` : '';
 		try {
 			const { result, overFull } = await db.transaction(async (tx) => {
@@ -137,12 +137,8 @@ export async function undoFor(competitionId: string, search: URLSearchParams, ro
 	return { kind: 'members', ids: members.map((m) => m.id), number: members[0].patrolNumber, name: members[0].patrolName, members: members.map(fullName) };
 }
 
-export async function isRemoved(competitionId: string, which: { id?: string; number?: number }): Promise<boolean> {
-	return (await removedIn(competitionId)).patrols.some((p) => p.id === which.id || p.number === which.number);
-}
-
 /** 404 for a patrol that isn't there, and where to look when it is removed. */
-export async function patrolMissing(competitionId: string, which: { id?: string; number?: number }): Promise<never> {
+export async function patrolMissing(competitionId: string, which: { id: string } | { number: number }): Promise<never> {
 	const removed = await isRemoved(competitionId, which);
 	error(404, removed ? 'Patrullen är borttagen. Ägare och arrangörer hittar den under Patruller → Borttagna.' : 'Patrullen finns inte');
 }

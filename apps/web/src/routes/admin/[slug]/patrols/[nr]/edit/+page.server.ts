@@ -24,14 +24,14 @@ export async function load(event) {
 		loadTracks(comp.id),
 		db.select().from(schema.member).where(eq(schema.member.patrolId, p.id)).orderBy(asc(schema.member.lastName), asc(schema.member.firstName)),
 		db.select({ id: schema.score.id }).from(schema.score).where(eq(schema.score.patrolId, p.id)),
-		mayRestore(roles) ? removedIn(comp.id) : null
+		mayRestore(roles) ? removedIn(comp.id, { patrolId: p.id }) : null
 	]);
 	return {
 		competition: { slug: comp.slug, name: comp.name },
 		tracks: tracks.map((t) => ({ id: t.id, name: t.name })),
 		closed: comp.status === 'closed',
 		mayRestore: mayRestore(roles),
-		removedMembers: (removed?.members ?? []).filter((m) => m.patrolId === p.id),
+		removedMembers: removed?.members ?? [],
 		scoreCount: scores.length,
 		patrol: {
 			name: p.name,
