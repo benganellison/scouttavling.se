@@ -9,11 +9,15 @@ export function refuseIfSuspended(comp: { suspendedAt: Date | null } | null | un
 }
 
 /** Shown to whoever has a link to a removed patrol: never its name. */
-export const REMOVED_TEXT = 'Patrullen är borttagen. Kontakta arrangören om det är fel.';
+const REMOVED = {
+	message: 'Patrullen är borttagen. Kontakta arrangören om det är fel.',
+	help: 'Länken fungerar igen om patrullen återställs.'
+};
+export const removedPatrol = (): never => error(410, REMOVED);
 
 /** A removed patrol's links answer 410 until it is restored. They are known, so they don't count as guessing (missLimiter). */
 export function refuseIfRemoved(patrol: { removedAt: Date | null }) {
-	if (patrol.removedAt) error(410, REMOVED_TEXT);
+	if (patrol.removedAt) removedPatrol();
 }
 
 /**

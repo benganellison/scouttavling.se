@@ -127,7 +127,7 @@ async function hasLeader(patrolId: string) {
 
 /**
  * What the patrol list can offer to undo, from its address right after a removal: `?removed=<patrol>` or
- * `?members=<member>,…`. Only what is still removed. HQ may remove members but not restore them, so they
+ * `?members=<member>,…`. Only what is still removed. The hq role may remove members but not restore them, so they
  * are only told how many.
  */
 export async function undoFor(competitionId: string, search: URLSearchParams, roles: CompetitionRole[]): Promise<Undo | null> {

@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { REMOVED_TEXT, refuseIfRemoved, refuseIfSuspended } from '#lib/server/suspended.ts';
+import { refuseIfRemoved, refuseIfSuspended, removedPatrol } from '#lib/server/suspended.ts';
 import { archivedLinkTarget } from '#lib/server/anonymise.ts';
 import { asc, eq } from 'drizzle-orm';
 import { codeInput, patrolCodeUrl, stationCodes } from '@scouttavling/domain';
@@ -96,7 +96,7 @@ export const actions = {
 		const v = validateManage(raw);
 		if (!v.ok) return fail(400, { errors: v.errors, values: raw });
 		const res = await updateRegistration(comp.id, patrol.id, v.data);
-		if (!res.ok && res.reason === 'removed') error(410, REMOVED_TEXT);
+		if (!res.ok && res.reason === 'removed') removedPatrol();
 		if (!res.ok) return fail(400, { errors: { leader: LEADER_MISSING }, values: raw });
 		return { saved: true, check: res.check };
 	}

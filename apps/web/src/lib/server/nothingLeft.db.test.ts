@@ -163,7 +163,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		});
 		const [s] = await db.select().from(schema.score).where(eq(schema.score.patrolId, id));
 		expect(await ask({ type: 'Correct', patrolId: id, itemId, baseVersion: s.version, seen: null, value: 9, style: null })).toMatchObject({ ok: true });
-		// A phone whose code was replaced: parked for HQ.
+		// A phone whose code was replaced: parked for competition management.
 		expect(
 			await syncCommands({ ...volunteer.ctx, superseded: true }, [
 				await signed(volunteer, 'SetScore', { patrolId: id, itemId, value: 3, style: null, note: MARK })

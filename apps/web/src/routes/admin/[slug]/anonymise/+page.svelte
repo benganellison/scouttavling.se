@@ -75,7 +75,7 @@
 		tävlingen, kan en ägare radera en borttagen patrull eller medlem permanent under Patruller, på sidan Borttagna.
 	</p>
 	<p class="warn" role="note">
-		<strong>Det går inte att ångra.</strong> Appen kan inte ta en egen säkerhetskopia innan, och borttagna uppgifter går inte att få tillbaka här. Exportera
+		<strong>Det går inte att ångra.</strong> Appen kan inte ta en egen säkerhetskopia innan, och raderade uppgifter går inte att få tillbaka här. Exportera
 		resultaten först om du vill ha dem som fil. Behöver du lämna ut eller spara personuppgifterna (till exempel för en begäran från en förälder),
 		<a href="/admin/{c.slug}/personuppgifter.json" download data-testid="export-personal">exportera dem som fil</a> innan.
 	</p>

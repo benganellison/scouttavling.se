@@ -137,10 +137,9 @@
 		>
 			<h2>Scouter</h2>
 			<p class="muted">Ändra fram till att anmälan stänger {data.closesText}.</p>
-			<p class="muted">Har en scout tagits bort av misstag? Kontakta arrangören, som kan ångra det.</p>
 			<p class="muted" data-testid="kept-until">
-				Den du tar bort här syns inte längre i patrullen, men uppgifterna sparas tills en av tävlingens ägare tar bort alla personuppgifter. Det görs för hand
-				efter tävlingen. Vill du att de raderas tidigare? Kontakta arrangören.
+				Tar du bort en scout syns den inte längre i patrullen. Uppgifterna sparas tills en av tävlingens ägare raderar alla personuppgifter efter tävlingen.
+				Blev det fel, eller vill du att de raderas tidigare? Kontakta arrangören.
 				<a href="/personuppgifter?t={data.comp.slug}">Så hanterar vi personuppgifter</a>
 			</p>
 			<MembersEditor bind:members {errors} />

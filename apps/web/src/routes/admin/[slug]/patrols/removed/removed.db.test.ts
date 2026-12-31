@@ -356,7 +356,7 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			expect((await list('organiser', search(await saveForm('organiser', 101, ['Alva', 'Bo', 'Cleo'])))).undo).toBeNull();
 		});
 
-		it('HQ may remove a member in the form, but is only told who can undo it', async () => {
+		it('the hq role may remove a member in the form, but is only told who can undo it', async () => {
 			await create('Ekorrarna');
 			const page = await list('hq', search(await saveForm('hq', 101, ['Alva'])));
 			expect(page.undo).toEqual({ kind: 'told', count: 1 });

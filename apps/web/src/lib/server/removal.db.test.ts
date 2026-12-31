@@ -391,7 +391,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			expect(await listConflicts(comp.id)).toHaveLength(1);
 		});
 
-		it('HQ can’t decide or correct anything about it', async () => {
+		it('competition management can’t decide or correct anything about it', async () => {
 			const { id } = await create();
 			await report(id, anna, 12);
 			await report(id, erik, 15);

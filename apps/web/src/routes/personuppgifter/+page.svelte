@@ -80,9 +80,9 @@
 
 		<h2>Dina rättigheter</h2>
 		<p>
-			Du har rätt att få veta vilka uppgifter som finns om dig, få dem rättade eller borttagna och invända mot behandlingen. Kontaktpersonen kan själv ändra
+			Du har rätt att få veta vilka uppgifter som finns om dig, få dem rättade eller raderade och invända mot behandlingen. Kontaktpersonen kan själv ändra
 			uppgifterna via patrullens länk fram till att anmälan stänger. Kontakta annars {org}: arrangören kan ta ut alla uppgifter om patrullen som fil, rätta dem
-			och ta bort dem.
+			och radera dem.
 		</p>
 		<p data-testid="privacy-delete">
 			<strong>Radera innan tävlingens personuppgifter tas bort:</strong> säg till arrangören att uppgifterna ska raderas permanent. En av tävlingens ägare kan göra
