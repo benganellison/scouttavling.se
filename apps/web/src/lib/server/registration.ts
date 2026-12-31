@@ -11,7 +11,7 @@ import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { patrolColumnsWithRemoved } from './contact.ts';
-import { createPatrol, lockForNewPatrols, spotCount, updatePatrol, type RemovedBy } from './patrols.ts';
+import { createPatrol, holdForSaving, lockForNewPatrols, spotCount, updatePatrol, type RemovedBy } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { lockPatrol } from './scores.ts';
@@ -159,6 +159,7 @@ export type UpdateResult =
 /** The contact's own changes. The form has names only, so members' kår (from an import) is not mentioned. */
 export async function updateRegistration(compId: string, patrolId: string, data: ManageData): Promise<UpdateResult> {
 	return db.transaction(async (tx) => {
+		await holdForSaving(tx, compId);
 		await lockPatrol(tx, patrolId);
 		const contact = async () => {
 			const [p] = await tx
