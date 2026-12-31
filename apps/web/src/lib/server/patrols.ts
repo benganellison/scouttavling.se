@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
-import { and, asc, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { MAX_MEMBERS } from '../registration/rules.ts';
 import { forgetConflictAcks } from './alarmAcks.ts';
@@ -593,6 +593,16 @@ export async function removedIn(competitionId: string, q: Queryable = db) {
 		}),
 		members: members.flatMap(({ patrolRemoved, removedAt, ...x }) => (patrolRemoved || !removedAt ? [] : [{ ...x, removedAt }]))
 	};
+}
+
+/** How many patrols have the class, or start at the station: a removed one would come back without it. */
+export async function patrolsWith(where: { trackId: string } | { startStationId: string }): Promise<{ present: number; removed: number }> {
+	const p = schema.patrolWithRemoved;
+	const [{ all, removed }] = await db
+		.select({ all: count(), removed: count(p.removedAt) })
+		.from(p)
+		.where('trackId' in where ? eq(p.trackId, where.trackId) : eq(p.startStationId, where.startStationId));
+	return { present: all - removed, removed };
 }
 
 /** Changes whenever a patrol is removed or restored: for what is kept in memory and must not outlive that. */

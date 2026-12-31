@@ -391,4 +391,23 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		expect(await saveStation(comp, without as never)).toMatchObject({ ok: false });
 		expect(await db.select().from(schema.scoreItem).where(eq(schema.scoreItem.id, item.id))).toHaveLength(1);
 	});
+
+	it('keep the station they start at, which only present patrols lose with it', async () => {
+		const { deleteStation } = await import('./stations.ts');
+		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 3, name: 'Bäcken' }).returning();
+		const startsAt = async (id: string) =>
+			(await db.select({ at: schema.patrolWithRemoved.startStationId }).from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)))[0].at;
+		const { id } = await db.transaction((tx) => createPatrol(tx, comp.id, { name: MARKER }, by()));
+		await db.update(schema.patrolWithRemoved).set({ startStationId: station.id, startLocked: true }).where(eq(schema.patrolWithRemoved.id, id));
+		await db.transaction((tx) => removePatrol(tx, comp.id, id, by()));
+
+		expect(await deleteStation(comp, station.id)).toEqual({
+			status: 400,
+			message: 'En borttagen patrull startar vid Bäcken. Se Borttagna under Patruller.'
+		});
+		await db.transaction((tx) => restorePatrol(tx, comp.id, id));
+		expect(await startsAt(id)).toBe(station.id);
+		expect(await deleteStation(comp, station.id)).toBeNull();
+		expect(await startsAt(id)).toBeNull();
+	});
 });
