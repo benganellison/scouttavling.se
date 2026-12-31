@@ -108,7 +108,7 @@ dependency-cruiser **18.6.0** fails the build on imports past another module's `
 **Participants**
 - `Patrol`: `id, competition_id, track_id, number (short human number, printed and in QR), name, org_text (as entered), org_id? (normalized kår), status (ANMALD | PA_BANAN | I_MAL | ATERBUD), status_version, paid, note, follow_token (unguessable, for the public "följ patrullen" page), registered_by_account_id?, external_key (import idempotency, see section 7), legacy_id?, created_at`.
 - `Member`: `id, patrol_id, first_name, last_name, org_text, scoutnet_member_no?`. **No birth data at all** (organiser decision 2026-10-15). Birth year, birth date, personnummer and gender are never stored.
-- `Contact`: `id, patrol_id, name, email, phone_e164, scoutnet_member_no?`. The patrol leader. "Mina patruller" is a lookup on `scoutnet_member_no`.
+- `Contact`: `id, patrol_id, name, email, phone_e164, scoutnet_member_no?`. The patrol leader or somebody else (built as columns on `patrol`, §17). "Mina patruller" is a lookup on `scoutnet_member_no`.
 
 **Scoring & progress**
 - `Score`: `id (client-generated UUIDv7), competition_id, patrol_id, item_id, points, style_points, raw jsonb (count / chosen distinct value / visited), state (ACTIVE | VOIDED), version (int, server-assigned), origin (DEVICE | PAPER | ADMIN | MIGRATED), created_by_device_id?, created_by_account_id?, recorded_at_client, received_at, updated_at`.
@@ -386,7 +386,7 @@ The same module computes the **expected visit order** per station: a patrol star
    - otherwise: CSV/TSV (delimiter detection, UTF-8 vs Windows-1252 sniffing).
    Spreadsheet parsing library choice and pinning belongs to 03 (SheetJS CE 0.20.3 from its own CDN; the npm registry copy is older).
 2. **Header detection and template match.** The client picks the first row that matches the template's `header_match_rules`. The Scoutnet template matches `Medlemsnummer`, `Namn`, `Kår`, `Anmäld`, and the form-question columns by suffix: `… – Patrullnamn / kontrollnummer`, `… – Vilken klass tävlar ni i?`, `… – Förnamn, Efternamn, kår och födelseår på alla i patrullen`.
-3. **Allowlist mapping.** Only target fields defined by the import schema in `packages/schema` can be mapped: `contact.memberNo, contact.name, contact.email, contact.phone, patrol.name, patrol.trackText, patrol.orgText, members.freeText, registered (Anmäld)`.
+3. **Allowlist mapping.** Only target fields defined by the import schema in `packages/schema` can be mapped: `contact.memberNo, contact.name, contact.email, contact.phone, patrol.name, patrol.trackText, patrol.orgText, members.freeText, patrol leader's name, registered (Anmäld)`.
    - The client also runs a **denylist** of header patterns (`/personnummer|adress|postnr|födelse|kön|belastning|anhörig/i`). Those columns cannot be mapped and are dropped before any upload.
    - The server repeats the check with the same `v.strictObject` schema. A payload containing unknown keys or a personnummer-shaped value is rejected, so a tampered client cannot smuggle data in.
 4. **Upload** `POST /imports/dry-run` with normalised-ish rows plus a `sourceRowKey` (row index plus a hash of the mapped values).
@@ -616,3 +616,13 @@ Registration, the organiser's form, import and the manage link each saved the pa
 - **Members** are matched by name (and kår, when two have the same name): one who remains keeps the row's id, so other rows can refer to a member. Their kår stays when it isn't mentioned.
 - **Lock order** as for scores: competition (only when creating), patrol, `change_seq`. An import locks the patrols it updates up front in id order, and records one change last.
 - **Importing again** leaves alone what the file has no column for (the payload leaves the field out): kår, contact, member number, members, as before for "Betald". A column that is there but empty still clears the value, except class. The review step says what is kept.
+
+## 17. The patrol leader 2026-12-31 (issue #13)
+
+- **Stored on the member:** `member.is_leader`, at most one per patrol (partial unique index `member_one_leader`). A patrol can't point at another patrol's member, because it doesn't point at all. When the member goes, so does the leader.
+- **The contact may be the leader:** `patrol.contact_is_leader`. The name is then not stored a second time: a check constraint keeps `contact_name` empty, and it is read from the member. `lib/server/contact.ts` is the one home of the contact's name. Select a patrol with its `patrolColumns` wherever the contact or leader is shown, printed, searched or exported; `schema.patrol.contactName` alone is not the answer.
+- **Saving** (`patrols.ts`): forms send which member each row is (`id`), so a new name is the same member; only the patrol's own members count, anything else is a new member. Without an id, names are matched as before (§16). `isLeader` on the members, or `leaderName` (import), says who leads. When neither does, the leader who remains still leads.
+- **Who must choose one:** registration always. The manage link can't take away the leader without choosing another; a patrol that never had one can still be changed. The organiser's form saves without one and says that it is missing.
+- **A new leader who is also the contact** through the manage link: the page asks for the phone number to be checked, unless it was changed in the same save.
+- **Import:** an optional column, sent as a name only. It is matched against the patrol's members after the import (the file's, or the ones already there). No column, no match or two members with the same name change nothing. `leaderAfter` (`import/validate.ts`) tells the review step the same outcome. A contact name in the file that isn't the leader's replaces "samma som patrulledare"; an empty one doesn't.
+- **Migration 0005** adds the two columns (false for every existing row), the index and the check. Existing patrols, contacts and members are unchanged and have no leader until somebody chooses one.
