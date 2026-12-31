@@ -32,7 +32,10 @@ export const ImportRowSchema = v.strictObject({
 	contactMemberNo: v.optional(v.pipe(v.string(), v.regex(/^\d{0,10}$/, 'Ogiltigt medlemsnummer'))),
 	members: v.optional(v.pipe(v.array(ImportMemberSchema), v.maxLength(30))),
 	leaderName: v.optional(v.pipe(text(120), noDigits)),
-	paid: v.nullable(v.boolean())
+	paid: v.nullable(v.boolean()),
+	/** What the review step said would happen to the row, and with which patrol (null for a new one). */
+	action: v.picklist(['create', 'update', 'restore', 'skip']),
+	patrolId: v.nullable(v.pipe(v.string(), v.uuid()))
 });
 
 export const ImportPayloadSchema = v.strictObject({
@@ -45,6 +48,14 @@ export type ImportPayload = v.InferOutput<typeof ImportPayloadSchema>;
 export type ImportPayloadRow = v.InferOutput<typeof ImportRowSchema>;
 /** A row as the browser sends it. */
 export type ImportRowInput = v.InferInput<typeof ImportRowSchema>;
+export type RowDecision = Pick<ImportPayloadRow, 'action' | 'patrolId'>;
+
+/** A page opened before rows had an action: it can't have asked about removed patrols, so nothing is guessed. */
+const OLD_PAGE = 'Sidan öppnades före en uppdatering. Ladda om den och välj filen igen. Ingenting har importerats.';
+const fromOldPage = (json: unknown) => {
+	const rows = (json as { rows?: unknown } | null)?.rows;
+	return Array.isArray(rows) && rows.some((r) => r && typeof r === 'object' && !('action' in r));
+};
 
 export type ParseResult = { ok: true; payload: ImportPayload } | { ok: false; message: string };
 
@@ -58,6 +69,7 @@ export function parseImportPayload(raw: unknown): ParseResult {
 			return { ok: false, message: 'Ogiltig data' };
 		}
 	}
+	if (fromOldPage(json)) return { ok: false, message: OLD_PAGE };
 	const res = v.safeParse(ImportPayloadSchema, json);
 	if (!res.success) {
 		const issue = res.issues[0];
@@ -69,16 +81,16 @@ export function parseImportPayload(raw: unknown): ParseResult {
 
 const norm = (s: string) => s.trim().toLowerCase();
 
+type Matchable = { id: string; name: string; troop: string; contactMemberNo: string | null };
+type MatchFields = Pick<ImportPayloadRow, 'patrolName' | 'contactMemberNo' | 'troop'>;
+
 /**
  * Idempotent matching of a file row to a patrol that already exists (re-import):
  * 1. the contact's member number + patrol name, 2. patrol name + kår, 3. the name alone, but only
  * when exactly one patrol has it and the kår does not contradict. Two "Vargarna" from different
  * kårer are two patrols. Returns the existing patrol or null for a new patrol.
  */
-export function matchExisting<E extends { id: string; name: string; troop: string; contactMemberNo: string | null }>(
-	row: Pick<ImportPayloadRow, 'patrolName' | 'contactMemberNo' | 'troop'>,
-	existing: E[]
-): E | null {
+export function matchExisting<E extends Matchable>(row: MatchFields, existing: E[]): E | null {
 	const name = norm(row.patrolName);
 	const same = existing.filter((e) => norm(e.name) === name);
 	if (row.contactMemberNo) {
@@ -93,17 +105,52 @@ export function matchExisting<E extends { id: string; name: string; troop: strin
 }
 
 /**
- * The whole import's matches, in file order, each existing patrol used at most once: exactly what
- * the commit does, so the preview's "Ny" / "Uppdateras" can never disagree with the result.
+ * The removed patrol a row matches, by the same rules. Several can fit, such as two duplicates that were
+ * both removed: then the first in the list, as a person decides about it anyway.
  */
-export function matchAll<E extends { id: string; name: string; troop: string; contactMemberNo: string | null }>(
-	rows: Pick<ImportPayloadRow, 'patrolName' | 'contactMemberNo' | 'troop'>[],
-	existing: readonly E[]
-): (E | null)[] {
+function matchRemoved<R extends Matchable>(row: MatchFields, removed: readonly R[]): R | null {
+	const same = removed.filter((e) => norm(e.name) === norm(row.patrolName));
+	const troop = norm(row.troop ?? '');
+	return (
+		same.find((e) => row.contactMemberNo && e.contactMemberNo === row.contactMemberNo) ??
+		same.find((e) => norm(e.troop) === troop) ??
+		same.find((e) => !troop || !norm(e.troop)) ??
+		null
+	);
+}
+
+/** The patrol a row is about. At most one of the two: a present patrol wins over a removed one. */
+export interface RowMatch<E, R> {
+	present: E | null;
+	removed: R | null;
+}
+
+/**
+ * The whole import's matches, in file order, each patrol used at most once: exactly what the commit
+ * does, so the preview's "Ny" / "Uppdateras" can never disagree with the result.
+ * `removed`: latest removed first, in the browser as on the server.
+ */
+export function matchRows<E extends Matchable, R extends Matchable>(
+	rows: readonly MatchFields[],
+	existing: readonly E[],
+	removed: readonly R[]
+): RowMatch<E, R>[] {
 	const left = [...existing];
+	const leftRemoved = [...removed];
 	return rows.map((r) => {
-		const hit = matchExisting(r, left);
-		if (hit) left.splice(left.indexOf(hit), 1);
-		return hit;
+		const present = matchExisting(r, left);
+		if (present) left.splice(left.indexOf(present), 1);
+		const gone = present ? null : matchRemoved(r, leftRemoved);
+		if (gone) leftRemoved.splice(leftRemoved.indexOf(gone), 1);
+		return { present, removed: gone };
 	});
+}
+
+/** Whether what the review step said about a row can still be done, now that `match` is what it matches. */
+export function stillAsReviewed(row: RowDecision, match: RowMatch<{ id: string }, { id: string }>): boolean {
+	const same = row.patrolId === (match.present ?? match.removed)?.id;
+	if (match.removed) return same && (row.action === 'restore' || row.action === 'skip');
+	// New in the review but here now: the same file was sent twice, and must not make the patrol twice.
+	if (match.present) return row.action === 'create' || (same && row.action === 'update');
+	return row.action === 'create';
 }
