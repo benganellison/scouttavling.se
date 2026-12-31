@@ -5,7 +5,8 @@
  * who of them is patrol leader, and the change notice to phones. Status changes go through setPatrolStatus.
  *
  * A key that is absent means "not mentioned": an update leaves the value alone, a new patrol gets the
- * default. `''`, `null` and `[]` mean "empty" and are saved as such.
+ * default. `''`, `null` and `[]` mean "empty" and are saved as such. One exception: the contact's member
+ * number goes with the contact, so a save that brings in another one without mentioning a number clears it.
  *
  * Lock order: the competition (only when patrols are created, for the numbers), then the patrol, then
  * change_seq in recordChange (see scores.ts). An edit never locks the competition.
@@ -16,6 +17,7 @@ import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
 import { recordChange } from './changes.ts';
+import { contactNameSql } from './contact.ts';
 import { setPatrolStatus } from './patrolStatus.ts';
 import { lockPatrol } from './scores.ts';
 
@@ -42,6 +44,7 @@ export interface PatrolValues {
 	contactIsLeader?: boolean;
 	contactPhone?: string;
 	contactEmail?: string;
+	/** Not mentioned, it is kept only while the contact is the same person (`sameContact`). */
 	contactMemberNo?: string;
 	paid?: boolean;
 	status?: PatrolStatusValue;
@@ -138,11 +141,17 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, us
 
 async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, userId: string | null): Promise<boolean> {
 	const mine = and(eq(schema.patrol.id, id), eq(schema.patrol.competitionId, competitionId));
-	const [cur] = await tx.select({ status: schema.patrol.status, contactIsLeader: schema.patrol.contactIsLeader }).from(schema.patrol).where(mine);
+	const [cur] = await tx
+		.select({ status: schema.patrol.status, contactIsLeader: schema.patrol.contactIsLeader, contactName: contactNameSql, leaderId: schema.member.id })
+		.from(schema.patrol)
+		.leftJoin(schema.member, and(eq(schema.member.patrolId, schema.patrol.id), eq(schema.member.isLeader, true)))
+		.where(mine);
 	if (!cur) return false;
 	const leader = await saveMembers(tx, id, values);
 	if (cur.contactIsLeader && values.contactIsLeader === undefined && values.contactName)
 		values = leader && sameName(values.contactName, fullName(leader)) ? { ...values, contactName: undefined } : { ...values, contactIsLeader: false };
+	// Left as it is, the number would tie the patrol to the former contact's ScoutID.
+	if (values.contactMemberNo === undefined && !sameContact(cur, values, leader)) values = { ...values, contactMemberNo: '' };
 	const set = {
 		...columns(values),
 		// Set the first time "Betald" is ticked (saving again keeps the date), cleared when unticked.
@@ -160,6 +169,23 @@ async function changePatrol(tx: Tx, competitionId: string, id: string, values: P
 	if (values.status && values.status !== cur.status)
 		await setPatrolStatus(tx, { competitionId, patrolId: id, from: cur.status, to: values.status, userId, feed: false });
 	return true;
+}
+
+/**
+ * Whether the contact after the save (`leader` is the patrol leader then) is who it was before: the same
+ * member while the contact is the patrol leader, otherwise the same name. Nobody named before counts as the same.
+ */
+function sameContact(
+	before: { contactIsLeader: boolean; contactName: string | null; leaderId: string | null },
+	values: PatrolValues,
+	leader: typeof schema.member.$inferSelect | undefined
+): boolean {
+	if (!before.contactName) return true;
+	const isLeader = values.contactIsLeader ?? before.contactIsLeader;
+	if (isLeader && before.contactIsLeader) return leader?.id === before.leaderId;
+	// A contact who was the patrol leader has no name of their own to fall back on.
+	const name = isLeader ? leader && fullName(leader) : (values.contactName ?? (before.contactIsLeader ? '' : before.contactName));
+	return sameName(name ?? '', before.contactName);
 }
 
 /** Saves the members and who of them leads the patrol, where `values` mentions it. Returns the patrol leader. */

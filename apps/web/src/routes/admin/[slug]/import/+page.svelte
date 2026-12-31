@@ -138,6 +138,12 @@
 	const leaderGone = $derived(named((l) => l.gone));
 	/** The contact was the patrol leader, and nobody else takes over. */
 	const contactGone = $derived(named((l) => l.contactName === null && l.gone));
+	/** The contact can change without the file saying which member number the new one has (`sameContact` in patrols.ts). */
+	const numberCanGo = $derived(
+		!inFile.has('contactMemberNo') &&
+			(['contactName', 'leaderName', 'members'] as const).some((f) => inFile.has(f)) &&
+			[...matches.values()].some((m) => m?.contactMemberNo)
+	);
 	const listed = (names: string[]) => new Intl.ListFormat('sv').format(names.length > 5 ? [...names.slice(0, 5), `${names.length - 5} till`] : names);
 
 	type RowStatus = { label: string; cls: string };
@@ -155,7 +161,9 @@
 			if (matchStatus(r) === 'update') updated++;
 			else created++;
 		}
-		return { created, updated, members: importable.reduce((a, r) => a + r.members.length, 0) };
+		// A patrol that is updated keeps its members when the row has none.
+		const members = importable.reduce((a, r) => a + (r.members.length || (matches.get(r._i)?.members.length ?? 0)), 0);
+		return { created, updated, members };
 	});
 	const unresolvedTracks = $derived(base.issues.filter((i) => i.kind === 'unknownTrack' && !trackFix[i.values[0]]).length);
 	const unclearRows = $derived(base.rows.map((r, i) => ({ r, i })).filter(({ r }) => r.members.some((m) => m.uncertain)));
@@ -562,6 +570,7 @@
 				{#if counts.updated && notInFile.length}
 					<p class="muted small">
 						Filen har ingen kolumn för {new Intl.ListFormat('sv').format(notInFile)}. Patruller som uppdateras behåller det de redan har.
+						{#if numberCanGo}Men får en patrull en annan kontaktperson, eller ingen, tas den förra kontaktpersonens medlemsnummer bort.{/if}
 					</p>
 				{/if}
 				<div class="pv-wrap">
@@ -588,7 +597,7 @@
 												? 'Behålls'
 												: r.contactName}{/if}</td
 									>
-									<td class="num">{update && !inFile.has('members') ? 'Behålls' : r.members.length}</td>
+									<td class="num">{update && !(inFile.has('members') && r.members.length) ? 'Behålls' : r.members.length}</td>
 									<td
 										>{#if leader?.name}{leader.name}{leader.from === 'kept' ? ' (behålls)' : ''}{:else}<span class="muted">Saknas</span>{/if}</td
 									>

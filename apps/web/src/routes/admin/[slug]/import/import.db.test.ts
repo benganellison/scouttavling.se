@@ -53,8 +53,8 @@ describe.skipIf(!ok)('import (database)', async () => {
 		const columns = guessColumns(table);
 		return buildImport(table, columns, ['Spårare']).rows.map((r) => payloadRow(r, fieldsInFile(columns)));
 	}
-	async function importCsv(csv: string) {
-		const rows = read(csv);
+	const importCsv = (csv: string) => commit(read(csv));
+	async function commit(rows: ReturnType<typeof read>) {
 		const url = `http://localhost/admin/${comp.slug}/import`;
 		const res = await actions.commit({
 			params: { slug: comp.slug },
@@ -94,9 +94,9 @@ describe.skipIf(!ok)('import (database)', async () => {
 		expect((await patrols()).map((p) => p.name)).toEqual(['Ekorrarna', 'Vargarna']);
 	});
 
-	it('a column that is there but empty clears the value (not class)', async () => {
+	it('a column that is there but empty clears the value (not class or members)', async () => {
 		await importCsv(FILE);
-		const [before] = await patrols();
+		const [[before], scouts] = [await patrols(), await members()];
 		await importCsv('Patrullnamn;Klass;Kår;Kontaktperson;Mobil;E-post;Medlemsnummer;Betald;Medlemmar\nEkorrarna;;;;;;;;');
 		const [after] = await patrols();
 		expect(after).toEqual({
@@ -109,7 +109,32 @@ describe.skipIf(!ok)('import (database)', async () => {
 			paid: false,
 			paidAt: null
 		});
-		expect((await members()).map((m) => m.firstName)).toEqual(['Cleo']);
+		expect(await members()).toEqual(scouts);
+	});
+
+	it('a row without members keeps the members, and so the patrol leader; the other patrols in the file are updated', async () => {
+		const file = (ekorrarna: string, vargarna: string) => `Patrullnamn;Patrulledare;Medlemmar\nEkorrarna;${ekorrarna}\nVargarna;${vargarna}`;
+		await importCsv(file('Alva Påhittad;"Alva Påhittad\nBo Påhittad"', ';Cleo Påhittad'));
+		const before = await members();
+		const kept = async () => {
+			expect((await members()).slice(0, 2)).toEqual(before.slice(0, 2));
+			expect((await loadPatrols(comp.id)).map((p) => p.leaderName)).toEqual(['Alva Påhittad', null]);
+		};
+		expect(await importCsv(file(';', ';Dan Påhittad'))).toMatchObject({ created: 0, updated: 2, members: 3 });
+		expect((await members()).map((m) => m.firstName)).toEqual(['Alva', 'Bo', 'Dan']);
+		await kept();
+		// A page opened before this rule sends an empty list.
+		await commit(read(file(';', ';Dan Påhittad')).map((r) => ({ ...r, members: r.members ?? [] })));
+		await kept();
+	});
+
+	it("lets go of the former contact's member number when the file has another contact and no such column", async () => {
+		await importCsv(FILE);
+		await importCsv('Patrullnamn;Kontaktperson\nEkorrarna;Mio Testsson\nVargarna;Lo Låtsas');
+		expect((await patrols()).map((p) => [p.contactName, p.contactMemberNo])).toEqual([
+			['Mio Testsson', null],
+			['Lo Låtsas', '3900102']
+		]);
 	});
 
 	it('a file without a column for something leaves that as it is on patrols that exist', async () => {
@@ -236,6 +261,8 @@ describe.skipIf(!ok)('import (database)', async () => {
 				[m('Bo', 'Ek', { troopText: 'Testkåren' }), m('Bo', 'Ek', { troopText: 'Annankåren', ...lead })],
 				file('Bo Ek, Testkåren')
 			],
+			['no members in the file', [m('Alva', 'Ek', lead), m('Bo', 'Ek')], file('')],
+			['no members in the file, which names another leader', [m('Alva', 'Ek', lead), m('Bo', 'Ek')], file('', [['Patrulledare', 'Bo Ek']])],
 			['a contact who leads, without a leader', [m('Alva', 'Ek')], file('Alva Ek')]
 		];
 		it.each(cases)('%s', async (_, stored, csv) => {

@@ -162,6 +162,34 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			expect(await membersOf(id)).toEqual([]);
 		});
 
+		it("lets go of the former contact's member number when somebody else becomes the contact, unless it says which number", async () => {
+			const boss = (name: string, isLeader = true) => ({ ...scout(name), isLeader });
+			const kim = { contactName: 'Kim Testsson', contactMemberNo: '3900101' };
+			const members = [boss('Alva'), boss('Bo', false)];
+			const numberAfter = async (from: Partial<typeof kim> & { contactIsLeader?: boolean }, change: Parameters<typeof update>[1]) => {
+				const { id } = await create({ name: 'Ekorrarna', members, contactMemberNo: '3900101', ...from });
+				await update(id, change);
+				return (await patrolOf(id)).contactMemberNo;
+			};
+			const leads = { contactIsLeader: true };
+			// Somebody else, or nobody.
+			expect(await numberAfter(kim, { contactName: 'Lo Testsson' })).toBeNull();
+			expect(await numberAfter(kim, { contactName: '' })).toBeNull();
+			expect(await numberAfter(kim, leads)).toBeNull();
+			expect(await numberAfter(leads, { leaderName: 'Bo Påhittad' })).toBeNull();
+			expect(await numberAfter(leads, { contactName: 'Kim Testsson' })).toBeNull();
+			expect(await numberAfter(leads, { members: [scout('Bo')] })).toBeNull();
+			// The same person.
+			expect(await numberAfter(kim, { contactName: 'kim  testsson', contactPhone: '070-9998877' })).toBe('3900101');
+			expect(await numberAfter(kim, { leaderName: 'Bo Påhittad' })).toBe('3900101');
+			expect(await numberAfter({ contactName: 'Alva Påhittad' }, leads)).toBe('3900101');
+			expect(await numberAfter(leads, { contactIsLeader: false, contactName: 'Alva Påhittad' })).toBe('3900101');
+			// Nobody was named before, so there is no former contact.
+			expect(await numberAfter({}, { contactName: 'Kim Testsson' })).toBe('3900101');
+			// Said outright.
+			expect(await numberAfter(kim, { contactName: 'Lo Testsson', contactMemberNo: '3900202' })).toBe('3900202');
+		});
+
 		it('keeps the date paid while the patrol stays paid', async () => {
 			const { id } = await create({ name: 'Ekorrarna' });
 			await update(id, { paid: true });
@@ -231,7 +259,13 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 				contactIsLeader: false,
 				members: [following('Alva'), following('Nya')]
 			});
-			expect(await patrolOf(id)).toEqual({ ...before, contactName: 'Lo Låtsas', contactPhone: '070-765 43 21', contactEmail: 'lo@example.org' });
+			expect(await patrolOf(id)).toEqual({
+				...before,
+				contactName: 'Lo Låtsas',
+				contactPhone: '070-765 43 21',
+				contactEmail: 'lo@example.org',
+				contactMemberNo: null
+			});
 			expect((await membersOf(id)).map((m) => [m.firstName, m.troopText])).toEqual([
 				['Alva', 'Testkåren'],
 				['Nya', '']

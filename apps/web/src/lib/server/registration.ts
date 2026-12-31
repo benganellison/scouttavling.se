@@ -171,8 +171,7 @@ export async function updateRegistration(compId: string, patrolId: string, data:
 		const next = data.members.findIndex((m) => m.isLeader);
 		if (leader && next < 0) return { ok: false, reason: 'leader' } as const;
 		const replaced = leader !== undefined && before.isLeader && data.contactIsLeader && matchMembers(data.members, members)[next].old?.id !== leader.id;
-		// The page doesn't show the member number: left as it is, it would tie the patrol to the former contact's ScoutID.
-		if (!(await updatePatrol(tx, compId, patrolId, replaced ? { ...data, contactMemberNo: '' } : data))) throw new Error('The patrol is gone');
+		if (!(await updatePatrol(tx, compId, patrolId, data))) throw new Error('The patrol is gone');
 		if (!replaced) return { ok: true, check: [] };
 		const after = await contact();
 		return { ok: true, check: CONTACT_DETAILS.filter((d) => before[d] === after[d]) };

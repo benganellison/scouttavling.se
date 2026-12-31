@@ -23,7 +23,7 @@ export const ImportMemberSchema = v.strictObject({
 export const ImportRowSchema = v.strictObject({
 	patrolName: v.pipe(text(80), v.minLength(1, 'Patrullnamn saknas')),
 	trackText: text(80),
-	// Left out = the file has no such column: an update then keeps what the patrol has.
+	// Left out = the file has no such column (or, for members, none in this row): an update then keeps what the patrol has.
 	troop: v.optional(text(120)),
 	contactName: v.optional(text(120)),
 	// Phones are checked by shape instead (10 digits look like a short personnummer).
