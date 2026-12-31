@@ -74,10 +74,18 @@ export const actions = {
 				tx,
 				comp.id,
 				rows.map((r, i) => {
-					const { patrolName, trackText, paid, ...rest } = r;
+					const { patrolName, trackText, paid, members, ...rest } = r;
 					// An update never erases what the file does not say: without a column the field is absent
 					// (null for "Betald"), and an empty or unknown class keeps the patrol's class.
-					return { id: hits[i]?.id ?? null, values: { ...rest, name: patrolName, trackId: byName.get(trackText.toLowerCase()), paid: paid ?? undefined } };
+					// No members in the row keeps the patrol's too (pages opened before an update can still send an empty list).
+					const values = {
+						...rest,
+						name: patrolName,
+						trackId: byName.get(trackText.toLowerCase()),
+						paid: paid ?? undefined,
+						members: members?.length ? members : undefined
+					};
+					return { id: hits[i]?.id ?? null, values };
 				})
 			);
 			const updated = hits.filter(Boolean).length;

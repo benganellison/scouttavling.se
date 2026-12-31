@@ -11,7 +11,7 @@ export const fieldsInFile = (columns: ColumnGuess[]): Set<TargetField> => new Se
 
 /**
  * One reviewed row as the browser sends it: allow-listed fields only. Fields the file has no column
- * for are left out, so that importing again doesn't erase them.
+ * for are left out, so that importing again doesn't erase them, and so are the members of a row without any.
  */
 export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): ImportRowInput {
 	const ifInFile = <T>(field: TargetField, value: T) => (inFile.has(field) ? value : undefined);
@@ -23,10 +23,12 @@ export function payloadRow(r: ImportRow, inFile: ReadonlySet<TargetField>): Impo
 		contactPhone: ifInFile('contactPhone', PHONE_OK.test(r.contactPhone) ? r.contactPhone : ''),
 		contactEmail: ifInFile('contactEmail', EMAIL_OK.test(r.contactEmail) ? r.contactEmail : ''),
 		contactMemberNo: ifInFile('contactMemberNo', r.contactMemberNo.slice(0, 10)),
-		members: ifInFile(
-			'members',
-			r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText }))
-		),
+		members: r.members.length
+			? ifInFile(
+					'members',
+					r.members.map((m) => ({ firstName: m.firstName, lastName: m.lastName, troopText: m.troopText }))
+				)
+			: undefined,
 		leaderName: ifInFile('leaderName', r.leaderName),
 		paid: r.paid
 	};

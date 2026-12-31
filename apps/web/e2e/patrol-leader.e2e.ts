@@ -236,6 +236,20 @@ test('import: the review step says who leads, when the column is missing and whe
 	await expect(row(a)).toContainText('Bo Påhittad (behålls)');
 	await commit();
 
+	// A row without members keeps them, and another contact doesn't keep the former one's member number.
+	await sql`update patrol set contact_name = 'Kim Testsson', contact_member_no = '3900101' where name = ${a}`;
+	await review('Patrullnamn;Kår;Kontaktperson;Medlemmar', [`${a};Testkåren;Lo Testsson;`, `${b};Testkåren;;"Cleo Påhittad"`]);
+	await expect(row(a).getByRole('cell', { name: 'Behålls', exact: true })).toHaveCount(2); // class and members
+	await expect(row(a)).toContainText('Bo Påhittad (behålls)');
+	await expect(hq.getByText('tas den förra kontaktpersonens medlemsnummer bort')).toBeVisible();
+	await hq.screenshot({ path: 'e2e/screenshots/leader-import-kept.png', fullPage: true });
+	await commit();
+	await expect(hq.getByText('0 nya, 2 uppdaterade, 3 scouter.')).toBeVisible();
+	expect((await sql`select contact_name, contact_member_no from patrol where name = ${a}`)[0]).toEqual({
+		contact_name: 'Lo Testsson',
+		contact_member_no: null
+	});
+
 	// The contact is the leader, and the file's members don't have them.
 	await sql`update patrol set contact_is_leader = true, contact_name = null where name = ${a}`;
 	await review('Patrullnamn;Kår;Medlemmar', [`${a};Testkåren;"Alva Påhittad"`, `${b};Testkåren;"Cleo Påhittad"`]);
