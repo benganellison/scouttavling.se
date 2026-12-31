@@ -12,6 +12,7 @@
 			trackId: data.tracks[0]?.id ?? '',
 			troop: '',
 			contactName: '',
+			contactIsLeader: false,
 			contactPhone: '',
 			contactEmail: '',
 			contactMemberNo: '',

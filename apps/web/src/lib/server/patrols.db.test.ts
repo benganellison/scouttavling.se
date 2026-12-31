@@ -60,6 +60,8 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			.from(schema.changeLog)
 			.where(eq(schema.changeLog.competitionId, comp.id))
 			.orderBy(asc(schema.changeLog.seq));
+	const leading = (firstName: string, lastName = 'Påhittad') => ({ firstName, lastName, isLeader: true });
+	const following = (firstName: string, lastName = 'Påhittad') => ({ firstName, lastName, isLeader: false });
 	const create = (values: Parameters<typeof createPatrol>[2]) => db.transaction((tx) => createPatrol(tx, comp.id, values));
 	const update = (id: string, values: Parameters<typeof updatePatrol>[3]) => db.transaction((tx) => updatePatrol(tx, comp.id, id, values));
 	const scout = (firstName: string, lastName = 'Påhittad', troopText?: string) => ({ firstName, lastName, ...(troopText === undefined ? {} : { troopText }) });
@@ -67,7 +69,8 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		patrolName,
 		troop: 'Testkåren',
 		trackId,
-		members: [{ firstName: 'Alva', lastName: 'Påhittad' }],
+		members: [{ firstName: 'Alva', lastName: 'Påhittad', isLeader: true }],
+		contactIsLeader: false,
 		contactName: 'Kim Testsson',
 		contactPhone: '070-123 45 67',
 		contactEmail: 'kim@example.org'
@@ -225,7 +228,8 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 				contactName: 'Lo Låtsas',
 				contactPhone: '070-765 43 21',
 				contactEmail: 'lo@example.org',
-				members: [scout('Alva'), scout('Nya')]
+				contactIsLeader: false,
+				members: [following('Alva'), following('Nya')]
 			});
 			expect(await patrolOf(id)).toEqual({ ...before, contactName: 'Lo Låtsas', contactPhone: '070-765 43 21', contactEmail: 'lo@example.org' });
 			expect((await membersOf(id)).map((m) => [m.firstName, m.troopText])).toEqual([
@@ -241,8 +245,6 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			const p = (await loadPatrols(comp.id)).find((p) => p.id === id)!;
 			return { leader: p.leaderName, contact: p.contactName, same: p.contactIsLeader };
 		};
-		const leading = (firstName: string, lastName = 'Påhittad') => ({ ...scout(firstName, lastName), isLeader: true });
-		const following = (firstName: string, lastName = 'Påhittad') => ({ ...scout(firstName, lastName), isLeader: false });
 
 		it('is one of the members, or nobody', async () => {
 			const { id } = await create({ name: 'Ekorrarna', members: [following('Alva'), leading('Bo')] });
@@ -263,8 +265,14 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			expect((await shown(id)).leader).toBeNull();
 		});
 
-		it('as the contact: a new name for the scout is the contact\'s new name, and it is stored once', async () => {
-			const { id } = await create({ name: 'Ekorrarna', contactIsLeader: true, contactName: 'Skrivs aldrig', contactPhone: '070-1', members: [leading('Alva', 'Ek')] });
+		it("as the contact: a new name for the scout is the contact's new name, and it is stored once", async () => {
+			const { id } = await create({
+				name: 'Ekorrarna',
+				contactIsLeader: true,
+				contactName: 'Skrivs aldrig',
+				contactPhone: '070-1',
+				members: [leading('Alva', 'Ek')]
+			});
 			expect(await shown(id)).toEqual({ leader: 'Alva Ek', contact: 'Alva Ek', same: true });
 			const [alva] = await membersOf(id);
 			await update(id, { members: [{ id: alva.id, ...leading('Alva', 'Eklund') }] });
@@ -311,11 +319,60 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		});
 	});
 
+	describe('the patrol leader through the manage link', () => {
+		const contact = { contactIsLeader: true, contactName: '', contactPhone: '070-1112233', contactEmail: 'alva@example.org' };
+		const registered = async () => {
+			const { id } = await create({ name: 'Ekorrarna', ...contact, members: [leading('Alva'), following('Bo')] });
+			const [alva, bo] = await membersOf(id);
+			return { id, alva, bo };
+		};
+		const read = async (id: string) => (await loadPatrols(comp.id)).find((p) => p.id === id)!;
+
+		it('can not be removed until another member is chosen', async () => {
+			const { id, bo } = await registered();
+			expect(await updateRegistration(comp.id, id, { ...contact, contactPhone: '070-9998877', members: [{ id: bo.id, ...following('Bo') }] })).toEqual({
+				ok: false,
+				reason: 'leader'
+			});
+			expect(await read(id)).toMatchObject({ leaderName: 'Alva Påhittad', contactPhone: '070-1112233' });
+			expect(await membersOf(id)).toHaveLength(2);
+		});
+
+		it('another one who also becomes the contact: the phone number needs a look, unless it was changed too', async () => {
+			const { id, alva, bo } = await registered();
+			expect(await updateRegistration(comp.id, id, { ...contact, members: [{ id: bo.id, ...leading('Bo') }] })).toEqual({ ok: true, checkPhone: true });
+			expect(await read(id)).toMatchObject({ leaderName: 'Bo Påhittad', contactName: 'Bo Påhittad' });
+			const back = { ...contact, contactPhone: '070-9998877', members: [leading(alva.firstName), { id: bo.id, ...following('Bo') }] };
+			expect(await updateRegistration(comp.id, id, back)).toEqual({ ok: true, checkPhone: false });
+		});
+
+		it('a new name for the leader is no new contact', async () => {
+			const { id, alva } = await registered();
+			expect(await updateRegistration(comp.id, id, { ...contact, members: [{ id: alva.id, ...leading('Alva', 'Eklund') }] })).toEqual({
+				ok: true,
+				checkPhone: false
+			});
+			expect((await read(id)).contactName).toBe('Alva Eklund');
+		});
+
+		it('a patrol that never had one can still be changed without choosing', async () => {
+			const { id } = await create({ name: 'Ekorrarna', contactName: 'Kim Testsson', members: [scout('Alva')] });
+			const res = await updateRegistration(comp.id, id, { ...contact, contactIsLeader: false, contactName: 'Kim Testsson', members: [following('Alva')] });
+			expect(res).toEqual({ ok: true, checkPhone: false });
+			expect(await read(id)).toMatchObject({ leaderName: null, contactPhone: '070-1112233' });
+		});
+	});
+
 	describe('members with their id', () => {
 		it('stay the same members under a new name, with their kår', async () => {
 			const { id } = await create({ name: 'Ekorrarna', members: [scout('Alva', 'Ek', 'Testkåren'), scout('Bo')] });
 			const [alva, bo] = await membersOf(id);
-			await update(id, { members: [{ id: alva.id, ...scout('Bo') }, { id: bo.id, ...scout('Alva', 'Ek') }] }); // swapped names: the id decides
+			await update(id, {
+				members: [
+					{ id: alva.id, ...scout('Bo') },
+					{ id: bo.id, ...scout('Alva', 'Ek') }
+				]
+			}); // swapped names: the id decides
 			expect(await membersOf(id)).toEqual([
 				{ ...bo, firstName: 'Alva', lastName: 'Ek' },
 				{ ...alva, firstName: 'Bo', lastName: 'Påhittad' }
@@ -421,6 +478,49 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			for (const [k, v] of Object.entries({ name: 'Ekorrarna', number: '7', trackId: '', troop: '', status: 'registered', ...over })) f.set(k, v);
 			return f;
 		};
+
+		/** The rows as the browser posts them; `leader` is the marked row. */
+		const withMembers = (f: FormData, rows: { id?: string; first: string }[], leader?: number) => {
+			for (const m of rows) {
+				f.append('memberId', m.id ?? '');
+				f.append('memberFirst', m.first);
+				f.append('memberLast', 'Påhittad');
+				f.append('memberTroop', '');
+			}
+			if (leader !== undefined) f.set('leader', String(leader));
+			return f;
+		};
+		const saved = async () => (await loadPatrols(comp.id))[0];
+
+		it('a patrol may be saved without a patrol leader, also when the contact is to be that person', async () => {
+			expect(await savePatrol(comp.id, null, withMembers(form({}), [{ first: 'Alva' }]))).toEqual({ number: 7 });
+			expect(await saved()).toMatchObject({ leaderName: null, contactName: null, contactIsLeader: false });
+			const { id } = await saved();
+			await savePatrol(comp.id, id, withMembers(form({ contactIsLeader: 'on', contactName: 'Kvar i fältet' }), [{ first: 'Alva' }]));
+			expect(await saved()).toMatchObject({ leaderName: null, contactName: null, contactIsLeader: true });
+		});
+
+		it('the marked member leads, keeps leading under a new name, and the contact follows', async () => {
+			await savePatrol(comp.id, null, withMembers(form({ contactIsLeader: 'on' }), [{ first: 'Alva' }, { first: 'Bo' }], 1));
+			const { id } = await saved();
+			const [alva, bo] = await membersOf(id);
+			await savePatrol(
+				comp.id,
+				id,
+				withMembers(
+					form({ contactIsLeader: 'on' }),
+					[
+						{ id: bo.id, first: 'Bosse' },
+						{ id: alva.id, first: 'Alva' }
+					],
+					0
+				)
+			);
+			expect(await saved()).toMatchObject({ leaderName: 'Bosse Påhittad', contactName: 'Bosse Påhittad' });
+			expect((await membersOf(id)).find((m) => m.firstName === 'Bosse')?.id).toBe(bo.id);
+			await savePatrol(comp.id, id, withMembers(form({ contactName: 'Kim Testsson' }), [{ id: bo.id, first: 'Bosse' }], 0));
+			expect(await saved()).toMatchObject({ leaderName: 'Bosse Påhittad', contactName: 'Kim Testsson', contactIsLeader: false });
+		});
 
 		it('a number in use gives an error at the field, for a new patrol and an edit', async () => {
 			await savePatrol(comp.id, null, form({}));

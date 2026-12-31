@@ -1,11 +1,13 @@
 import { error, fail } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
+import { patrolColumns } from '#lib/server/contact.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { itemDef } from '#lib/server/scores.ts';
 import { correctScore, decisionsAbout, leadDeed } from '#lib/server/reports.ts';
 import { PATROL_STATUS_LABEL } from '#lib/ui/patrols/labels.ts';
 import { asLead, firstName } from '#lib/names.ts';
+import { fullName } from '#lib/patrolLeader.ts';
 import { formatTime } from '#lib/time.ts';
 import { getResults } from '#lib/server/results.ts';
 import { loadStations, stationAppliesTo, tracksOf } from '#lib/server/queries.ts';
@@ -33,7 +35,7 @@ async function loadPatrol(competitionId: string, nrParam: string) {
 	const nr = Number(nrParam);
 	if (!Number.isInteger(nr)) error(404, 'Patrullen finns inte');
 	const [p] = await db
-		.select()
+		.select(patrolColumns)
 		.from(schema.patrol)
 		.where(and(eq(schema.patrol.competitionId, competitionId), eq(schema.patrol.number, nr)))
 		.limit(1);
@@ -152,7 +154,7 @@ export async function load(event) {
 						})()
 					: null
 		},
-		members: members.map((m) => `${m.firstName} ${m.lastName}`.trim()),
+		members: members.map((m) => fullName(m) + (m.isLeader ? ' (patrulledare)' : '')),
 		result: row ? { place: row.place, total: row.total, scorePoints: row.scorePoints, stylePoints: row.stylePoints, tied: row.tied } : null,
 		stations: stations.map((st) => ({
 			id: st.id,

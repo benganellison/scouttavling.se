@@ -2,6 +2,7 @@ import { PATROL_STATUSES } from '@scouttavling/domain';
 import { error, fail } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import * as v from 'valibot';
+import { isLeaderRow } from '#lib/registration/rules.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { PatrolNumberTaken, createPatrol, updatePatrol } from '#lib/server/patrols.ts';
 
@@ -10,9 +11,11 @@ import { PatrolNumberTaken, createPatrol, updatePatrol } from '#lib/server/patro
 const trimmed = (maxLen: number) => v.pipe(v.string(), v.trim(), v.maxLength(maxLen, `Högst ${maxLen} tecken`));
 
 const MemberSchema = v.object({
+	id: v.optional(v.string()),
 	firstName: trimmed(80),
 	lastName: trimmed(80),
-	troopText: trimmed(120)
+	troopText: trimmed(120),
+	isLeader: v.boolean()
 });
 
 export const PatrolFormSchema = v.object({
@@ -21,6 +24,8 @@ export const PatrolFormSchema = v.object({
 	trackId: v.union([v.literal(''), v.pipe(v.string(), v.uuid('Okänd klass'))]),
 	troop: trimmed(120),
 	contactName: trimmed(120),
+	/** "Samma som patrulledare". Fine without a patrol leader: the contact has no name until one is chosen. */
+	contactIsLeader: v.boolean(),
 	contactPhone: v.pipe(trimmed(40), v.regex(/^[\d +()-]*$/, 'Bara siffror, mellanslag, + och -')),
 	contactEmail: v.union([v.literal(''), v.pipe(trimmed(160), v.email('Ogiltig e-postadress'))]),
 	contactMemberNo: v.pipe(trimmed(12), v.regex(/^\d*$/, 'Medlemsnummer är bara siffror')),
@@ -33,6 +38,7 @@ export type PatrolFormValues = v.InferInput<typeof PatrolFormSchema>;
 
 export function readPatrolForm(form: FormData): PatrolFormValues {
 	const s = (k: string) => String(form.get(k) ?? '');
+	const ids = form.getAll('memberId').map(String);
 	const first = form.getAll('memberFirst').map(String);
 	const last = form.getAll('memberLast').map(String);
 	const troop = form.getAll('memberTroop').map(String);
@@ -42,12 +48,15 @@ export function readPatrolForm(form: FormData): PatrolFormValues {
 		trackId: s('trackId'),
 		troop: s('troop'),
 		contactName: s('contactName'),
+		contactIsLeader: form.get('contactIsLeader') === 'on',
 		contactPhone: s('contactPhone'),
 		contactEmail: s('contactEmail'),
 		contactMemberNo: s('contactMemberNo'),
 		paid: form.get('paid') === 'on',
 		status: s('status') as PatrolFormValues['status'],
-		members: first.map((f, i) => ({ firstName: f, lastName: last[i] ?? '', troopText: troop[i] ?? '' })).filter((m) => m.firstName.trim() || m.lastName.trim())
+		members: first
+			.map((f, i) => ({ ...(ids[i] ? { id: ids[i] } : {}), firstName: f, lastName: last[i] ?? '', troopText: troop[i] ?? '', isLeader: isLeaderRow(form, i) }))
+			.filter((m) => m.firstName.trim() || m.lastName.trim())
 	};
 }
 

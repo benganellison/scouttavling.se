@@ -4,10 +4,12 @@
 	import PublicShell from '#lib/ui/public/PublicShell.svelte';
 	import TrackChip from '#lib/ui/brand/TrackChip.svelte';
 	import MembersEditor from '#lib/ui/public/MembersEditor.svelte';
+	import SameAsLeader from '#lib/ui/patrols/SameAsLeader.svelte';
 	import CopyLink from '#lib/ui/public/CopyLink.svelte';
 	import StatusPill from '#lib/ui/patrols/StatusPill.svelte';
 	import { dateRange } from '#lib/ui/admin/format.ts';
-	import type { FormErrors, RawRegistration } from '#lib/registration/rules.ts';
+	import { fullName, sameName } from '#lib/patrolLeader.ts';
+	import type { FormErrors, RawMember, RawRegistration } from '#lib/registration/rules.ts';
 
 	let { data, form } = $props();
 	const p = $derived(data.patrol);
@@ -15,20 +17,44 @@
 	// Form state is seeded once from the server data; the page owns it afterwards.
 	const seed = untrack(() => {
 		const init = (form && 'values' in form ? form.values : null) as RawRegistration | null;
+		const rows: RawMember[] = init?.members.length ? init.members : data.members.map((m) => ({ ...m }));
 		return {
-			members: init?.members.length ? init.members : data.members.length ? data.members.map((m) => ({ ...m })) : [{ firstName: '', lastName: '' }],
-			contactName: init?.contactName ?? data.patrol.contactName,
+			members: rows.length ? rows : [{ firstName: '', lastName: '', isLeader: false }],
+			contactIsLeader: init?.contactIsLeader ?? data.patrol.contactIsLeader,
+			contactName: init?.contactName ?? (data.patrol.contactIsLeader ? '' : data.patrol.contactName),
 			contactPhone: init?.contactPhone ?? data.patrol.contactPhone,
 			contactEmail: init?.contactEmail ?? data.patrol.contactEmail
 		};
 	});
 	let members = $state(seed.members);
+	let contactIsLeader = $state(seed.contactIsLeader);
 	let contactName = $state(seed.contactName);
 	let contactPhone = $state(seed.contactPhone);
 	let contactEmail = $state(seed.contactEmail);
 	let saving = $state(false);
 	const errors = $derived((form && 'errors' in form ? form.errors : {}) as FormErrors);
 	const saved = $derived(Boolean(form && 'saved' in form && form.saved));
+
+	const marked = $derived(members.find((m) => m.isLeader));
+	const leader = $derived(marked ? fullName(marked) : '');
+	const savedLeader = $derived(data.members.find((m) => m.isLeader));
+	/** Somebody else is becoming the contact (or just became): the phone number may still be the old contact's. */
+	const checkPhone = $derived(
+		contactIsLeader &&
+			leader !== '' &&
+			(savedLeader && p.contactIsLeader && marked?.id !== savedLeader.id ? true : Boolean(form && 'checkPhone' in form && form.checkPhone))
+	);
+
+	/** Rows that were new are members now: without their id, a new name for one of them would be a new member. */
+	function learnIds() {
+		const known = new Set(members.map((m) => m.id));
+		const fresh = data.members.filter((m) => !known.has(m.id));
+		for (const m of members) {
+			if (data.members.some((d) => d.id === m.id)) continue;
+			const i = fresh.findIndex((d) => sameName(fullName(d), fullName(m)));
+			m.id = i < 0 ? undefined : fresh.splice(i, 1)[0].id;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -104,25 +130,30 @@
 				return async ({ update }) => {
 					saving = false;
 					await update({ reset: false });
+					learnIds();
 				};
 			}}
 		>
 			<h2>Scouter</h2>
 			<p class="muted">Ändra fram till att anmälan stänger {data.closesText}.</p>
 			<MembersEditor bind:members {errors} />
+			{#if !leader && !errors.leader}<p class="check" data-testid="leader-missing">Patrulledare saknas. Markera vem av scouterna som är det.</p>{/if}
 			<h2 class="mt">Kontaktperson</h2>
-			<div class="field">
-				<label for="contactName">Namn</label>
-				<input
-					id="contactName"
-					name="contactName"
-					bind:value={contactName}
-					autocomplete="name"
-					aria-invalid={errors.contactName ? 'true' : undefined}
-					aria-describedby={errors.contactName ? 'err-contactName' : undefined}
-				/>
-				{#if errors.contactName}<span class="error-text" id="err-contactName">{errors.contactName}</span>{/if}
-			</div>
+			<SameAsLeader bind:checked={contactIsLeader} {leader} />
+			{#if !contactIsLeader}
+				<div class="field">
+					<label for="contactName">Namn</label>
+					<input
+						id="contactName"
+						name="contactName"
+						bind:value={contactName}
+						autocomplete="name"
+						aria-invalid={errors.contactName ? 'true' : undefined}
+						aria-describedby={errors.contactName ? 'err-contactName' : undefined}
+					/>
+					{#if errors.contactName}<span class="error-text" id="err-contactName">{errors.contactName}</span>{/if}
+				</div>
+			{/if}
 			<div class="field">
 				<label for="contactPhone">Mobilnummer</label>
 				<input
@@ -136,6 +167,8 @@
 					aria-describedby={errors.contactPhone ? 'err-contactPhone' : undefined}
 				/>
 				{#if errors.contactPhone}<span class="error-text" id="err-contactPhone">{errors.contactPhone}</span>{/if}
+				{#if checkPhone}<span class="check" role="status" data-testid="check-phone">Kontaktpersonen är nu {leader}. Kontrollera att mobilnumret stämmer.</span
+					>{/if}
 			</div>
 			<div class="field">
 				<label for="contactEmail">E-post</label>
@@ -161,7 +194,7 @@
 		<section class="card stack-s" aria-labelledby="h-members">
 			<h2 id="h-members">Scouter</h2>
 			<ol class="ro">
-				{#each data.members as m, i (i)}<li>{m.firstName} {m.lastName}</li>{/each}
+				{#each data.members as m (m.id)}<li>{m.firstName} {m.lastName}{m.isLeader ? ' (patrulledare)' : ''}</li>{/each}
 			</ol>
 			<h2 class="mt">Kontaktperson</h2>
 			<p>{p.contactName}<br /><span class="muted">{p.contactPhone} · {p.contactEmail}</span></p>
@@ -313,6 +346,13 @@
 	.save {
 		min-height: 56px;
 		flex: 1;
+	}
+	.check {
+		background: var(--warn-tint);
+		color: var(--warn-ink);
+		border-radius: var(--r-sm);
+		padding: 10px 12px;
+		font-weight: 700;
 	}
 	.ro {
 		margin: 0;

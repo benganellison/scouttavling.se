@@ -10,9 +10,11 @@ import { takesSpot } from '@scouttavling/domain';
 import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
+import { patrolColumns } from './contact.ts';
 import { createPatrol, lockForNewPatrols, updatePatrol } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
+import { lockPatrol } from './scores.ts';
 import { registrationWindow, type ManageData, type RegistrationData } from '#lib/registration/rules.ts';
 import { todayIso } from '#lib/time.ts';
 import { trackColors } from '#lib/brand/colors.ts';
@@ -134,7 +136,7 @@ export async function registerPatrol(compId: string, data: RegistrationData): Pr
 async function byHash(column: 'manageTokenHash' | 'followTokenHash', token: string) {
 	if (!TOKEN_RE.test(token)) return null;
 	const [row] = await db
-		.select({ patrol: schema.patrol, comp: schema.competition })
+		.select({ patrol: patrolColumns, comp: schema.competition })
 		.from(schema.patrol)
 		.innerJoin(schema.competition, eq(schema.competition.id, schema.patrol.competitionId))
 		.where(eq(schema.patrol[column], await sha256(token)))
@@ -145,10 +147,31 @@ async function byHash(column: 'manageTokenHash' | 'followTokenHash', token: stri
 export const patrolByManageToken = (token: string) => byHash('manageTokenHash', token);
 export const patrolByFollowToken = (token: string) => byHash('followTokenHash', token);
 
+export type UpdateResult =
+	/** `checkPhone`: somebody else is now patrol leader and thereby the contact, with the same phone number as before. */
+	| { ok: true; checkPhone: boolean }
+	/** The patrol has a patrol leader, and the change would leave it without. */
+	| { ok: false; reason: 'leader' };
+
 /** The contact's own changes. The form has names only, so members' kår (from an import) is not mentioned. */
-export async function updateRegistration(compId: string, patrolId: string, data: ManageData) {
-	const saved = await db.transaction((tx) => updatePatrol(tx, compId, patrolId, data));
-	if (!saved) throw new Error('The patrol is gone');
+export async function updateRegistration(compId: string, patrolId: string, data: ManageData): Promise<UpdateResult> {
+	return db.transaction(async (tx) => {
+		await lockPatrol(tx, patrolId);
+		const read = async () => {
+			const [p] = await tx
+				.select({ leaderId: schema.member.id, contactIsLeader: schema.patrol.contactIsLeader, phone: schema.patrol.contactPhone })
+				.from(schema.patrol)
+				.leftJoin(schema.member, and(eq(schema.member.patrolId, schema.patrol.id), eq(schema.member.isLeader, true)))
+				.where(eq(schema.patrol.id, patrolId));
+			return p;
+		};
+		const before = await read();
+		if (before?.leaderId && !data.members.some((m) => m.isLeader)) return { ok: false, reason: 'leader' } as const;
+		if (!(await updatePatrol(tx, compId, patrolId, data))) throw new Error('The patrol is gone');
+		const after = await read();
+		const newContact = before.contactIsLeader && after.contactIsLeader && before.leaderId !== null && before.leaderId !== after.leaderId;
+		return { ok: true, checkPhone: newContact && before.phone === after.phone } as const;
+	});
 }
 
 export const NO_STORE = { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex, nofollow' };
