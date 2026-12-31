@@ -53,6 +53,7 @@
 				<strong>Funktionärer vid start och mål:</strong> kontaktpersonens namn och telefon, för att kunna ringa om något händer på banan. Övriga funktionärer ser
 				bara patrullens nummer, namn och kår.
 			</li>
+			<li><strong>Borttagna patruller och scouter:</strong> bara tävlingens ägare och arrangörer.</li>
 			<li><strong>Följ-länken:</strong> var patrullen är och hur det går, men inga namn på scouterna eller kontaktuppgifter.</li>
 		</ul>
 		<p>
@@ -62,8 +63,17 @@
 
 		<h2>Hur länge</h2>
 		<ul>
-			<li>Efter tävlingen tar arrangören bort personuppgifterna. Kvar i arkivet finns patrullens namn, kår, klass och resultat.</li>
-			<li>Säkerhetskopior: kopiorna på servern roteras inom ett dygn och externa kopior inom åtta veckor. Därefter är uppgifterna borta överallt.</li>
+			<li>
+				Efter tävlingen tar en av tävlingens ägare bort personuppgifterna. Det görs för hand och sker inte av sig självt. Kvar i arkivet finns patrullens namn,
+				kår, klass och resultat.
+			</li>
+			<li data-testid="privacy-removed">
+				När en patrull eller en scout tas bort ur tävlingen döljs uppgifterna, men de sparas så att arrangören kan rätta ett misstag. De raderas när tävlingens
+				personuppgifter tas bort. Du kan be arrangören att radera dem tidigare.
+			</li>
+			<li>
+				Säkerhetskopior: raderade uppgifter finns kvar i kopiorna på servern i ett dygn och i externa kopior i högst åtta veckor. Därefter är de borta även där.
+			</li>
 			<li>Funktionärernas telefoner glömmer tävlingen när behörigheten kopplas från eller går ut, senast en vecka efter tävlingen.</li>
 			<li>Arrangörers konton finns kvar så länge de används.</li>
 		</ul>
@@ -72,8 +82,14 @@
 		<p>
 			Du har rätt att få veta vilka uppgifter som finns om dig, få dem rättade eller borttagna och invända mot behandlingen. Kontaktpersonen kan själv ändra
 			uppgifterna via patrullens länk fram till att anmälan stänger. Kontakta annars {org}: arrangören kan ta ut alla uppgifter om patrullen som fil, rätta dem
-			och ta bort dem. Du kan också klaga hos Integritetsskyddsmyndigheten (IMY).
+			och ta bort dem.
 		</p>
+		<p data-testid="privacy-delete">
+			<strong>Radera innan tävlingens personuppgifter tas bort:</strong> säg till arrangören att uppgifterna ska raderas permanent. En av tävlingens ägare kan göra
+			det för en scout eller för hela patrullen, även under tävlingen, och då går uppgifterna inte att återställa. När en enskild scout raderas finns funktionärernas
+			kommentarer om patrullen kvar tills tävlingens personuppgifter tas bort.
+		</p>
+		<p>Du kan också klaga hos Integritetsskyddsmyndigheten (IMY).</p>
 	</article>
 </PublicShell>
 
