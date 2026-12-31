@@ -15,7 +15,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('removing and restoring (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const p = await import('./patrols.ts');
-	const { registerPatrol, updateRegistration, spotCount, patrolByManageToken } = await import('./registration.ts');
+	const { registerPatrol, updateRegistration, patrolByManageToken } = await import('./registration.ts');
 	const { submitReport, listConflicts, decideConflict, correctScore, openDecisions } = await import('./reports.ts');
 	const { anonymiseCompetition, personalDataLeft } = await import('./anonymise.ts');
 	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
@@ -203,7 +203,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			};
 			expect(await registerPatrol(comp.id, registration)).toEqual({ ok: false, reason: 'full' });
 			await remove(id);
-			expect(await spotCount(comp.id)).toBe(0);
+			expect(await p.spotCount(comp.id)).toBe(0);
 			expect(await registerPatrol(comp.id, registration)).toMatchObject({ ok: true, number: 102 });
 			expect(await restore(id)).toEqual({ result: 'restored', overFull: true });
 			expect(await present()).toEqual([101, 102]);

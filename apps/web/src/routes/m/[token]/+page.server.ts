@@ -4,17 +4,8 @@ import { archivedLinkTarget } from '#lib/server/anonymise.ts';
 import { asc, eq } from 'drizzle-orm';
 import { codeInput, patrolCodeUrl, stationCodes } from '@scouttavling/domain';
 import { db, schema } from '#lib/server/db/index.ts';
-import {
-	NO_STORE,
-	decryptToken,
-	missLimiter,
-	patrolByManageToken,
-	publicOrigin,
-	qrSvg,
-	spotCount,
-	updateRegistration,
-	windowFor
-} from '#lib/server/registration.ts';
+import { NO_STORE, decryptToken, missLimiter, patrolByManageToken, publicOrigin, qrSvg, updateRegistration, windowFor } from '#lib/server/registration.ts';
+import { spotCount } from '#lib/server/patrols.ts';
 import { loadBranding, trackColorFor } from '#lib/server/assets.ts';
 import { LEADER_MISSING, canEditRegistration, dayMonth, readForm, validateManage } from '#lib/registration/rules.ts';
 import { stationsOf } from '#lib/server/queries.ts';

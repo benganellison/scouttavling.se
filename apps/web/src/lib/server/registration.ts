@@ -36,8 +36,6 @@ export { publicOrigin } from './origin.ts';
 
 export { qrSvg } from './qr.ts';
 
-export { spotCount } from './patrols.ts';
-
 /** The contact has no account. */
 const BY_CONTACT: SavedBy = { via: 'manage_link', userId: null };
 
