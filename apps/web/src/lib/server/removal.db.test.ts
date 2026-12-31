@@ -441,7 +441,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const log = await audit();
 			expect(log).toMatchObject([
 				{
-					action: 'patrol.delete_forever',
+					action: 'patrol.delete_permanently',
 					actorUserId: user,
 					targetType: 'competition',
 					targetId: comp.id,
@@ -464,8 +464,8 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			expect((await allMembers(id)).map((m) => m.id)).toEqual([cleo]);
 			const log = await audit();
 			expect(log.map((r) => [r.action, r.details])).toEqual([
-				['patrol.delete_member', { patrolId: id, memberId: bo }],
-				['patrol.delete_member', { patrolId: id, memberId: alva }]
+				['patrol.delete_member_permanently', { patrolId: id, memberId: bo }],
+				['patrol.delete_member_permanently', { patrolId: id, memberId: alva }]
 			]);
 		});
 	});

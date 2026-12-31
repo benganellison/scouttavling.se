@@ -87,7 +87,7 @@ export interface RemovedBy {
 }
 const removedNow = (by: RemovedBy) => ({ removedAt: new Date(), removedBy: by.userId, removedVia: by.via });
 /** In the audit log, which is also what an old page is checked against (`withoutDeleted`). */
-const DELETE_MEMBER = 'patrol.delete_member';
+const DELETE_MEMBER = 'patrol.delete_member_permanently';
 const NOT_REMOVED = { removedAt: null, removedBy: null, removedVia: null };
 
 /** The number the next new patrol gets: after every one that is or has been in use, also by withdrawn, removed and permanently deleted patrols. */
@@ -498,7 +498,7 @@ export async function deletePatrolForever(tx: Tx, competitionId: string, id: str
 		.where(and(eq(schema.command.competitionId, competitionId), sentAbout(id)));
 	await tx.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id));
 	await writeAudit(tx, by, {
-		action: 'patrol.delete_forever',
+		action: 'patrol.delete_permanently',
 		targetType: 'competition',
 		targetId: competitionId,
 		competitionId,
