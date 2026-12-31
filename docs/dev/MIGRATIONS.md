@@ -188,6 +188,16 @@ That version also doesn't record who decides, so what HQ changes meanwhile in a 
 update score set decided_by = null where decided_by = 'lead';
 ```
 
+**Back to a version without patrol leaders** (before `0005_patrol_leader`): that version reads the contact's name only from `contact_name`, which is empty where the contact is the patrol leader. It shows no name for them, and a new name for such a contact fails on the check `patrol_contact_name_once`. So give those contacts a name of their own as soon as the old version is running (it is safe to run again):
+
+```sql
+update patrol p set contact_is_leader = false,
+  contact_name = (select trim(m.first_name || ' ' || m.last_name) from member m where m.patrol_id = p.id and m.is_leader)
+where p.contact_is_leader;
+```
+
+That version also loses the patrol leader when it saves a patrol's members. When the newer version is back, the patrol's page says that the leader is missing. "Samma som patrulledare" is no longer ticked for those contacts and has to be chosen again.
+
 **Option B: restore the pre-migrate dump.** Only when the migration damaged data. **Everything written after the dump is lost**, so use this before an event starts, or reconcile with paper protocols afterwards.
 
 ```sh
