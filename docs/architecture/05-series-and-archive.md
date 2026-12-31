@@ -64,17 +64,26 @@ So removed personal data is gone from every copy **at most ~8 weeks** after "Ta 
 
 **One list.** What is personal, and how each item is removed, is listed once, in `apps/web/src/lib/server/personalData.ts`. Four things are worked out from it: "is any left?" (`personalDataLeft`), removal, the site admin's overdue list (`personalDataOverdue`) and the export (`personalDataExport.ts`, `/admin/<slug>/personuppgifter.json`). A new personal column is added there and in the table below. `personalData.test.ts` fails while any column in the schema is missing from the list, also in tables that are kept whole. Everything removal clears counts as data left. Owners' memberships and the audit log do not. The export has everything that says something about a person, and the owners; it never has link tokens, their hashes, invite secrets or phones' keys.
 
-Implementation: `anonymiseCompetition()` is the only entry point. It works in one transaction, which also writes an `audit_log` row (who, when, patrol count; ids only, 04 §10.3). Running it again when nothing is left changes nothing and logs nothing; if new data has come, for example from a restored backup, it is removed and logged again. A site admin can run it on the owners' behalf from `/site-admin` (closed editions only, typed confirmation and a reason). Integration test: `apps/web/src/lib/server/anonymise.db.test.ts` ranks, removes, ranks again (deep-equal) and queries every affected table, and takes each item on its own through the check, the overdue list, the export and removal. After removal `anonymised_at` is set and `requireCompetition` refuses every non-GET request (409).
+Implementation: `anonymiseCompetition()` is the only entry point. It works in one transaction, which also writes an `audit_log` row (who, when, patrol count; ids only, 04 §10.3). It counts removed patrols and members separately. Running it again when nothing is left changes nothing and logs nothing; if new data has come, for example from a restored backup, it is removed and logged again. A site admin can run it on the owners' behalf from `/site-admin` (closed editions only, typed confirmation and a reason). Integration test: `apps/web/src/lib/server/anonymise.db.test.ts` ranks, removes, ranks again (deep-equal) and queries every affected table, and takes each item on its own through the check, the overdue list, the export and removal. After removal `anonymised_at` is set and `requireCompetition` refuses every non-GET request (409).
+
+**Removed patrols and members** ([ADR-0016](../adr/0016-removed-patrols-are-kept-until-personal-data-removal.md)) are personal data until they are deleted:
+
+- **With the rest:** "Ta bort personuppgifter" deletes removed patrols as rows, with their members, scores, reports, conflicts and history (`butDeletes` in the list). Patrols that are not removed are emptied, as in the table below. Their removed members are deleted with the others.
+- **"Is any left?"** and the overdue list count every removed patrol, also one without contact, links or members.
+- **The export** says for each patrol and member when, by whom and which way it was removed (`removed`, with nulls when it isn't).
+- **One at a time:** an owner deletes a removed patrol or member permanently on the page Borttagna, also while the competition runs (`deletePatrolForever`, `deleteMemberForever` in `patrols.ts`). For a patrol, what phones sent about it is emptied in `command` too. For a member of a removed patrol who is also its contact, the contact details go as well. Volunteers' comments about a patrol stay when only a member is deleted. A form that was open before the deletion can't bring the member back: the id is looked up in the audit log.
 
 ### Every text/reference column that could identify a person
 
 | Table.column | Decision |
 |---|---|
-| `member.*` (first/last name, troop_text, is_leader) | **Deleted** (rows). With them goes who was patrol leader. |
+| `member.*` (first/last name, troop_text, is_leader, removed_at / by / via) | **Deleted** (rows). With them goes who was patrol leader. |
 | `patrol.contact_name / contact_phone / contact_email / contact_member_no` | **Nulled.** The export reads the name from the patrol leader when they are the contact. |
 | `patrol.contact_is_leader` (the contact is the patrol leader) | Set to **false**. |
 | `patrol.manage_token_hash / follow_token_hash / follow_token_enc` | **Nulled**; hashes moved to `retired_link` (hash → edition only). |
-| `patrol.number / name / troop / track_id / status / paid / paid_at / start_station_id` | Kept (results, statistics). Patrol names are team names, not personal names. |
+| `patrol.number / name / troop / track_id / status / paid / paid_at / start_station_id` | Kept (results, statistics), except for removed patrols, whose rows are **deleted**. Patrol names are team names, not personal names. |
+| `patrol.removed_at / removed_by / removed_via` | Go with the removed patrol's row; empty on the others. |
+| `retired_patrol_number` | Kept: competition and number only. |
 | `device.display_name` (volunteer name), `is_lead`, the device grant | **Deleted** (rows; grants are only valid with the device row and its invite). |
 | `invite.*` | **Deleted.** |
 | `message.title / body / created_by`, `message_read` | **Deleted.** |

@@ -13,6 +13,8 @@ Before, removing deleted at once. One wrong click on competition day could lose 
 
 Patrols and members are read through database views without the removed ones, and the views have the ordinary names in the code. Reading the removed as well takes a table with another name, which lint allows only in listed files. Whoever forgets the rule then leaves out too much, instead of showing a name that should be hidden.
 
+The member view joins the patrol, and must keep doing so. With `exists` instead, somebody who reads the members while their patrol is being removed doesn't wait for the removal, and still gets them.
+
 Rejected:
 
 - **A condition at each read.** Patrols are read in more than 20 places. One forgotten condition shows a removed child's name, and lint can't tell that it is missing.

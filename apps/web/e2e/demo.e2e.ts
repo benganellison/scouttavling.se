@@ -708,3 +708,86 @@ test('09 patrulledaren', async ({ browser }) => {
 	await hush(hq);
 	await pause(hq, 900);
 });
+
+test('10 ta bort och återställ', async ({ browser }) => {
+	const [NR, NEXT] = [123, 115];
+	await noConflicts([NR]);
+	await sql`update patrol set removed_at = null, removed_by = null, removed_via = null where competition_id = ${await compId()}`;
+	const { page: hq } = await actor(browser, 'demo-10-hq', DESKTOP);
+	const { page: ph, ctx } = await actor(browser, 'demo-10-phone', PHONE, true);
+	const row = (nr: number) => hq.locator(`[data-testid=public-list] li[data-number="${nr}"]`);
+	const total = async () => Number(await row(NR).locator('.total').textContent());
+	const results = async () => {
+		await hq.goto(`/r/${SLUG}`);
+		await hq.waitForLoadState('networkidle').catch(() => undefined);
+		await hq.getByRole('button', { name: 'Upptäckare' }).click();
+	};
+	const notice = ph.getByTestId('removed-notice');
+
+	await loginHq(hq, 'patrols');
+	// Borttagna says who removed the patrol: an invented name.
+	const [me] = await sql`select id, name from app_user where member_no = '3000001'`;
+	await sql`update app_user set name = 'Kim Testsson' where id = ${me.id}`;
+	await results();
+	await joined(ph, 'Anna');
+	await together(hq, ph);
+	await expect(row(NR)).toHaveAttribute('data-place', '1');
+	const before = await total();
+	await say(hq, `Till vänster resultaten. Ugglorna leder klassen Upptäckare med ${before} poäng.`);
+	await ctx.setOffline(true);
+	await hush(hq);
+	await say(ph, 'Anna står på en kontroll utan täckning och rapporterar Ugglorna.', -800);
+	await enter(ph, NR, 15, 2);
+	await expect(ph.getByTestId('sync-pill')).toContainText('väntar', { timeout: 20_000 });
+	await say(ph, 'Rapporten väntar i telefonen.');
+	await hush(ph);
+
+	await hq.goto(`/admin/${SLUG}/patrols/${NR}/edit`);
+	await hq.waitForLoadState('networkidle').catch(() => undefined);
+	const ask = hq.getByRole('button', { name: 'Ta bort patrull…' });
+	await ask.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await expect(hq.getByText('Ändra hellre status till Återbud')).toBeVisible();
+	await say(hq, 'En arrangör är på väg att ta bort fel patrull. Sidan påminner om Återbud.');
+	await tap(hq, ask, 900);
+	await tap(hq, hq.getByRole('button', { name: /^Ja, ta bort/ }), 900);
+	await expect(hq.getByTestId('undo')).toContainText('Ugglorna');
+	await say(hq, 'Patrullen är borttagen. ”Ångra” finns direkt, men misstaget märks inte än.');
+	await results();
+	await expect(row(NR)).toHaveCount(0);
+	await expect(row(NEXT)).toHaveAttribute('data-place', '1');
+	await say(hq, 'Ugglorna är borta ur resultaten, och Grävlingarna har första platsen.');
+
+	await hush(hq);
+	await ctx.setOffline(false);
+	await ph.evaluate(() => dispatchEvent(new Event('online')));
+	await expect(notice).toContainText(`Patrull ${NR} är borttagen ur tävlingen. Din rapport är sparad. Kontakta tävlingsledningen om det är fel.`, {
+		timeout: 30_000
+	});
+	await say(ph, 'Täckningen är tillbaka. Patrullen är borttagen, men Annas rapport är sparad.');
+	await say(ph, 'Anna ringer tävlingsledningen.');
+	await hush(ph);
+
+	await hq.goto(`/admin/${SLUG}/patrols`);
+	await hq.waitForLoadState('networkidle').catch(() => undefined);
+	await tap(hq, hq.getByRole('link', { name: 'Borttagna' }), 900);
+	const item = hq.getByRole('article', { name: `Patrull ${NR} Ugglorna` });
+	await expect(item).toContainText('1 rapport');
+	await say(hq, 'Under Borttagna finns patrullen kvar, med poäng och rapporter.');
+	await tap(hq, item.getByRole('button', { name: /^Återställ/ }), 700);
+	await expect(hq.getByTestId('removal-answer')).toContainText(`Patrull ${NR} Ugglorna är återställd`);
+	await say(hq, 'Ett tryck på Återställ, och patrullen är tillbaka.');
+	await expect(notice).toBeEmpty({ timeout: 30_000 });
+	await results();
+	await expect(row(NR)).toHaveAttribute('data-place', '1');
+	expect(await total()).toBe(before + 17);
+	await say(hq, `Ugglorna är etta igen med sina ${before} poäng, och Annas 17 poäng räknas också.`, 600);
+	await tap(ph, ph.getByRole('link', { name: 'Logg', exact: true }), 700);
+	await expect(
+		ph.locator(`[data-patrol="${(await sql`select id from patrol where competition_id = ${await compId()} and number = ${NR}`)[0].id}"]`)
+	).toContainText('15 + 2');
+	await say(ph, 'Patrullen är tillbaka i Annas telefon också.', 600);
+	await hush(hq);
+	await hush(ph);
+	await pause(hq, 900);
+	await sql`update app_user set name = ${me.name} where id = ${me.id}`;
+});

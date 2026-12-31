@@ -241,8 +241,10 @@ These use the same mechanism with `role = startfinish` (or `hq_viewer` for a rea
 | Link | Format | Grants |
 |---|---|---|
 | **Follow link** `/f/<token>` | 128-bit random. Stored hashed. One per patrol. Can be rotated. | Read-only view of one patrol's own progress. Shows no personal data beyond the patrol name and the member first names the organiser allows. |
-| **Manage link** `/m/<token>` | 128-bit random. Stored hashed. Emailed or sent by SMS to the registered contact. Valid until the competition closes. | Edit the patrol registration, members and contacts. Equivalent to `patrol_leader`. |
+| **Manage link** `/m/<token>` | 128-bit random. Stored hashed. Emailed or sent by SMS to the registered contact. Valid until the competition closes. | Edit the patrol registration, members and contacts. Equivalent to `patrol_leader`. Can remove a member, not restore one. |
 | ScoutID | session | `patrol_leader` for patrols whose contact `member_no` matches. |
+
+The links of a removed patrol say only that it is removed, and work again when it is restored (02 §18).
 
 All link pages send `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`, and pages use `<meta name="robots" content="noindex">`.
 
@@ -264,6 +266,8 @@ Roles are granted **per competition** (`competition_role(competition_id, princip
 | Give / remove the role of station lead | ✔ | ✔ | ✔ | – | – | – | – | – | – |
 | Import patrols / view all contact data | ✔ | ✔ | ◐² | – | – | – | – | – | – |
 | Register / edit own patrol | ✔ | ✔ | – | – | – | – | ◐³ | – | ◐⁴ |
+| Remove a patrol, restore a patrol or member | ✔ | ✔ | –¹⁰ | – | – | – | – | – | – |
+| Permanently delete a removed patrol or member | ✔ | – | – | – | – | – | – | – | – |
 | Record start / finish times | ✔ | ✔ | ✔ | ✔ | – | – | – | – | – |
 | Record / correct station scores | ✔ | ✔ | ✔ | – | ◐⁵ | ◐⁵ | – | – | – |
 | Decide conflicts, correct others' scores | ✔ | ✔ | ✔ | – | – | ◐⁹ | – | – | – |
@@ -275,7 +279,7 @@ Roles are granted **per competition** (`competition_role(competition_id, princip
 | Send SMS/email to participants | ✔ | ✔ | ◐⁷ | – | – | – | – | – | – |
 | Export / erase personal data, close competition | ✔ | ◐⁸ | – | – | – | – | – | – | – |
 
-¹ Organisers can invite HQ and organisers, but cannot remove the owner. ² HQ sees an emergency contact phone number only during the event window. ³ Own patrol only, until registration closes. ⁴ Self-registration only when the competition opens public registration. ⁵ Only for the stations in the grant. ⁶ Start/finish sees timing data and patrol status only. ⁷ Event-day templated messages only, with a quota. ⁸ Export only. Erasure is reserved for the owner. ⁹ At their own station only, with a connection, and not what HQ has decided (ADR-0008). A station lead joins with an invite of its own, or is given the role.
+¹ Organisers can invite HQ and organisers, but cannot remove the owner. ² HQ sees an emergency contact phone number only during the event window. ³ Own patrol only, until registration closes. ⁴ Self-registration only when the competition opens public registration. ⁵ Only for the stations in the grant. ⁶ Start/finish sees timing data and patrol status only. ⁷ Event-day templated messages only, with a quota. ⁸ Export only. Erasure is reserved for the owner. ⁹ At their own station only, with a connection, and not what HQ has decided (ADR-0008). A station lead joins with an invite of its own, or is given the role. ¹⁰ HQ staff can remove members in the patrol's form, but not restore them or see what is removed.
 
 Every write records `actor` (member_no or device_id plus display name), `via` (session or grant jti) and `received_at` in an append-only audit log. That log is the basis for score tamper investigation.
 
@@ -342,7 +346,7 @@ Every write records `actor` (member_no or device_id plus display name), `via` (s
 
 ### 6.5 Data subject rights, logging, hosting location
 
-> **Status v0.1:** an export of a competition's personal data for its owners (JSON, §12), but no "Erase person" yet (a patrol can be deleted by an organiser); no structured logger (pino) or log-scan test (the app logs no request data; Traefik has no access log); no gitleaks/personnummer CI check. See §12.
+> **Status v0.1:** an export of a competition's personal data for its owners (JSON, §12), and an owner can permanently delete one patrol or member (05 §4); no structured logger (pino) or log-scan test (the app logs no request data; Traefik has no access log); no gitleaks/personnummer CI check. See §12.
 
 - **Export / erasure:** the owner gets "Export all personal data (JSON/CSV)" and "Erase person" per competition. Requests to the operator are forwarded to the controlling kår. Site admins can run "Ta bort personuppgifter" on the owners' behalf from `/site-admin` (closed editions only, typed confirmation, reason required, audited; §10). The target turnaround is under 30 days.
 - **Logging without PII:** logs carry internal UUIDv7 ids (user, device, competition) and request ids. They contain no names, phone numbers, emails, member numbers, tokens or invite secrets. pino `redact` paths plus a test that scans captured logs for names, emails and personnummer shapes enforce this. Secrets in `/j/`, `/f/`, `/m/` paths are masked in the app's request log. Platform access logs are configured not to keep them (Traefik `accesslog.fields.names.RequestPath=drop` on a VPS; on serverless platforms, request-path logging is excluded or the log bucket is kept to the 14-day, maintainer-only retention).
@@ -567,7 +571,7 @@ Built in v0.1 (2026-10-26), decided with the product owner. Code: `apps/web/src/
 ### 10.3 Audit log
 
 - `audit_log` is **append-only**: a trigger (in `0000_initial.sql`) rejects `UPDATE`, `DELETE` and `TRUNCATE`; there is no update/delete path in the app. Columns: `at`, `actor_user_id` (null for the CLI), `actor_kind` (`user`/`site_admin`/`cli`), `action`, `target_type`/`target_id`, `competition_id`, `series_id`, `reason`, `details` (jsonb). No foreign keys, so rows outlive what they mention.
-- Logged: every owner/organiser change (A), every site-admin action and CLI grant/revoke, and every "Ta bort personuppgifter" (owner or site admin).
+- Logged: every owner/organiser change (A), every site-admin action and CLI grant/revoke, every "Ta bort personuppgifter" (owner or site admin), and every permanent deletion of one patrol or member (ids and counts).
 - **Personal data:** rows store **ids only**; names are looked up when the log is read ("Borttagen användare" when the account is gone). Removing a competition's personal data therefore never needs to touch the log. The free-text **reason must not contain patrol member names**; every reason field says so. This replaces the "pseudonymise the audit log" job in §6.4 for these rows.
 - Read: `/site-admin/audit` (filter by event type, site-admin only, competition/series address, date range); owners see their competition's (and series') entries read-only in Inställningar → Händelselogg.
 
@@ -631,7 +635,7 @@ Fixed in the same PR:
 **Decided by the owner (2026-10-27) and built:**
 1. **Privacy notice** `/personuppgifter` (`?t=<slug>` names the competition and its kår): the kår that owns the competition is controller, the operator is processor (`OPERATOR_NAME`/`OPERATOR_EMAIL`, required by `scripts/deploy.sh` in production). Linked at registration, joining, login and import. The legal basis wording ("berättigat intresse") should be confirmed by the operator.
 2. **Retention stays manual** (replaced 2026-12-29 by automatic removal after 90 days, not built yet, [ADR-0011](../adr/0011-personal-data-removed-after-90-days.md)), with follow-up: owners keep the reminder on the overview; site admins get "Personuppgifter kvar", editions that ended more than 30 days ago and still hold personal data, by the same check as the reminder (`personalDataOverdue`).
-3. **Export**: owners download `/admin/<slug>/personuppgifter.json` (everything about people that removal would remove, worked out from the same list, 05 §4: patrols with contacts and members, station contacts, volunteers, their reports and comments, messages, notes and names in the history, organisers; never link tokens or keys); each export is audited. Erasing a person = editing or deleting the patrol.
+3. **Export**: owners download `/admin/<slug>/personuppgifter.json` (everything about people that removal would remove, worked out from the same list, 05 §4: patrols with contacts and members, station contacts, volunteers, their reports and comments, messages, notes and names in the history, organisers; never link tokens or keys); each export is audited. Erasing a person = removing the member or patrol, and then deleting it permanently (05 §4).
 4. **Offsite backups**: `offsite-backup` (restic 0.19.1) in `compose.prod.yaml`, encrypted to an S3-compatible bucket, 14 daily + 8 weekly, pruned each run. Required variables: `RESTIC_REPOSITORY`, `RESTIC_PASSWORD` (+ keys).
 
 **Still open:** organiser e-mail from ScoutID (kept: site admins can contact owners); patrol contacts' phones on start/finish phones and printed start lists (kept: needed to call a patrol out on the course).
