@@ -4,7 +4,7 @@
 |---|---|---|
 | `poang-pa-kontroll.gif` | Score entry on a phone (~5 s loop, 300 px wide) | Committed here |
 | `startsida-dator.png`, `startsida-mobil.png` | The home page with the gokapp credit: desktop (1280 px viewport, cropped to 1000×610) and phone (390 px at 2×) | Committed here. Re-take after changes to the home page: Playwright against the dev server, `page.screenshot({ clip })`, then `optipng -o2` |
-| `01-funktionar-offline.mp4` … `05-tavlingssida-varumarke.mp4` | Captioned demo clips (27–84 s, ≤ 559 KB each), each opening with a 1.5 s title card | **Not in git.** Uploaded as GitHub user-attachments (2026-10-26, Scouterna profile, demo organiser Bengt) and linked from the root README 01 and 03 were recorded again 2027-01-01 |
+| `01-funktionar-offline.mp4` … `05-tavlingssida-varumarke.mp4` | Captioned demo clips (27–84 s, ≤ 559 KB each), each opening with a 1.5 s title card | **Not in git.** Uploaded as GitHub user-attachments (2026-10-26, Scouterna profile, demo organiser Bengt) and linked from the root README. 01 and 03 were recorded again 2027-01-01. |
 | `06-olika-rapporter.mp4` … `08-rollen-och-larmet.mp4` | Conflicts and station leads, same style | **Not in git.** Uploaded the same way (2026-12-30) and linked from `docs/FEATURES.md` |
 | `09-patrulledare.mp4` | The patrol leader, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
 | `10-ta-bort-och-aterstall.mp4` | Removing and restoring a patrol, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
