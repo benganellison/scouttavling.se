@@ -1,7 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { readAssetBytes, readAssetMeta } from '#lib/server/assetStore.ts';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID } from '#lib/uuid.ts';
 
 /**
  * Uploaded event images. Public (logos and covers are shown on public pages); ids are random.

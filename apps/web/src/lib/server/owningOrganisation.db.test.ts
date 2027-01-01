@@ -24,6 +24,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
 	const { upsertUser } = await import('./auth.ts');
 	const { userFromClaims } = await import('./scoutid.ts');
+	const { BUSY } = await import('./inCompetition.ts');
 	const { holding, inTurn } = await import('./testing/atOnce.ts');
 	const newPage = await import('../../routes/admin/new/+page.server.ts');
 	const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
@@ -398,6 +399,23 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 			expect(saved).toMatchObject({ value: { status: 400, data: { errors: { owner: expect.any(String) } } } });
 			expect(ownerOf(await compAt(c.slug))).toEqual(['kar', '901', 'Påhittsby scoutkår']);
 		});
+
+		it('say that many are saving when the organisation can’t be had in time, as a new competition does', async () => {
+			const c = await competition();
+			const o = await organisation('Hittepåföreningen', c.organiser);
+			const slug = freeSlug();
+			await db.transaction(async (tx) => {
+				await tx.select().from(schema.organisation).where(eq(schema.organisation.id, o.id)).for('update');
+				const ends = await Promise.allSettled([
+					press(settings.actions.basics, c.slug, c.organiser, basics(o.key, { location: 'Skogen' })),
+					create(c.organiser, slug, o.key)
+				]);
+				const busy = { status: 'rejected', reason: { status: 503, body: { message: BUSY } } };
+				expect(ends).toMatchObject([busy, busy]);
+			});
+			expect(await compAt(c.slug)).toMatchObject({ location: null, ownerGroupNo: '901' });
+			expect(await compAt(slug)).toBeUndefined();
+		}, 20_000);
 
 		it('keep the organisation and its name when something else is saved, whoever saves and without waiting for it', async () => {
 			const c = await competition();

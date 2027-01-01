@@ -121,8 +121,8 @@ async function transaction<T>(fn: (tx: Tx, held: Held<Lock>[]) => Promise<T>): P
 /** The competitions of each transaction that is running. */
 const opened = new WeakMap<Tx, Held<Lock>[]>();
 
-/** Runs a query that takes the lock. Answers 503 (`BUSY`) when PostgreSQL gives up waiting for it. */
-async function inTime<T>(locking: PromiseLike<T>): Promise<T> {
+/** Runs something that waits for a lock, here or in a writer. Answers 503 (`BUSY`) when PostgreSQL gives up waiting for it. */
+export async function inTime<T>(locking: PromiseLike<T>): Promise<T> {
 	try {
 		return await locking;
 	} catch (e) {

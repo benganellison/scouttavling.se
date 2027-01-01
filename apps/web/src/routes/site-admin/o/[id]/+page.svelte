@@ -36,6 +36,12 @@
 </section>
 
 <style>
+	.back,
+	.rows a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 48px;
+	}
 	.back {
 		font-weight: 700;
 	}
@@ -52,7 +58,7 @@
 		flex-wrap: wrap;
 		gap: 4px 12px;
 		align-items: center;
-		padding: 12px 0;
+		padding: 8px 0;
 		border-top: 1px solid var(--line);
 	}
 	.small {

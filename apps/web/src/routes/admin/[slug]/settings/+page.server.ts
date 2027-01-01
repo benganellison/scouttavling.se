@@ -2,7 +2,7 @@ import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { inCompetition, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import { inCompetition, inTime, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { ASSET_KINDS, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { parseHex } from '#lib/brand/colors.ts';
@@ -139,7 +139,7 @@ export const actions = {
 		}
 		return saveSection(comp.id, 'basics', async (c) => {
 			// Checked even when another field is wrong, so every error shows at once.
-			const owner = await chooseOwner(c.tx, user.id, String(input.owner ?? '').trim(), c.comp);
+			const owner = await inTime(chooseOwner(c.tx, user.id, String(input.owner ?? '').trim(), c.comp));
 			if (!owner) errors.owner = CHOOSE_OWNER;
 			if (!r.ok || !owner || Object.keys(errors).length) return errors;
 			const d = r.data;

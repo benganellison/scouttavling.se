@@ -11,57 +11,77 @@ import * as v from 'valibot';
 import { enteredMemberNo, enteredOrgNo, numberInText } from '#lib/identityNumbers.ts';
 import { db, schema } from './db/index.ts';
 import { reasonError, writeAudit } from './audit.ts';
+import { inTime } from './inCompetition.ts';
 import { parseForm, requiredText, type FieldErrors } from './forms.ts';
 import { adminActor } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
 
-/** PostgreSQL can't store it, and would answer with an error. */
+/** A NUL: PostgreSQL can't store it, and would answer with an error. */
 const noNul = v.check<string, string>((s) => !s.includes('\0'), 'Texten innehåller ett tecken som inte går att spara.');
+
+/** A field with a check of its own, which gives the value to store or what to say. */
+const entered = <K extends string>(key: K, check: (typed: string) => Record<K, string> | { error: string }) =>
+	v.pipe(
+		v.optional(v.string(), ''),
+		v.rawTransform<string, string>(({ dataset, addIssue, NEVER }) => {
+			const r = check(dataset.value);
+			if (!('error' in r)) return r[key];
+			addIssue({ message: r.error });
+			return NEVER;
+		})
+	);
 
 const AddOrganisation = v.object({
 	name: v.pipe(
 		requiredText(2, 80, 'Namnet ska vara 2–80 tecken.'),
 		noNul,
+		// Invisible ones, and those that turn the text round.
+		v.check((s) => !/\p{Cf}/u.test(s), 'Namnet innehåller ett osynligt tecken. Skriv det för hand i stället för att klistra in.'),
 		v.transform((s) => s.replace(/\s+/g, ' '))
 	),
-	orgNo: v.optional(v.string(), ''),
-	memberNo: v.optional(v.string(), ''),
-	reason: v.pipe(v.optional(v.string(), ''), v.trim(), noNul)
+	orgNo: entered('orgNo', enteredOrgNo),
+	memberNo: entered('memberNo', enteredMemberNo),
+	reason: v.pipe(
+		v.optional(v.string(), ''),
+		v.trim(),
+		v.check(
+			(s) => !reasonError(s),
+			(issue) => reasonError(issue.input)!
+		),
+		noNul
+	)
 });
-
-const NUMBER_IN_NAME = 'Skriv inte medlemsnummer eller andra långa nummer i namnet.';
-const NUMBER_IN_REASON = 'Skriv inte medlemsnummer eller andra långa nummer här. Anledningen sparas för alltid.';
 
 /** Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. */
 export async function addOrganisation(admin: SessionUser, form: Record<string, unknown>): Promise<{ id: string } | { errors: FieldErrors }> {
-	const text = (k: string) => (typeof form[k] === 'string' ? form[k] : '');
-	const typed = { orgNo: text('orgNo'), memberNo: text('memberNo') };
 	const r = parseForm(AddOrganisation, form);
 	const errors: FieldErrors = r.ok ? {} : r.errors;
-	const org = enteredOrgNo(typed.orgNo);
-	const representative = enteredMemberNo(typed.memberNo);
-	const noReason = reasonError(text('reason'));
-	if ('error' in org) errors.orgNo = org.error;
-	if ('error' in representative) errors.memberNo = representative.error;
-	if (noReason) errors.reason ??= noReason;
-	if (numberInText(text('name'), typed)) errors.name ??= NUMBER_IN_NAME;
-	if (numberInText(text('reason'), typed)) errors.reason ??= NUMBER_IN_REASON;
-	if (!r.ok || 'error' in org || 'error' in representative || Object.keys(errors).length) return { errors };
+	// Compared as typed, also when the numbers are refused in their own fields.
+	const text = (k: string) => (typeof form[k] === 'string' ? form[k] : '');
+	const typed = { orgNo: text('orgNo'), memberNo: text('memberNo') };
+	const inName = numberInText(text('name'), typed);
+	const inReason = numberInText(text('reason'), typed);
+	if (inName) errors.name ??= `Namnet innehåller ${inName}. Ta bort det.`;
+	if (inReason) errors.reason ??= `Anledningen innehåller ${inReason}. Ta bort det, för anledningen sparas för alltid.`;
+	if (!r.ok || Object.keys(errors).length) return { errors };
+	const { name, orgNo, memberNo, reason } = r.data;
 
 	return db.transaction(async (tx) => {
 		// Waits for somebody who is adding the same number, and then finds it taken, without a database error.
-		const [added] = await tx
-			.insert(schema.organisation)
-			.values({ name: r.data.name, orgNo: org.orgNo })
-			.onConflictDoNothing({ target: schema.organisation.orgNo })
-			.returning({ id: schema.organisation.id });
+		const [added] = await inTime(
+			tx
+				.insert(schema.organisation)
+				.values({ name, orgNo })
+				.onConflictDoNothing({ target: schema.organisation.orgNo })
+				.returning({ id: schema.organisation.id })
+		);
 		if (!added) return { errors: { orgNo: 'Det finns redan en organisation med det numret.' } };
 		const [first] = await tx
 			.insert(schema.organisationRepresentative)
-			.values({ organisationId: added.id, memberNo: representative.memberNo, addedBy: admin.id })
+			.values({ organisationId: added.id, memberNo, addedBy: admin.id })
 			.returning({ id: schema.organisationRepresentative.id });
-		const [account] = await tx.select({ id: schema.appUser.id }).from(schema.appUser).where(eq(schema.appUser.memberNo, representative.memberNo)).limit(1);
-		await writeAudit(tx, adminActor(admin, r.data.reason), {
+		const [account] = await tx.select({ id: schema.appUser.id }).from(schema.appUser).where(eq(schema.appUser.memberNo, memberNo)).limit(1);
+		await writeAudit(tx, adminActor(admin, reason), {
 			action: 'organisation.add',
 			targetType: 'organisation',
 			targetId: added.id,

@@ -937,7 +937,7 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 		await hush(kim);
 		await kim.goto(`/t/${AT}`);
 		await expect(kim.getByText(`${ORGANISATION} bjuder in till`)).toBeVisible();
-		await say(kim, 'På tävlingens sida står föreningen som arrangör…');
+		await say(kim, 'På tävlingens sida står att föreningen arrangerar…');
 		await kim.goto(`/personuppgifter?t=${AT}`);
 		await expect(kim.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
 		await say(kim, '…och den ansvarar för deltagarnas personuppgifter.', 700);

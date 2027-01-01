@@ -5,7 +5,7 @@ import { OPERATOR_EMAIL } from '$app/env/private';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { requireUser } from '#lib/server/auth.ts';
 import { insertCompetition } from '#lib/server/competitions.ts';
-import { inNewCompetition, recordChange, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import { inNewCompetition, inTime, recordChange, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import * as v from 'valibot';
 import { slugify } from '#lib/routing/slugs.ts';
 import { checkbox, checkField, formInput, isoDate, optionalInt, parseForm, text } from '#lib/server/forms.ts';
@@ -226,7 +226,7 @@ export const actions = {
 		}
 
 		const create = async (tx: Tx) => {
-			const owner = await chooseOwner(tx, user.id, ownerSent);
+			const owner = await inTime(chooseOwner(tx, user.id, ownerSent));
 			if (!owner) throw new OwnerRefused();
 			const [series] =
 				seriesMode === 'new'

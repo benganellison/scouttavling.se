@@ -7,9 +7,9 @@ import { loadStations } from '#lib/server/prep.ts';
 import { asLead } from '#lib/names.ts';
 import { setLead } from '#lib/server/leads.ts';
 import { activeInvites, decryptSecret, inviteUrl, publicOrigin, qrSvg, rotateInvite } from '#lib/server/invites.ts';
+import { UUID } from '#lib/uuid.ts';
 
 const SF = 'startfinish';
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function load(event) {
 	const { comp, roles } = await requireCompetition(event, event.params.slug);

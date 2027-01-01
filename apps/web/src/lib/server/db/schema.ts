@@ -109,8 +109,8 @@ export const session = pgTable('session', {
 
 /**
  * The owning organisation: kind and number identify it, the name is copied. The number is the kår's in Scoutnet, or
- * `organisation.id`. Only #lib/server/owningOrganisation.ts writes and compares them: an older version may have left a
- * kind that is missing or wrong.
+ * `organisation.id`. The kind `kar` is a kår or a district: both come from Scoutnet, and nothing tells them apart. Only
+ * #lib/server/owningOrganisation.ts writes and compares them: an older version may have left a kind that is missing or wrong.
  */
 const owningOrganisation = {
 	ownerGroupKind: text('owner_group_kind', { enum: ['kar', 'organisation'] }),

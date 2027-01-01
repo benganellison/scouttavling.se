@@ -22,6 +22,7 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 	const { pageEvent } = await import('./testing/pageEvent.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
 	const { whereStored } = await import('./testing/whereStored.ts');
+	const { BUSY } = await import('./inCompetition.ts');
 	const { inTurn } = await import('./testing/atOnce.ts');
 	const list = await import('../../routes/site-admin/o/+page.server.ts');
 	const one = await import('../../routes/site-admin/o/[id]/+page.server.ts');
@@ -147,7 +148,8 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 		it('member numbers in another form than at login, or like a personnummer', async () => {
 			const orgNo = newOrgNo();
 			for (const memberNo of ['', '12', 'a@b.se', '1234567890123']) await refused(filled({ orgNo, memberNo }), 'memberNo');
-			const personnummer = `1005${randomInt(10, 29)}${randomInt(1000, 9999)}`;
+			// The right check digit is 9, so this is nobody's.
+			const personnummer = `100512123${randomInt(9)}`;
 			const r = await refused(filled({ orgNo, memberNo: personnummer }), 'memberNo');
 			expect(JSON.stringify(r)).not.toContain(personnummer);
 			expect(await whereStored(db, personnummer)).toEqual([]);
@@ -161,9 +163,18 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 		it('a name or a reason with a member number in it, since those are kept', async () => {
 			const form = filled();
 			const spaced = form.memberNo.replace(/(\d{3})(?=\d)/g, '$1 ');
-			for (const no of [form.memberNo, spaced, '100512-1234']) {
-				await refused({ ...form, reason: `Styrelsen föreslog ${no}` }, 'reason');
-				await refused({ ...form, name: `Samarbetet ${no}` }, 'name');
+			for (const [no, what] of [
+				[form.memberNo, 'företrädarens medlemsnummer'],
+				[spaced, 'företrädarens medlemsnummer'],
+				['100512-1234', 'personnummer'],
+				['3000009', 'sex siffror eller fler i rad']
+			]) {
+				const reason = await refused({ ...form, reason: `Styrelsen föreslog ${no}` }, 'reason');
+				const name = await refused({ ...form, name: `Samarbetet ${no}` }, 'name');
+				for (const text of [reason.data.errors.reason, name.data.errors.name]) {
+					expect(text).toContain(what);
+					expect(text).not.toContain(no);
+				}
 			}
 			// Also when the number is refused in its own field.
 			await refused({ ...form, memberNo: '100512-1234', reason: 'Personen är 100512-1234' }, 'memberNo', 'reason');
@@ -173,6 +184,10 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 		it('characters that the database can’t store', async () => {
 			await refused(filled({ name: 'Sam\0arbetet' }), 'name');
 			await refused(filled({ reason: `${REASON}\0` }), 'reason');
+		});
+
+		it('a name with characters that can’t be seen, or that turn the text round', async () => {
+			for (const name of ['\u200b\u200b', 'Sam\u200barbetet', '\u202eSamarbetet', 'Sam\u00adarbetet']) await refused(filled({ name }), 'name');
 		});
 
 		it('a number that is already there, with or without a hyphen', async () => {
@@ -186,6 +201,15 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 			expect((await page(id)).organisation.name).toBe('Påhittade samarbetet');
 		});
 	});
+
+	it('says that many are saving when it has to wait too long for somebody who adds the same number', async () => {
+		const form = filled();
+		await db.transaction(async (tx) => {
+			await tx.insert(schema.organisation).values({ name: 'Påhittad', orgNo: form.orgNo });
+			await expect(send(form)).rejects.toMatchObject({ status: 503, body: { message: BUSY } });
+		});
+		expect(logged).toEqual([]);
+	}, 20_000);
 
 	it('two site admins adding the same number at the same moment: one is refused', async () => {
 		const orgNo = newOrgNo();

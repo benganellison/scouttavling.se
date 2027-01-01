@@ -9,12 +9,15 @@ export const MEMBER_NO = /^\d{3,12}$/;
 /** What was typed without the spaces, also those from a paste (no-break spaces). */
 export const withoutSpaces = (s: string) => s.replace(/\s+/g, '');
 
+/** What may stand between the digits of one number: anything but letters and digits. */
+const GAP = String.raw`[^\p{L}\p{Nd}]*`;
+
 /**
  * Ten or twelve digits with a possible date, or a coordination number (day + 60), however they are separated. The
  * check digit doesn't matter: a mistyped personnummer is still somebody's.
  */
 export function looksLikePersonnummer(s: string): boolean {
-	const m = /^(?:18|19|20)?\d{2}(\d{2})(\d{2})\d{4}$/.exec(s.normalize('NFKC').replace(/[\s+\p{Pd}]/gu, ''));
+	const m = /^(?:18|19|20)?\d{2}(\d{2})(\d{2})\d{4}$/.exec(s.normalize('NFKC').replace(new RegExp(GAP, 'gu'), ''));
 	if (!m) return false;
 	const [month, day] = [Number(m[1]), Number(m[2])];
 	return month >= 1 && month <= 12 && ((day >= 1 && day <= 31) || (day >= 61 && day <= 91));
@@ -43,7 +46,7 @@ export function enteredOrgNo(typed: string): { orgNo: string } | { error: string
 	const tenDigits = /^\d{6}-?\d{4}$/.test(s);
 	// The third digit tells it from a personnummer, where it is part of the month.
 	if (looksLikePersonnummer(s) || (tenDigits && Number(orgNo[2]) < 2))
-		return { error: 'Det här är inte en organisations nummer. En enskild firma har ett personnummer och kan inte läggas till.' };
+		return { error: 'Det här är inget organisationsnummer. En enskild firma har ett personnummer och kan inte läggas till.' };
 	if (!tenDigits) return { error: 'Skriv organisationsnumret med tio siffror, med eller utan bindestreck.' };
 	return checkDigitOk(orgNo) ? { orgNo } : { error: 'Numret stämmer inte: någon siffra är fel.' };
 }
@@ -51,26 +54,47 @@ export function enteredOrgNo(typed: string): { orgNo: string } | { error: string
 /** 0099000010 → 009900-0010. */
 export const showOrgNo = (orgNo: string) => `${orgNo.slice(0, 6)}-${orgNo.slice(6)}`;
 
-/** What people put between the digits of one number. */
-const GAP = String.raw`[\s.,/+_\p{Pd}]{0,3}`;
-const alone = (digits: string) => new RegExp(String.raw`(?<!\p{Nd})${[...digits].join(GAP)}(?!\p{Nd})`, 'gu');
-/** A date, two years or a case number such as 2027-123, unless it is the beginning of a personnummer. */
-const HARMLESS = new RegExp(
-	String.raw`(?<!\p{Nd})(?:(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[./] ?(?:0?[1-9]|1[0-2])[. ] ?(?:19|20)\d\d|(?:19|20)\d\d-\d{1,3}|(?:19|20)\d\d ?[/\p{Pd}] ?(?:19|20)\d\d)(?!\p{Nd}|${GAP}\p{Nd}{4}(?!\p{Nd}))`,
-	'gu'
-);
-const LONG_NUMBER = new RegExp(String.raw`\p{Nd}(?:${GAP}\p{Nd}){5,}`, 'u');
+const alone = (digits: string) => new RegExp(String.raw`(?<!\d)${[...digits].join(GAP)}(?!\d)`, 'gu');
+const YEAR = String.raw`(?:19|20)\d\d`;
+const [MONTH, DAY, CLOCK] = [String.raw`(?:0?[1-9]|1[0-2])`, String.raw`(?:0?[1-9]|[12]\d|3[01])`, String.raw`(?:[01]?\d|2[0-3])[.:][0-5]\d`];
+const SEP = String.raw`[./ \p{Pd}\u2212]{1,2}`;
+const DATE = `(?:${YEAR}${SEP}${MONTH}${SEP}${DAY}|${DAY}${SEP}${MONTH}${SEP}${YEAR})`;
+const BIRTH_DATE_AND_FOUR = new RegExp(String.raw`(?<!\d)${DATE}${GAP}\d{4}(?!\d)`, 'u');
+/** Digits that say what they are: a date, a time, an amount in kronor and a year. */
+const HARMLESS = new RegExp(String.raw`(?<!\d)(?:${DATE}(?!\d)|(?<!\d[.:])${CLOCK}(?![.:]?\d)|\d{1,3}(?: \d{3})+ ?kr(?!\p{L})|${YEAR}(?!\d))`, 'gu');
+const LONG_NUMBER = new RegExp(String.raw`\d(?:${GAP}\d){5,}`, 'u');
+
+/** Whether some of the numbers that stand together in the text look like a personnummer when they are put together. */
+function holdsPersonnummer(t: string): boolean {
+	const together = t.match(new RegExp(String.raw`\d+(?:${GAP}\d+)*`, 'gu')) ?? [];
+	return together.some((s) => {
+		const numbers = s.match(/\d+/g)!;
+		return numbers.some((_, i) => {
+			let digits = '';
+			for (let j = i; j < numbers.length && digits.length < 12; j++) {
+				digits += numbers[j];
+				if (looksLikePersonnummer(digits)) return true;
+			}
+			return false;
+		});
+	});
+}
 
 /**
- * Whether free text that is kept, such as a reason in the audit log, holds the member number typed beside it or
- * anything that could be one or a personnummer: six digits or more that are not a date, two years, a case number or the organisation's number.
+ * What free text that is kept, such as a reason in the audit log, holds of what mustn't be there, or null: the member
+ * number typed beside it, something like a personnummer, or six digits or more that could be another member number.
+ * The organisation's own number and what is HARMLESS don't count. Where it can't be told, the text is refused.
+ *
+ * It doesn't find a number with words between its digits ("300 och 0001"), another person's member number of fewer
+ * than six digits, or one that is written as if some of it were a date, a time, an amount or a year.
  */
-export function numberInText(text: string, typed: { memberNo: string; orgNo: string }): boolean {
-	// Invisible characters between the digits hide nothing.
-	const t = text.normalize('NFKC').replace(/\p{Cf}/gu, '');
-	const memberNo = typed.memberNo.normalize('NFKC').replace(/[^\p{Nd}]/gu, '');
-	if (memberNo.length >= 3 && memberNo.length <= 12 && alone(memberNo).test(t)) return true;
+export function numberInText(text: string, typed: { memberNo: string; orgNo: string }): string | null {
+	const t = text.normalize('NFKC');
+	if (/(?!\d)\p{Nd}/u.test(t)) return 'siffror med andra skrifttecken än 0–9';
+	const memberNo = typed.memberNo.normalize('NFKC').replace(/\D/g, '');
+	if (memberNo.length >= 3 && memberNo.length <= 12 && alone(memberNo).test(t)) return 'företrädarens medlemsnummer';
 	const org = enteredOrgNo(typed.orgNo);
-	const rest = ('orgNo' in org ? t.replace(alone(org.orgNo), ' x ') : t).replace(HARMLESS, ' x ');
-	return LONG_NUMBER.test(rest);
+	const rest = 'orgNo' in org ? t.replace(alone(org.orgNo), ' ') : t;
+	if (BIRTH_DATE_AND_FOUR.test(rest) || holdsPersonnummer(rest)) return 'något som ser ut som ett personnummer';
+	return LONG_NUMBER.test(rest.replace(HARMLESS, ' ')) ? 'sex siffror eller fler i rad' : null;
 }

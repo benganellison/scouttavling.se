@@ -5,7 +5,7 @@
  *    suspends and reopens it (the public page says so), takes temporary access (the owner sees
  *    the notice) and reads the audit log;
  * 3. the site admin adds an organisation outside Scoutnet; its representative, without a kår, logs in for the
- *    first time and creates a competition for it, and the public page and the privacy notice name it;
+ *    first time and creates a competition and a series for it, and the public pages and the privacy notice name it;
  * 4. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
  * Runs on throwaway competitions next to the demo data and cleans up (audit rows stay: append-only).
  * Run: (in apps/web) PORT=5205 scripts/dev-server.sh start && npx playwright test -c e2e/site-admin.config.ts
@@ -30,6 +30,7 @@ const ANNA = '3000002';
 /** Without a kår, and never logged in before test 3. */
 const KIM = '3000003';
 const OUTSIDE = 'e2e-utanfor';
+const OUTSIDE_SERIES = 'e2e-utanforserien';
 const ORGANISATION = 'Hittepåföreningen';
 
 async function login(browser: Browser, who: 'Bengt' | 'Anna' | 'Kim', viewport = { width: 1280, height: 900 }) {
@@ -59,6 +60,7 @@ async function competition(slug: string, name: string, ownerNo: string) {
 
 async function cleanup() {
 	await sql`delete from competition where slug in (${OWNERS}, ${GONE}, ${OUTSIDE})`;
+	await sql`delete from series where slug = ${OUTSIDE_SERIES}`;
 	await sql`delete from organisation where name = ${ORGANISATION}`;
 	await sql`delete from app_user where member_no in (${GONE_NO}, ${KIM})`;
 	await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${ERIK})`;
@@ -244,6 +246,8 @@ test('3. an organisation outside Scoutnet is added, and its representative creat
 	await expect(owner.getByRole('option')).toHaveText([`${ORGANISATION} (utanför Scoutnet)`]);
 	await kim.getByLabel('Namn', { exact: true }).fill('E2E Utanför');
 	await kim.getByLabel('Datum').fill('2027-09-18');
+	await kim.getByRole('radio', { name: /Ny tävlingsserie/ }).check();
+	await kim.getByLabel('Seriens namn').fill('E2E Utanförserien');
 	await shot(kim, 'representative-new-desktop');
 	await kim.setViewportSize(PHONE);
 	expect(await kim.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -267,6 +271,14 @@ test('3. an organisation outside Scoutnet is added, and its representative creat
 	await anyone.goto(`/personuppgifter?t=${OUTSIDE}`);
 	await expect(anyone.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
 	await shot(anyone, 'outside-privacy');
+	await anyone.goto(`/t/${OUTSIDE_SERIES}`);
+	await expect(anyone.getByRole('heading', { level: 1 })).toHaveText('E2E Utanförserien');
+	await expect(anyone.getByText(`${ORGANISATION} arrangerar`)).toBeVisible();
+	await shot(anyone, 'outside-series');
+	// The notice without a competition names no organisation, and says that numbers are kept before a login.
+	await anyone.goto('/personuppgifter');
+	await expect(anyone.getByTestId('privacy')).toContainText('Personuppgiftsansvarig är organisationen som arrangerar tävlingen.');
+	await expect(anyone.getByTestId('privacy-representatives')).toContainText('Numret sparas även innan personen har loggat in.');
 	await anyone.close();
 
 	// Representing it is no role in anybody else's competitions, and the site admin now sees who it is.

@@ -10,12 +10,14 @@
  * `for share` until the choice is saved. Whatever stops or renames an organisation, or removes somebody who represents
  * it, must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
  * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
+ * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
  *
  * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
  */
 import { asc, eq } from 'drizzle-orm';
 import * as schema from './db/schema.ts';
 import type { CompRow, Queryable, Tx } from './db/index.ts';
+import { UUID } from '#lib/uuid.ts';
 
 /** What to say when a choice is missing or refused. The same for an organisation that doesn't exist. */
 export const CHOOSE_OWNER = 'Välj en arrangerande organisation i listan.';
@@ -41,7 +43,7 @@ const keyOf = (o: Organisation) => `${o.kind}:${o.no}`;
 const toColumns = (o: Organisation): OwnerColumns => ({ ownerGroupKind: o.kind, ownerGroupNo: o.no, ownerGroupName: o.name });
 
 /** The number of an organisation outside Scoutnet is its `organisation.id`. A kår's, from Scoutnet, never looks like one. */
-const isId = (no: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(no);
+const isId = (no: string) => UUID.test(no);
 
 /**
  * A version before migration 0007 writes the number and the name, and leaves the kind as it was (docs/dev/MIGRATIONS.md
