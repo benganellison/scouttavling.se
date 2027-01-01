@@ -85,19 +85,20 @@ function holdsPersonnummer(t: string): boolean {
 }
 
 /**
- * What free text that is kept, such as a reason in the audit log, holds of what mustn't be there, or null: the member
- * number typed beside it, something like a personnummer, or six digits or more that could be another member number.
- * The organisation's own number and what is HARMLESS don't count. Where it can't be told, the text is refused.
+ * What free text that is kept, such as a reason in the audit log, holds of what mustn't be there, or null: one of the
+ * member numbers known to have to do with it, something like a personnummer, or six digits or more that could be another
+ * member number. The organisation's own number and what is HARMLESS don't count. Where it can't be told, the text is
+ * refused.
  *
  * It doesn't find a number with words between its digits ("300 och 0001"), another person's member number of fewer
  * than six digits, or one that is written as if some of it were a date, a time, an amount or a year.
  */
-export function numberInText(text: string, typed: { memberNo: string; orgNo: string }): string | null {
+export function numberInText(text: string, known: { memberNos: readonly string[]; orgNo: string }): string | null {
 	const t = text.normalize('NFKC');
 	if (/(?!\d)\p{Nd}/u.test(t)) return 'siffror med andra skrifttecken än 0–9';
-	const memberNo = typed.memberNo.normalize('NFKC').replace(/\D/g, '');
-	if (memberNo.length >= 3 && memberNo.length <= 12 && alone(memberNo).test(t)) return 'företrädarens medlemsnummer';
-	const org = enteredOrgNo(typed.orgNo);
+	const memberNos = known.memberNos.map((no) => no.normalize('NFKC').replace(/\D/g, ''));
+	if (memberNos.some((no) => no.length >= 3 && no.length <= 12 && alone(no).test(t))) return 'ett medlemsnummer';
+	const org = enteredOrgNo(known.orgNo);
 	const rest = 'orgNo' in org ? t.replace(alone(org.orgNo), ' ') : t;
 	if (BIRTH_DATE_AND_FOUR.test(rest) || holdsPersonnummer(rest.replace(WHOLE_DATES, ' x '))) return 'något som ser ut som ett personnummer';
 	return LONG_NUMBER.test(rest.replace(HARMLESS, ' ')) ? 'sex siffror eller fler i rad' : null;

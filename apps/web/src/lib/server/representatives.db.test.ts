@@ -409,6 +409,17 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			expect((await adminPage(await organisation(kim))).owned).toEqual({ competitions: [], series: [] });
 		});
 
+		it('doesn’t see what a kår with the same number owns', async () => {
+			const id = await organisation(unusedMemberNo());
+			const owner = { ownerGroupKind: 'kar' as const, ownerGroupNo: id, ownerGroupName: 'Påhittsby scoutkår' };
+			const slug = `test-${crypto.randomUUID()}`;
+			await db.insert(schema.series).values({ slug: `${slug}-serie`, name: 'Påhittade serien', ...owner });
+			await db
+				.insert(schema.competition)
+				.values({ slug, name: 'Påhittade tävlingen', startDate: '2027-09-18', endDate: '2027-09-18', patrolCodeKey: 'test', ...owner });
+			expect((await adminPage(id)).owned).toEqual({ competitions: [], series: [] });
+		});
+
 		it('sees which organisations nobody can act for, and why', async () => {
 			const [kim, robin] = [await logIn('Kim Påhittad'), await logIn('Robin Påhittad')];
 			const waiting = await organisation(unusedMemberNo());
@@ -416,13 +427,13 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			const fine = await organisation(kim, robin, unusedMemberNo());
 			await suspend(robin);
 			const { organisations } = (await adminsList.load(pageEvent({ slug: '', userId: admin.id, siteAdmin: true })))!;
-			for (const [id, nobody] of [
+			for (const [id, whyNobodyCanAct] of [
 				[waiting, 'not logged in'],
 				[suspended, 'suspended'],
 				[fine, null]
 			] as const) {
-				expect(organisations.find((o) => o.id === id)).toMatchObject({ nobody });
-				expect((await adminPage(id)).organisation).toMatchObject({ nobody });
+				expect(organisations.find((o) => o.id === id)).toMatchObject({ whyNobodyCanAct });
+				expect((await adminPage(id)).organisation).toMatchObject({ whyNobodyCanAct });
 			}
 		});
 
@@ -433,7 +444,8 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 				await expect(
 					(async () => admins.actions[action](pageEvent({ slug: '', userId: kim.id, params: { id }, form: { memberNo: unusedMemberNo(), reason: REASON } })))()
 				).rejects.toMatchObject({ status: 404 });
-			for (const gone of [crypto.randomUUID(), 'x']) await expect(adminAct(gone, 'add', { memberNo: unusedMemberNo() })).rejects.toMatchObject({ status: 404 });
+			for (const gone of [crypto.randomUUID(), 'x'])
+				await expect(adminAct(gone, 'add', { memberNo: unusedMemberNo() })).rejects.toMatchObject({ status: 404 });
 			expect(await numbers(id)).toHaveLength(2);
 		});
 	});

@@ -6,6 +6,7 @@ import { listAudit, reasonError } from '#lib/server/audit.ts';
 import { listMembers } from '#lib/server/ownership.ts';
 import { memberAction, replaceOwner, type MemberAction } from '#lib/server/memberActions.ts';
 import { personalDataLeft } from '#lib/server/anonymise.ts';
+import { formInput } from '#lib/server/forms.ts';
 import { unlessArchived } from '#lib/server/inCompetition.ts';
 import { changeOwnerOnBehalf, choicesOnBehalf } from '#lib/server/changeOwningOrganisation.ts';
 import { ownerKey, ownerName } from '#lib/server/owningOrganisation.ts';
@@ -100,14 +101,9 @@ export const actions = {
 	owningOrganisation: async (event) => {
 		const admin = requireSiteAdmin(event);
 		const c = await comp(event.params.slug);
-		const f = await event.request.formData();
+		const f = formInput(await event.request.formData());
 		return unlessArchived(
-			() =>
-				step(
-					'owner',
-					() => changeOwnerOnBehalf(admin, c.id, String(f.get('owner') ?? ''), String(f.get('reason') ?? '')),
-					'Den arrangerande organisationen är bytt.'
-				),
+			() => step('owner', () => changeOwnerOnBehalf(admin, c.id, String(f.owner ?? ''), String(f.reason ?? '')), 'Den arrangerande organisationen är bytt.'),
 			(text) => fail(409, { section: 'owner', error: text })
 		);
 	},

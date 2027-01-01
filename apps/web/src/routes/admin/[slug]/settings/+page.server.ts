@@ -135,13 +135,14 @@ export const actions = {
 		const input = formInput(await event.request.formData());
 		const r = parseForm(BasicsSchema, input);
 		const errors: Errors = r.ok ? {} : r.errors;
+		const sent = (field: 'owner' | 'ownerWhenLoaded') => (input[field] === undefined ? undefined : String(input[field]).trim());
 		if (!comp.multiDay) {
 			const bad = checkField(isoDate(), input.date);
 			if (bad) errors.date = bad;
 		}
 		return saveSection(comp.id, 'basics', async (c) => {
 			// Checked even when another field is wrong, so every error shows at once.
-			const choice = await ownerFromSettings(c, user.id, input.owner === undefined ? undefined : String(input.owner).trim());
+			const choice = await ownerFromSettings(c, user.id, sent('owner'), sent('ownerWhenLoaded'));
 			if ('error' in choice) errors.owner = choice.error;
 			if (!r.ok || 'error' in choice || Object.keys(errors).length) return errors;
 			const d = r.data;

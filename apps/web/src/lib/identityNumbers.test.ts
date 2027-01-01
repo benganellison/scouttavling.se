@@ -59,7 +59,7 @@ describe('looks like a personnummer', () => {
 });
 
 describe('a number in free text', () => {
-	const typed = { memberNo: '3000001', orgNo: '009900-0010' };
+	const typed = { memberNos: ['3000001'], orgNo: '009900-0010' };
 	const MEMBER_NO = 'medlemsnummer';
 	const PERSONNUMMER = 'personnummer';
 	const LONG = 'sex siffror eller fler i rad';
@@ -120,7 +120,7 @@ describe('a number in free text', () => {
 		['Kim har nummer 4−711 där', true],
 		['Ärende 14711 på listan', false]
 	])('is found when the member number is short: %j', (text, found) => {
-		expect(!!numberInText(text, { memberNo: '4711', orgNo: '' })).toBe(found);
+		expect(!!numberInText(text, { memberNos: ['4711'], orgNo: '' })).toBe(found);
 	});
 
 	it.each([
@@ -168,7 +168,7 @@ describe('a number in free text', () => {
 	});
 
 	it('doesn’t let a refused organisation number through as the organisation’s own', () => {
-		expect(numberInText('Föreningen 811500-0013 hörde av sig', { memberNo: '3000001', orgNo: '811500-0013' })).toContain(LONG);
+		expect(numberInText('Föreningen 811500-0013 hörde av sig', { memberNos: ['3000001'], orgNo: '811500-0013' })).toContain(LONG);
 	});
 
 	it('is looked for in a long text without delay', () => {

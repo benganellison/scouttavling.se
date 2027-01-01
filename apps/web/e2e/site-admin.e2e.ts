@@ -366,7 +366,10 @@ test('4. representatives add and remove each other, and the site admin sees whet
 	await expect(bengt.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
 	await bengt.waitForLoadState('networkidle');
 	await expect(bengt.getByTestId('nobody')).toHaveCount(0);
-	await expect(bengt.getByTestId('owned').getByRole('link')).toHaveText(['E2E Utanförserien', /^E2E Utanför/]);
+	const owned = bengt.getByTestId('owned').getByRole('link');
+	await expect(owned).toHaveText(['E2E Utanförserien', /^E2E Utanför/]);
+	await expect(owned.nth(0)).toHaveAttribute('href', `/site-admin/s/${OUTSIDE_SERIES}`);
+	await expect(owned.nth(1)).toHaveAttribute('href', `/site-admin/c/${OUTSIDE}`);
 	const rows = bengt.getByTestId('audit-row');
 	await expect(rows).toHaveCount(5);
 	await expect(rows.nth(0)).toContainText('Anna Berg · Tog bort en företrädare: Kim Påhittad');
@@ -429,7 +432,14 @@ test('5. only owners change the owning organisation, and the site admin does it 
 	await section.getByLabel('Organisation', { exact: true }).selectOption({ label: 'Granlidens scoutkår' });
 	await section.getByRole('button', { name: 'Byt organisation' }).click();
 	await expect(section.getByRole('alert')).toHaveText(/minst 10 tecken/);
+	await section.getByLabel(/^Anledning/).fill(`Medlem ${ANNA} bad om hjälp`);
+	await section.getByRole('button', { name: 'Byt organisation' }).click();
+	await expect(section.getByRole('alert')).toHaveText(/Anledningen innehåller ett medlemsnummer/);
 	await expect(section.getByRole('option', { selected: true })).toHaveText('Granlidens scoutkår');
+	await shot(bengt, 'owning-site-admin-refused-desktop');
+	await bengt.setViewportSize(PHONE);
+	await shot(bengt, 'owning-site-admin-refused-phone');
+	await bengt.setViewportSize({ width: 1280, height: 900 });
 	await section.getByLabel(/^Anledning/).fill('Ägaren bad om hjälp med att byta');
 	await section.getByRole('button', { name: 'Byt organisation' }).click();
 	await expect(section.getByRole('status')).toHaveText('Den arrangerande organisationen är bytt.');
@@ -444,6 +454,16 @@ test('5. only owners change the owning organisation, and the site admin does it 
 	const row = anna.locator('#logg').getByTestId('audit-row').first();
 	await expect(row).toContainText('Bytte arrangerande organisation: Gökskogens scoutdistrikt → Granlidens scoutkår');
 	await expect(row).toContainText('Anledning: Ägaren bad om hjälp med att byta');
+
+	const changedByAnotherOwner = { no: '901', name: 'Påhittsby scoutkår' };
+	await sql`update competition set owner_group_no = ${changedByAnotherOwner.no}, owner_group_name = ${changedByAnotherOwner.name} where slug = ${OWNERS}`;
+	await anna.getByLabel('Plats').fill('Hittepåängen');
+	await anna.getByRole('button', { name: 'Spara grundinfo' }).click();
+	await expect(anna.getByRole('status')).toHaveText('Sparat');
+	expect(await sql`select owner_group_no as no, owner_group_name as name, location from competition where slug = ${OWNERS}`).toMatchObject([
+		{ ...changedByAnotherOwner, location: 'Hittepåängen' }
+	]);
+	await expect(choice.getByRole('option', { selected: true })).toHaveText(changedByAnotherOwner.name);
 	await shot(anna, 'owning-owner-desktop');
 	await anna.setViewportSize(PHONE);
 	expect(await anna.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

@@ -164,8 +164,8 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 			const form = filled();
 			const spaced = form.memberNo.replace(/(\d{3})(?=\d)/g, '$1 ');
 			for (const [no, what] of [
-				[form.memberNo, 'företrädarens medlemsnummer'],
-				[spaced, 'företrädarens medlemsnummer'],
+				[form.memberNo, 'ett medlemsnummer'],
+				[spaced, 'ett medlemsnummer'],
 				['100512-1234', 'personnummer'],
 				['3000009', 'sex siffror eller fler i rad']
 			]) {

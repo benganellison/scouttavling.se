@@ -141,7 +141,9 @@
 			<div class="field">
 				<label for="own-reason">Anledning (krävs, minst 10 tecken)</label>
 				<textarea id="own-reason" name="reason" rows="2" aria-describedby="own-help"></textarea>
-				<span id="own-help" class="muted small">{HINT}</span>
+				<span id="own-help" class="muted small"
+					>Sparas i händelseloggen för alltid och visas för ägarna. Skriv inte medlemsnummer eller namn på patrullmedlemmar.</span
+				>
 			</div>
 			<div class="row-form"><button class="btn btn-primary">Byt organisation</button></div>
 		</form>

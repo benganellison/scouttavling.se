@@ -16,10 +16,10 @@
 <h1 class="sa-h1">{o.name}</h1>
 <p class="muted">Organisationsnummer {showOrgNo(o.orgNo)} · tillagd {at(o.createdAt)}</p>
 
-{#if o.nobody}
+{#if o.whyNobodyCanAct}
 	<p class="nobody" data-testid="nobody">
 		<strong>Ingen kan företräda organisationen just nu.</strong>
-		{o.nobody === 'suspended' ? 'Alla företrädare som har loggat in är avstängda.' : 'Ingen av företrädarna har loggat in än.'}
+		{o.whyNobodyCanAct === 'suspended' ? 'Alla företrädare som har loggat in är avstängda.' : 'Ingen av företrädarna har loggat in än.'}
 	</p>
 {/if}
 

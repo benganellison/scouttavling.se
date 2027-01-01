@@ -82,6 +82,7 @@ describe.skipIf(!ok)('writers of the organisers’ pages (database)', async () =
 						.update(schema.appUser)
 						.set({ groups: [{ groupNo: '2', name: 'Annan påhittad kår' }] })
 						.where(eq(schema.appUser.id, w.owner));
+					await db.insert(schema.siteAdmin).values({ userId: w.other, grantedBy: 'cli:test', reason: 'Test' }).onConflictDoNothing();
 					return adminPage.actions.owningOrganisation(
 						pageEvent({ slug: w.comp.slug, userId: w.other, siteAdmin: true, form: { owner: 'kar:2', reason: 'Ägaren har bett om det' }, beforeForm })
 					);

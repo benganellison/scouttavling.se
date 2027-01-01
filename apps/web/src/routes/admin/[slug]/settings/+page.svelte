@@ -88,6 +88,7 @@
 			<div class="field wide">
 				{#if isOwner && data.owners.length}
 					<label for="owner">Arrangerande organisation</label>
+					<input type="hidden" name="ownerWhenLoaded" value={data.owner} />
 					<select
 						id="owner"
 						name="owner"
@@ -393,7 +394,7 @@
 		meId={data.user.id}
 		power={data.roles.includes('owner') ? 'owner' : canEdit ? 'organiser' : null}
 		{form}
-		lead="Ägare kan ändra allt, även vilka som är ägare. Arrangörer kan ändra allt utom ägarna och den arrangerande organisationen. Tävlingen har alltid minst en ägare. Alla loggar in med ScoutID."
+		lead="Ägare kan ändra allt, även vilka som är ägare. Tävlingen har alltid minst en ägare. Alla loggar in med ScoutID."
 	/>
 </section>
 

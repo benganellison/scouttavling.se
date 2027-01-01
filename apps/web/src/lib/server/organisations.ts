@@ -15,14 +15,12 @@ import * as v from 'valibot';
 import { enteredMemberNo, enteredOrgNo, numberInText } from '#lib/identityNumbers.ts';
 import { UUID } from '#lib/uuid.ts';
 import { db, schema, type Tx } from './db/index.ts';
-import { reasonError, writeAudit, type Actor } from './audit.ts';
+import { writeAudit, type Actor } from './audit.ts';
 import { inTime } from './inCompetition.ts';
-import { checkField, parseForm, requiredText, type FieldErrors } from './forms.ts';
-import { adminActor } from './siteAdmin.ts';
+import { parseForm, requiredText, type FieldErrors } from './forms.ts';
+import { noNul, numberInReason, reasonField, wrongReason } from './keptReason.ts';
+import { adminActor, isSiteAdmin } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
-
-/** A NUL: PostgreSQL can't store it, and would answer with an error. */
-const noNul = v.check<string, string>((s) => !s.includes('\0'), 'Texten innehåller ett tecken som inte går att spara.');
 
 /** A field with a check of its own, which gives the value to store or what to say. */
 const entered = <K extends string>(key: K, check: (typed: string) => Record<K, string> | { error: string }) =>
@@ -36,17 +34,6 @@ const entered = <K extends string>(key: K, check: (typed: string) => Record<K, s
 		})
 	);
 
-const reason = v.pipe(
-	v.optional(v.string(), ''),
-	v.trim(),
-	v.check(
-		(s) => !reasonError(s),
-		(issue) => reasonError(issue.input)!
-	),
-	noNul
-);
-const numberInReason = (what: string) => `Anledningen innehåller ${what}. Ta bort det, för anledningen sparas för alltid.`;
-
 const AddOrganisation = v.object({
 	name: v.pipe(
 		requiredText(2, 80, 'Namnet ska vara 2–80 tecken.'),
@@ -57,7 +44,7 @@ const AddOrganisation = v.object({
 	),
 	orgNo: entered('orgNo', enteredOrgNo),
 	memberNo: entered('memberNo', enteredMemberNo),
-	reason
+	reason: reasonField
 });
 
 /** Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. */
@@ -66,11 +53,11 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 	const errors: FieldErrors = r.ok ? {} : r.errors;
 	// Compared as typed, also when the numbers are refused in their own fields.
 	const text = (k: string) => (typeof form[k] === 'string' ? form[k] : '');
-	const typed = { orgNo: text('orgNo'), memberNo: text('memberNo') };
+	const typed = { orgNo: text('orgNo'), memberNos: [text('memberNo')] };
 	const inName = numberInText(text('name'), typed);
-	const inReason = numberInText(text('reason'), typed);
+	const inReason = numberInReason(text('reason'), typed);
 	if (inName) errors.name ??= `Namnet innehåller ${inName}. Ta bort det.`;
-	if (inReason) errors.reason ??= numberInReason(inReason);
+	if (inReason) errors.reason ??= inReason;
 	if (!r.ok || Object.keys(errors).length) return { errors };
 	const { name, orgNo, memberNo, reason } = r.data;
 
@@ -99,17 +86,17 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 	});
 }
 
-interface Person {
+interface Login {
+	/** null until somebody has logged in with the number. */
+	name: string | null;
+	suspended: boolean;
+}
+interface Person extends Login {
 	rowId: string;
 	memberNo: string;
-	account: { id: string; name: string; suspended: boolean } | null;
+	userId: string | null;
 }
-const canLogIn = (p: Person) => !!p.account && !p.account.suspended;
-
-async function isSiteAdmin(tx: Tx, userId: string): Promise<boolean> {
-	const a = schema.siteAdmin;
-	return (await tx.select({ id: a.userId }).from(a).where(eq(a.userId, userId)).limit(1)).length > 0;
-}
+const canLogIn = (p: Login) => p.name !== null && !p.suspended;
 
 async function holdOrganisationFor(actor: Actor, tx: Tx, id: string) {
 	if (!UUID.test(id) || !actor.userId) return null;
@@ -133,21 +120,15 @@ async function holdOrganisationFor(actor: Actor, tx: Tx, id: string) {
 	if (!mayChange) return null;
 	const people: Person[] = rows.map((p) => {
 		const a = accounts.find((x) => x.memberNo === p.memberNo);
-		return { ...p, account: a ? { id: a.id, name: a.name, suspended: !!a.suspendedAt } : null };
+		return { ...p, userId: a?.id ?? null, name: a?.name ?? null, suspended: !!a?.suspendedAt };
 	});
 	return { organisation, people, self };
 }
 type HeldOrganisation = NonNullable<Awaited<ReturnType<typeof holdOrganisationFor>>>;
 
-function wrongReason(actor: Actor, held: HeldOrganisation, typedNo = ''): string | null {
+function wrongAdminReason(actor: Actor, held: HeldOrganisation, typedNo = ''): string | null {
 	if (actor.kind !== 'site_admin') return null;
-	const text = actor.reason ?? '';
-	const invalid = checkField(reason, text);
-	if (invalid) return invalid;
-	const found = [typedNo, ...held.people.map((p) => p.memberNo)]
-		.map((memberNo) => numberInText(text, { memberNo, orgNo: held.organisation.orgNo }))
-		.find((what) => what);
-	return found ? numberInReason(found) : null;
+	return wrongReason(actor.reason ?? '', { memberNos: [typedNo, ...held.people.map((p) => p.memberNo)], orgNo: held.organisation.orgNo });
 }
 
 /** What a change of the representatives ends in. null: there is no such organisation, or the person may not change it. */
@@ -159,13 +140,13 @@ export async function addRepresentative(actor: Actor, organisationId: string, ty
 		const held = await holdOrganisationFor(actor, tx, organisationId);
 		if (!held) return null;
 		const errors: FieldErrors = {};
-		const wrong = wrongReason(actor, held, typed);
+		const wrong = wrongAdminReason(actor, held, typed);
 		if (wrong) errors.reason = wrong;
 		const entry = enteredMemberNo(typed);
 		if ('error' in entry) return { errors: { ...errors, memberNo: entry.error } };
 		const { memberNo } = entry;
 		const already = held.people.find((p) => p.memberNo === memberNo);
-		if (already) errors.memberNo = `${already.account?.name ?? 'Någon med det numret'} företräder redan organisationen.`;
+		if (already) errors.memberNo = `${already.name ?? 'Någon med det numret'} företräder redan organisationen.`;
 		if (Object.keys(errors).length) return { errors };
 
 		const [added] = await tx
@@ -198,7 +179,7 @@ export async function removeRepresentative(actor: Actor, organisationId: string,
 	return db.transaction(async (tx) => {
 		const held = await holdOrganisationFor(actor, tx, organisationId);
 		if (!held) return null;
-		const wrong = wrongReason(actor, held);
+		const wrong = wrongAdminReason(actor, held);
 		if (wrong) return { errors: { reason: wrong } };
 		const refused = (representative: string) => ({ errors: { representative } });
 		const person = held.people.find((p) => p.rowId === representativeId);
@@ -213,18 +194,17 @@ export async function removeRepresentative(actor: Actor, organisationId: string,
 			action: 'organisation.representative_remove',
 			targetType: 'organisation',
 			targetId: organisationId,
-			details: { representativeId: person.rowId, ...(person.account && { userId: person.account.id }) }
+			details: { representativeId: person.rowId, ...(person.userId && { userId: person.userId }) }
 		});
-		return { message: `${person.account?.name ?? 'Personen'} företräder inte längre organisationen.`, self: person.account?.id === held.self.id };
+		return { message: `${person.name ?? 'Personen'} företräder inte längre organisationen.`, self: person.userId === held.self.id };
 	});
 }
 
 /** null: somebody can act for the organisation. */
-export type Nobody = 'not logged in' | 'suspended' | null;
-function nobodyOf(people: readonly { name: string | null; suspended: boolean }[]): Nobody {
-	const loggedIn = people.filter((p) => p.name !== null);
-	if (!loggedIn.length) return 'not logged in';
-	return loggedIn.every((p) => p.suspended) ? 'suspended' : null;
+export type WhyNobodyCanAct = 'not logged in' | 'suspended' | null;
+function whyNobodyCanAct(people: readonly Login[]): WhyNobodyCanAct {
+	if (people.some(canLogIn)) return null;
+	return people.some((p) => p.name !== null) ? 'suspended' : 'not logged in';
 }
 
 export async function listOrganisations() {
@@ -234,7 +214,10 @@ export async function listOrganisations() {
 		db.select({ organisationId: r.organisationId, name: u.name, suspendedAt: u.suspendedAt }).from(r).leftJoin(u, eq(u.memberNo, r.memberNo))
 	]);
 	const of = Map.groupBy(people, (p) => p.organisationId);
-	return organisations.map((x) => ({ ...x, nobody: nobodyOf((of.get(x.id) ?? []).map((p) => ({ name: p.name, suspended: !!p.suspendedAt }))) }));
+	return organisations.map((x) => ({
+		...x,
+		whyNobodyCanAct: whyNobodyCanAct((of.get(x.id) ?? []).map((p) => ({ name: p.name, suspended: !!p.suspendedAt })))
+	}));
 }
 
 export async function representedBy(userId: string): Promise<{ id: string; name: string }[]> {
@@ -248,12 +231,9 @@ export async function representedBy(userId: string): Promise<{ id: string; name:
 		.orderBy(asc(o.name), asc(o.id));
 }
 
-export interface Representative {
+export interface Representative extends Login {
 	id: string;
 	memberNo: string;
-	/** null until somebody has logged in with the number. */
-	name: string | null;
-	suspended: boolean;
 	/** null when that account is gone. */
 	addedBy: string | null;
 	addedAt: Date;
@@ -281,5 +261,5 @@ export async function organisationWithRepresentatives(id: string) {
 		.where(eq(r.organisationId, id))
 		.orderBy(asc(r.addedAt), asc(r.id));
 	const representatives: Representative[] = rows.map(({ suspendedAt, ...p }) => ({ ...p, suspended: !!suspendedAt }));
-	return { organisation: { ...organisation, nobody: nobodyOf(representatives) }, representatives };
+	return { organisation: { ...organisation, whyNobodyCanAct: whyNobodyCanAct(representatives) }, representatives };
 }
