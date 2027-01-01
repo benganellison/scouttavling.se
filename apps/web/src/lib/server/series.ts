@@ -14,7 +14,7 @@ import { getResults } from './results.ts';
 import { activeInvites, rotateInvite } from './invites.ts';
 import { addDays, editionShiftDays, shiftDate } from '#lib/series/dates.ts';
 import { seriesRole } from './ownership.ts';
-import { NOT_YOUR_COMPETITION, NOT_YOUR_SERIES, ORGANISERS, asMember, asSeriesOrganiser, type Right } from './right.ts';
+import { NOT_YOUR_COMPETITION, NOT_YOUR_SERIES, ORGANISERS, asSeriesOrganiser, byRole, type Right } from './right.ts';
 import { slugify } from '#lib/routing/slugs.ts';
 import { stripYear, yearIn } from '#lib/series/names.ts';
 import { stationsOf, tracksOf } from './queries.ts';
@@ -87,7 +87,7 @@ export async function requireNextEditionSource(event: RequestEvent, slug: string
 	if (!(await organisesEdition(user.id, comp.id))) error(403, NOT_YOUR_COMPETITION);
 	// A suspended competition (site admin) is frozen: no new year from it either.
 	refuseIfSuspended(comp);
-	return { user, comp, right: asMember(comp.id, { userId: user.id, roles: ORGANISERS, accessId: null }) };
+	return { user, comp, right: byRole(comp.id, { userId: user.id, roles: ORGANISERS, temporaryAccess: false }) };
 }
 
 /** The user is owner or organiser of this edition. */

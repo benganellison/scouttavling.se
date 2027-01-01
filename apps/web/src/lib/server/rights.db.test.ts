@@ -2,8 +2,8 @@
  * Integration test against the dev/CI database. Every action on the organisers' and site admins' pages, with and
  * without the right.
  *
- * A NEW ACTION under routes/admin or routes/site-admin, or a POST, PUT, PATCH or DELETE in a +server.ts there: add it to
- * `ACTIONS`, or to `NOTHING_TO_CHECK` with the reason.
+ * A NEW ACTION under routes/admin or routes/site-admin, or a POST, PUT, PATCH or DELETE in a +server.ts there: add it to `ACTIONS`, or to
+ * `NOTHING_TO_CHECK` with the reason.
  * All data is invented and removed afterwards.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -55,8 +55,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 	const memberNo = () => `9${randomInt(1e10, 1e11)}`;
 	const picture = () => new File([Buffer.from(encodePng(64, 64, () => [0, 54, 96, 255]))], 'bild.png', { type: 'image/png' });
 
-	/** What every action needs to have something to change: `admin` is a site admin, and `other` has nothing to do with the competition. */
-	async function setup() {
+	async function somethingToChangeForEveryAction() {
 		const world = await newWorld();
 		const { owner, organiser, other } = world;
 		const competitionId = world.comp.id;
@@ -152,15 +151,13 @@ describe.skipIf(!ok)('rights (database)', async () => {
 			parked: { id: parked.id, seen: parked.seen }
 		};
 	}
-	type W = Awaited<ReturnType<typeof setup>>;
+	type W = Awaited<ReturnType<typeof somethingToChangeForEveryAction>>;
 
 	interface Row {
 		form?: (w: W) => Fields;
 		params?: (w: W) => Record<string, string>;
-		/** Who is signed in. Default: the site admin under site-admin, else the owner. */
-		as?: 'organiser';
-		/** The competition is closed first. */
-		closed?: boolean;
+		insteadOfOwner?: 'organiser';
+		closedFirst?: boolean;
 	}
 	const patrolForm = (number: number) => () => ({
 		name: 'Kvar',
@@ -188,6 +185,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 	const restorePatrol: Row = { form: (w) => ({ id: w.removed.id }) };
 	const restoreMembers: Row = { form: (w) => ({ id: w.removedMember }) };
 
+	const SHOW_YEAR = 'admin/series/[slug] archive';
 	const ACTIONS: Record<string, Row> = {
 		'admin/[slug] status': { form: () => ({ to: 'draft' }) },
 		'admin/[slug]/settings basics': { form: () => ({ name: 'Nytt namn', location: 'Skogen', owner: 'kar:1' }) },
@@ -204,7 +202,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		'admin/[slug]/settings memberRole': { form: (w) => ({ userId: w.organiser, role: 'owner' }) },
 		'admin/[slug]/settings memberRemove': { form: (w) => ({ userId: w.organiser }) },
 		'admin/[slug]/settings memberTransfer': { form: (w) => ({ userId: w.organiser }) },
-		'admin/[slug]/settings memberLeave': { as: 'organiser' },
+		'admin/[slug]/settings memberLeave': { insteadOfOwner: 'organiser' },
 		'admin/[slug]/results publish': { form: () => ({ on: '1' }) },
 		'admin/[slug]/live backup': { form: () => ({ on: '1' }) },
 		'admin/[slug]/messages send': { form: () => ({ title: 'Hej', body: 'Hej', audience: 'all' }) },
@@ -239,12 +237,12 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		'admin/[slug]/next-edition default': {
 			form: (w) => ({ name: 'Påhittade 2100', slug: `${w.comp.slug}-2100`, date_0: '2100-05-15', date_1: '2100-05-16', date_2: '2100-05-17' })
 		},
-		'admin/[slug]/anonymise default': { form: (w) => ({ confirm: w.comp.name }), closed: true },
+		'admin/[slug]/anonymise default': { form: (w) => ({ confirm: w.comp.name }), closedFirst: true },
 		'admin/series/[slug] appearance': { form: () => ({ accentColor: '#003660' }) },
 		'admin/series/[slug] upload': { form: () => ({ kind: 'event_logo', file: picture() }) },
 		'admin/series/[slug] removeImage': { form: () => ({ kind: 'cover' }) },
 		'admin/series/[slug] classColors': { form: () => ({ class: 'Rover', color_Rover: '#003660' }) },
-		'admin/series/[slug] archive': { form: (w) => ({ edition: w.comp.slug, show: '0' }) },
+		[SHOW_YEAR]: { form: (w) => ({ edition: w.comp.slug, show: '0' }) },
 		'admin/series/[slug] memberAdd': { form: newOrganiser },
 		'admin/series/[slug] memberRole': { form: otherOwner },
 		'admin/series/[slug] memberRemove': { form: otherOwner },
@@ -260,7 +258,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		'site-admin/c/[slug] owningOrganisation': { form: () => ({ owner: 'kar:2', reason }) },
 		'site-admin/c/[slug] suspend': { form: () => ({ suspend: '1', reason }) },
 		'site-admin/c/[slug] access': { form: () => ({ hours: '2', reason }) },
-		'site-admin/c/[slug] anonymise': { form: (w) => ({ confirm: w.comp.name, reason }), closed: true },
+		'site-admin/c/[slug] anonymise': { form: (w) => ({ confirm: w.comp.name, reason }), closedFirst: true },
 		'site-admin/s/[slug] memberAdd': { form: newOrganiser },
 		'site-admin/s/[slug] memberRole': { form: otherOwner },
 		'site-admin/s/[slug] memberRemove': { form: otherOwner },
@@ -285,7 +283,8 @@ describe.skipIf(!ok)('rights (database)', async () => {
 
 	const isPlatforms = (name: string) => name.startsWith('site-admin/');
 	const isSeries = (name: string) => name.startsWith('admin/series/');
-	const signedIn = (w: W, name: string) => (isPlatforms(name) ? w.admin : w[ACTIONS[name].as ?? 'owner']);
+	const alsoInASuspendedCompetition = (name: string) => isSeries(name) && name !== SHOW_YEAR;
+	const signedIn = (w: W, name: string) => (isPlatforms(name) ? w.admin : w[ACTIONS[name].insteadOfOwner ?? 'owner']);
 
 	async function act(w: W, name: string, userId: string) {
 		const { form, params } = ACTIONS[name];
@@ -298,9 +297,8 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		await tx.select().from(schema.series).where(eq(schema.series.id, w.series.id)).for('update');
 	};
 	type Take = (tx: Tx, w: W, userId: string) => Promise<unknown>;
-	/** What the action answers, or throws, when `take` was done just before its turn. */
-	async function answer(w: W, name: string, take: Take, userId = signedIn(w, name)): Promise<unknown> {
-		if (ACTIONS[name].closed) await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, w.comp.id));
+	async function answerOrErrorAfter(take: Take, w: W, name: string, userId = signedIn(w, name)): Promise<unknown> {
+		if (ACTIONS[name].closedFirst) await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, w.comp.id));
 		const [r] = await inTurn(
 			async (tx) => {
 				await hold(tx, w);
@@ -323,6 +321,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		]);
 	};
 
+	const nothing: Take = async () => {};
 	const suspendPerson: Take = (tx, _, userId) => suspending(userId)(tx);
 	const suspendCompetition: Take = (tx, w) => tx.update(schema.competition).set({ suspendedAt: new Date() }).where(eq(schema.competition.id, w.comp.id));
 	const removeRole: Take = async (tx, w, userId) => {
@@ -351,21 +350,43 @@ describe.skipIf(!ok)('rights (database)', async () => {
 			['somebody without the role', removeRole, refusal],
 			['somebody who is suspended', suspendPerson, refusal]
 		];
-		return isSeries(name) ? ofAPerson : [...ofAPerson, ['anybody, in a suspended competition', suspendCompetition, SUSPENDED]];
+		return alsoInASuspendedCompetition(name) ? ofAPerson : [...ofAPerson, ['anybody, in a suspended competition', suspendCompetition, SUSPENDED]];
 	};
 
+	async function expectSavedAfter(take: Take, name: string) {
+		const r = (await answerOrErrorAfter(take, await somethingToChangeForEveryAction(), name)) as { status?: number } | undefined;
+		expect(r?.status ?? 200, JSON.stringify(r)).toBeLessThan(400);
+	}
+
 	describe.each(Object.keys(ACTIONS))('%s', (name) => {
-		it('is saved for those who may', async () => {
-			const r = (await answer(await setup(), name, async () => {})) as { status?: number } | undefined;
-			expect(r?.status ?? 200, JSON.stringify(r)).toBeLessThan(400);
-		});
+		it('is saved for those who may', () => expectSavedAfter(nothing, name));
 
 		it.each(casesOf(name))('is refused for %s', async (_, take, refusal) => {
-			const w = await setup();
+			const w = await somethingToChangeForEveryAction();
 			const before = await saved(w);
-			expect(await answer(w, name, take)).toMatchObject(refusal);
+			expect(await answerOrErrorAfter(take, w, name)).toMatchObject(refusal);
 			expect(await saved(w)).toEqual(before);
 		});
+	});
+
+	it.each(Object.keys(ACTIONS).filter(alsoInASuspendedCompetition))('%s is saved also in a suspended competition', (name) =>
+		expectSavedAfter(suspendCompetition, name)
+	);
+
+	it('a year is shown or hidden although another year in the series is suspended', async () => {
+		const w = await somethingToChangeForEveryAction();
+		const other = await newWorld();
+		made.comps.push(other.comp.id);
+		made.users.push(other.owner, other.organiser, other.other);
+		await db.update(schema.competition).set({ seriesId: w.series.id, suspendedAt: new Date() }).where(eq(schema.competition.id, other.comp.id));
+		expect(await act(w, SHOW_YEAR, w.owner)).toMatchObject({ ok: true });
+		const years = await db.select().from(schema.competition).where(eq(schema.competition.seriesId, w.series.id));
+		expect(new Map(years.map((c) => [c.id, c.archivePublic]))).toEqual(
+			new Map([
+				[w.comp.id, false],
+				[other.comp.id, true]
+			])
+		);
 	});
 
 	describe('with temporary access', () => {
@@ -376,11 +397,26 @@ describe.skipIf(!ok)('rights (database)', async () => {
 				.update(schema.siteAdminAccess)
 				.set({ expiresAt: new Date(Date.now() - 1000) })
 				.where(mine(w));
-		async function withAccess() {
-			const w = await setup();
-			await db
+		const give = (q: Tx | typeof db, w: W) =>
+			q
 				.insert(schema.siteAdminAccess)
 				.values({ userId: w.admin, competitionId: w.comp.id, role: 'organiser', reason, expiresAt: new Date(Date.now() + 3600_000) });
+		const renew: Take = async (tx, w, userId) => {
+			await end(tx, w, userId);
+			await give(tx, w);
+		};
+		const moveToSomebodyElse: Take = (tx, w) => tx.update(schema.siteAdminAccess).set({ userId: w.other }).where(mine(w));
+		const moveToAnotherCompetition: Take = async (tx, w) => {
+			const [c] = await tx
+				.insert(schema.competition)
+				.values({ slug: `${w.comp.slug}-annan`, name: 'Annan', startDate: '2099-05-15', endDate: '2099-05-15', patrolCodeKey: 'k' })
+				.returning();
+			made.comps.push(c.id);
+			await tx.update(schema.siteAdminAccess).set({ competitionId: c.id }).where(mine(w));
+		};
+		async function withAccess() {
+			const w = await somethingToChangeForEveryAction();
+			await give(db, w);
 			return w;
 		}
 
@@ -389,11 +425,27 @@ describe.skipIf(!ok)('rights (database)', async () => {
 
 			it('is saved while the access lasts', async () => {
 				const w = await withAccess();
-				expect(await answer(w, name, async () => {}, w.admin)).not.toHaveProperty('status');
+				expect(await answerOrErrorAfter(nothing, w, name, w.admin)).not.toHaveProperty('status');
+			});
+
+			it('is saved when the access is renewed before its turn', async () => {
+				const w = await withAccess();
+				expect(await answerOrErrorAfter(renew, w, name, w.admin)).not.toHaveProperty('status');
+			});
+
+			it('is saved when it waits for the access to be renewed', async () => {
+				const w = await withAccess();
+				const [r] = await inTurn(
+					(tx) => renew(tx, w, w.admin),
+					() => act(w, name, w.admin)
+				);
+				expect(r).toMatchObject({ status: 'fulfilled', value: expect.not.objectContaining({ status: expect.anything() }) });
 			});
 
 			it.each<Case>([
 				['when it has ended', end, NOT_YOURS],
+				['when only somebody else has one', moveToSomebodyElse, NOT_YOURS],
+				['when it is for another competition', moveToAnotherCompetition, NOT_YOURS],
 				['when it has expired', expire, NOT_YOURS],
 				['for somebody who is no longer a site admin', revokeSiteAdmin, NOT_YOURS],
 				['for a site admin who is suspended', suspendPerson, NOT_YOURS],
@@ -401,7 +453,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 			])('is refused %s', async (_, take, refusal) => {
 				const w = await withAccess();
 				const before = await saved(w);
-				expect(await answer(w, name, take, w.admin)).toMatchObject(refusal);
+				expect(await answerOrErrorAfter(take, w, name, w.admin)).toMatchObject(refusal);
 				expect(await saved(w)).toEqual(before);
 			});
 		});

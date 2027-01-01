@@ -3,7 +3,7 @@ import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
 import { db, schema } from './db';
 import { ARCHIVED, inTime } from './inCompetition.ts';
 import type { KeptReason } from './keptReason.ts';
-import { ACCOUNT_SUSPENDED, COMPETITION_SUSPENDED, NOT_YOUR_COMPETITION, asMember } from './right.ts';
+import { ACCOUNT_SUSPENDED, COMPETITION_SUSPENDED, NOT_YOUR_COMPETITION, byRole } from './right.ts';
 
 /**
  * Organiser sessions (BFF pattern, contract C5): the browser only ever holds an
@@ -192,6 +192,6 @@ export async function requireCompetition(
 	// next-edition form only reads it: requireNextEditionSource, and the layout passes readOnly.)
 	// Answered early here; the rule itself is in inCompetition.ts.
 	if (comp.anonymisedAt && write) error(409, ARCHIVED);
-	const right = asMember(comp.id, { userId: user.id, roles, accessId: access?.id ?? null });
+	const right = byRole(comp.id, { userId: user.id, roles, temporaryAccess: !!access });
 	return { user, comp, roles: mine, access, right };
 }

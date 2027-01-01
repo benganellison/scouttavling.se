@@ -26,7 +26,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Change, ChangeKind } from './changes.ts';
 import { db, schema, type CompRow, type Tx } from './db/index.ts';
 import { GAVE_UP_WAITING } from './locks.ts';
-import { ACCOUNT_SUSPENDED, checkRight, checkSeriesRight, holdAccount, type Right, type SeriesRight } from './right.ts';
+import { ACCOUNT_SUSPENDED, checkEdition, checkRight, checkSeriesRight, holdAccount, type Right, type SeriesRight } from './right.ts';
 
 /** Why nothing can be changed after "Ta bort personuppgifter". */
 export const ARCHIVED = 'Tävlingen är arkiverad och kan inte ändras. Personuppgifterna är borttagna, så inget sparades.';
@@ -54,21 +54,25 @@ class Held<L extends Lock> {
 	#tx: Tx;
 	#changes = new Map<string, Change>();
 	#usable = true;
+	#checkMayChange: () => void;
 	constructor(
 		tx: Tx,
 		/** The competition as it was when it was locked. */
 		readonly comp: CompRow,
-		readonly lock: L
+		readonly lock: L,
+		checkMayChange: () => void = () => {}
 	) {
+		this.#checkMayChange = checkMayChange;
 		this.#tx = tx;
 	}
 
 	get id(): string {
 		return this.comp.id;
 	}
-	/** The transaction. Not to be kept: it ends with the function that got the handle. */
+	/** The transaction. Not to be kept: it ends with the function that got the handle. Throws 423 for a suspended edition (`inEditions`). */
 	get tx(): Tx {
 		this.#check();
+		this.#checkMayChange();
 		return this.#tx;
 	}
 
@@ -178,7 +182,8 @@ export async function inCompetition<T, L extends Lock = 'share'>(
 /**
  * Changes something that all editions of a series share, such as its look, one at a time for the series. Archived
  * editions are included. Two at once don't deadlock: `editions` are locked in id order, and their changes are saved in
- * that order. Answers what `checkSeriesRight` does, and 503 (`BUSY`).
+ * that order. Answers what `checkSeriesRight` does, and 503 (`BUSY`). Write to the series with `tx`, and to an edition with
+ * its own: that answers 423 when the edition is suspended, and the others can still be changed.
  */
 export async function inEditions<T, L extends Exclude<Lock, 'alone'> = 'share'>(
 	right: SeriesRight,
@@ -191,7 +196,7 @@ export async function inEditions<T, L extends Exclude<Lock, 'alone'> = 'share'>(
 		const rows = await inTime(tx.select().from(c).where(eq(c.seriesId, right.seriesId)).orderBy(asc(c.id)).for(STRENGTH[as]));
 		await inTime(tx.select({ id: s.id }).from(s).where(eq(s.id, right.seriesId)).for('no key update'));
 		await inTime(checkSeriesRight(tx, right));
-		const editions = rows.map((comp) => new Held(tx, comp, as as AtLeast<L>));
+		const editions = rows.map((comp) => new Held(tx, comp, as as AtLeast<L>, () => checkEdition(right, comp)));
 		held.push(...editions);
 		return fn(tx, editions);
 	});

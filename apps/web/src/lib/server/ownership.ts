@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { MEMBER_NO, withoutSpaces } from '#lib/identityNumbers.ts';
 import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import { inCompetition, inTime, recordChange } from './inCompetition.ts';
-import { asMember, asSeriesOrganiser, asSeriesSiteAdmin, asSiteAdmin, checkSeriesRight } from './right.ts';
+import { asSeriesOrganiser, asSeriesSiteAdmin, asSiteAdmin, byRole, checkSeriesRight } from './right.ts';
 import { writeAudit, type SiteAdminActor, type UserActor } from './audit.ts';
 
 /**
@@ -27,7 +27,7 @@ export type ManagedRole = 'owner' | 'organiser';
 export type Scope = { kind: 'competition'; id: string } | { kind: 'series'; id: string };
 export type MemberOp = { op: 'set'; userId: string; role: ManagedRole } | { op: 'remove'; userId: string; onlyIf?: 'owner' };
 /** `access`: a site admin's temporary access (site_admin_access), when acting inside the admin pages. */
-export type OwnershipActor = UserActor | (SiteAdminActor & { access?: { id: string; role: ManagedRole } });
+export type OwnershipActor = UserActor | (SiteAdminActor & { access?: { role: ManagedRole } });
 
 export class OwnershipError extends Error {
 	constructor(
@@ -53,7 +53,7 @@ async function holdScope(scope: Scope, actor: OwnershipActor, change: (tx: Tx, s
 	const person = { id: actor.userId };
 	if (scope.kind === 'competition')
 		return inCompetition(
-			forThePlatform ? asSiteAdmin(scope.id, person) : asMember(scope.id, { userId: actor.userId, roles: MANAGED, accessId: access?.id ?? null }),
+			forThePlatform ? asSiteAdmin(scope.id, person) : byRole(scope.id, { userId: actor.userId, roles: MANAGED, temporaryAccess: !!access }),
 			async (c) => {
 				await change(c.tx, c.comp.seriesId);
 				recordChange(c, 'competition', c.id);
@@ -214,7 +214,6 @@ export async function transferOwnership(scope: Scope, actor: OwnershipActor, toU
 	);
 }
 
-/** Replaces one owner with another in one transaction. */
 export async function replaceOwnership(scope: Scope, actor: SiteAdminActor, oldUserId: string, newUserId: string) {
 	await changeMembers(
 		scope,

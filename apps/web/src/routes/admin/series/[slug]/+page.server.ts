@@ -147,9 +147,9 @@ export const actions = {
 		const show = f.get('show') === '1';
 		const found = await inEditions(
 			right,
-			async (tx, editions) => {
+			async (_, editions) => {
 				const edition = editions.find((c) => c.comp.slug === slug);
-				if (edition) await tx.update(schema.competition).set({ archivePublic: show }).where(eq(schema.competition.id, edition.id));
+				if (edition) await edition.tx.update(schema.competition).set({ archivePublic: show }).where(eq(schema.competition.id, edition.id));
 				return !!edition;
 			},
 			{ lock: 'edit' }

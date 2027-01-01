@@ -409,7 +409,7 @@ async function members(event: RequestEvent<{ slug: string }>, kind: MemberAction
 	const { comp, user, access } = await requireCompetition(event, event.params.slug, [...EDIT]);
 	const f = await event.request.formData();
 	const actor: OwnershipActor = access
-		? { kind: 'site_admin', userId: user.id, reason: access.reason, access: { id: access.id, role: 'organiser' } }
+		? { kind: 'site_admin', userId: user.id, reason: access.reason, access: { role: 'organiser' } }
 		: { kind: 'user', userId: user.id };
 	const list = await listMembers({ kind: 'competition', id: comp.id });
 	return memberAction(kind, f, { kind: 'competition', id: comp.id }, actor, new Map(list.map((m) => [m.userId, m.name])));

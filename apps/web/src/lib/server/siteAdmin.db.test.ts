@@ -31,7 +31,7 @@ describe.skipIf(!ok)('owners, site admin and audit (database)', async () => {
 	const auth = await import('./auth.ts');
 	const { inTurn } = await import('./testing/atOnce.ts');
 	const { BUSY, inCompetition } = await import('./inCompetition.ts');
-	const { asMember, asSiteAdmin, holdAccount, isSiteAdmin, waitForAccount } = await import('./right.ts');
+	const { asSiteAdmin, byRole, holdAccount, isSiteAdmin, waitForAccount } = await import('./right.ts');
 	const field = { ...(await import('./field/join.ts')), ...(await import('./field/device.ts')) };
 	const sql = postgres(URL_!, { max: 2, onnotice: () => {} });
 
@@ -243,7 +243,7 @@ describe.skipIf(!ok)('owners, site admin and audit (database)', async () => {
 	it('answers 503 to a site admin who ends or renews their access while they save with it for too long', async () => {
 		const reason = 'Ägaren bad om hjälp med kontrollerna';
 		const access = await sa.grantAccess(asAdmin(), compId, reason, 2);
-		await inCompetition(asMember(compId, { userId: u.admin.id, roles: ['organiser'], accessId: access.id }), async () => {
+		await inCompetition(byRole(compId, { userId: u.admin.id, roles: ['organiser'], temporaryAccess: true }), async () => {
 			await Promise.all([
 				expect(sa.endAccess(asAdmin(), access.id)).rejects.toMatchObject({ status: 503, body: { message: BUSY } }),
 				expect(sa.grantAccess(asAdmin(), compId, reason, 4)).rejects.toMatchObject({ status: 503, body: { message: BUSY } })
@@ -311,7 +311,7 @@ describe.skipIf(!ok)('owners, site admin and audit (database)', async () => {
 		const results = await inTurn(
 			(tx) => holdAccount(tx, u.bo.id),
 			() => sa.setUserSuspended(asAdmin(), u.bo.id, true, 'Bara ett test av ordningen'),
-			() => inCompetition(asMember(compId, { userId: u.bo.id, roles: ['organiser'], accessId: null }), async () => 'saved')
+			() => inCompetition(byRole(compId, { userId: u.bo.id, roles: ['organiser'], temporaryAccess: false }), async () => 'saved')
 		);
 		expect(results).toMatchObject([{ status: 'fulfilled' }, { status: 'rejected', reason: { status: 403 } }]);
 		await sa.setUserSuspended(asAdmin(), u.bo.id, false, 'Bara ett test av ordningen');

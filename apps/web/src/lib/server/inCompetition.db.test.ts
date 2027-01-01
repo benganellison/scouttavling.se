@@ -15,7 +15,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 }, async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const entry = await import('./inCompetition.ts');
-	const { asMember, asSeriesOrganiser, waitForAccount, withoutAccount } = await import('./right.ts');
+	const { asSeriesOrganiser, asSeriesSiteAdmin, byRole, waitForAccount, withoutAccount } = await import('./right.ts');
 	const { ARCHIVED, BUSY, inCompetition, inEditions, inNewCompetition, lockPatrols, newCompetition, recordChange, unlessArchived } = entry;
 	const { holding, inTurn, waitingFor } = await import('./testing/atOnce.ts');
 	const { error, fail } = await import('@sveltejs/kit');
@@ -166,7 +166,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 
 	describe('who asks', () => {
 		const renameAs = (right: Parameters<typeof inCompetition>[0]) => inCompetition(right, (c) => rename(c, 'Nytt'), { lock: 'edit' });
-		const member = (userId: string, roles: ('owner' | 'organiser' | 'hq')[]) => asMember(id, { userId, roles, accessId: null });
+		const member = (userId: string, roles: ('owner' | 'organiser' | 'hq')[]) => byRole(id, { userId, roles, temporaryAccess: false });
 
 		it('needs one of the roles', async () => {
 			const hq = await person('hq');
@@ -178,7 +178,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 
 		it('hears that the competition is archived also when the removal took their role', async () => {
 			const old = await archived();
-			const right = asMember(old, { userId: await person(), roles: ['hq'], accessId: null });
+			const right = byRole(old, { userId: await person(), roles: ['hq'], temporaryAccess: false });
 			await expect(inCompetition(right, async () => {})).rejects.toMatchObject({ status: 409, body: { message: ARCHIVED } });
 		});
 
@@ -360,6 +360,32 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			);
 			expect((await Promise.allSettled([...all, ...each])).filter((r) => r.status === 'rejected')).toEqual([]);
 			for (const e of s.editions) expect(await changes(e)).toHaveLength(11);
+		});
+
+		it('are changed one by one, except a suspended one, which only a site admin changes', async () => {
+			const s = await newSeries({}, { suspendedAt: new Date() }, {});
+			const admin = await person();
+			await db.insert(schema.siteAdmin).values({ userId: admin, grantedBy: 'cli:test', reason: 'Bara ett test' });
+			const suspended = (c: HeldCompetition) => !!c.comp.suspendedAt;
+			const renameThose = (right: typeof s.right, which: (c: HeldCompetition) => boolean) =>
+				inEditions(
+					right,
+					async (tx, editions) => {
+						await tx.update(schema.series).set({ name: 'Ny serie' }).where(eq(schema.series.id, s.id));
+						for (const c of editions) recordChange(c, 'competition', c.id);
+						for (const c of editions.filter(which)) await rename(c, 'Ny');
+					},
+					{ lock: 'edit' }
+				);
+			const seriesName = async () => (await db.select().from(schema.series).where(eq(schema.series.id, s.id)))[0].name;
+			const names = async () => (await Promise.all(s.editions.map(nameOf))).toSorted();
+
+			await expect(renameThose(s.right, () => true)).rejects.toMatchObject({ status: 423 });
+			expect([await seriesName(), ...(await names())]).toEqual(['Låsserien', 'Låstest', 'Låstest', 'Låstest']);
+			await renameThose(s.right, (c) => !suspended(c));
+			expect([await seriesName(), ...(await names())]).toEqual(['Ny serie', 'Låstest', 'Ny', 'Ny']);
+			await renameThose(asSeriesSiteAdmin(s.id, { id: admin }), suspended);
+			expect(await names()).toEqual(['Ny', 'Ny', 'Ny']);
 		});
 
 		it('may be none', async () => {

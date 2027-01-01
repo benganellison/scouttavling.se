@@ -21,12 +21,12 @@ export function notFound(): never {
 	error(404, 'Sidan finns inte');
 }
 
-interface Member {
+interface RoleHolder {
 	userId: string;
 	roles: readonly CompetitionRole[];
-	accessId: string | null;
+	temporaryAccess: boolean;
 }
-type Account = ({ as: 'member' } & Member) | { as: 'site admin'; userId: string };
+type Account = ({ as: 'role holder' } & RoleHolder) | { as: 'site admin'; userId: string };
 type Who = Account | { as: 'link' } | { as: 'no account' };
 
 class CompetitionRight {
@@ -60,8 +60,8 @@ export type SeriesRight = WholeSeriesRight;
 
 export const ORGANISERS: readonly CompetitionRole[] = ['owner', 'organiser'];
 
-/** For somebody with any of `roles`. `accessId`: the temporary access (site_admin_access) that let a site admin in, or null. */
-export const asMember = (competitionId: string, member: Member): Right => new CompetitionRight(competitionId, { as: 'member', ...member });
+/** For somebody with any of `roles`: their own or, with `temporaryAccess`, through any access a site admin has when it is checked. */
+export const byRole = (competitionId: string, holder: RoleHolder): Right => new CompetitionRight(competitionId, { as: 'role holder', ...holder });
 
 /** For what site admins do from /site-admin, also in a suspended competition. */
 export const asSiteAdmin = (competitionId: string, { id: userId }: Pick<SessionUser, 'id'>): Right =>
@@ -70,11 +70,11 @@ export const asSiteAdmin = (competitionId: string, { id: userId }: Pick<SessionU
 /** For those who register a patrol, or have its manage link. The writer checks the rest, such as whether registration is open. */
 export const byLink = (competitionId: string): Right => new CompetitionRight(competitionId, { as: 'link' });
 
-/** For phones, which have their own rules. */
+/** For phones, which `authenticateDevice` checks (field/device.ts). */
 export const withoutAccount = (competitionId: string): Right => new CompetitionRight(competitionId, { as: 'no account' });
 
 export const asSeriesOrganiser = (seriesId: string, { id: userId }: Pick<SessionUser, 'id'>): SeriesRight =>
-	new WholeSeriesRight(seriesId, { as: 'member', userId, roles: ORGANISERS, accessId: null });
+	new WholeSeriesRight(seriesId, { as: 'role holder', userId, roles: ORGANISERS, temporaryAccess: false });
 
 export const asSeriesSiteAdmin = (seriesId: string, { id: userId }: Pick<SessionUser, 'id'>): SeriesRight =>
 	new WholeSeriesRight(seriesId, { as: 'site admin', userId });
@@ -112,7 +112,7 @@ export async function isSiteAdmin(tx: Tx, userId: string): Promise<boolean> {
 	return rows.length > 0;
 }
 
-async function hasRole(tx: Tx, competitionId: string, { userId, roles }: Member): Promise<boolean> {
+async function hasRole(tx: Tx, competitionId: string, { userId, roles }: RoleHolder): Promise<boolean> {
 	const m = schema.competitionMember;
 	const rows = await tx
 		.select({ role: m.role })
@@ -122,15 +122,18 @@ async function hasRole(tx: Tx, competitionId: string, { userId, roles }: Member)
 	return rows.length > 0;
 }
 
-async function hasAccess(tx: Tx, competitionId: string, { userId, roles }: Member, accessId: string): Promise<boolean> {
+async function hasAccess(tx: Tx, competitionId: string, { userId, roles }: RoleHolder): Promise<boolean> {
 	if (!(await isSiteAdmin(tx, userId))) return false;
 	const x = schema.siteAdminAccess;
-	const [access] = await tx
-		.select({ expiresAt: x.expiresAt })
-		.from(x)
-		.where(and(eq(x.id, accessId), eq(x.userId, userId), eq(x.competitionId, competitionId), isNull(x.endedAt), inArray(x.role, [...roles])))
-		.for('share');
-	return !!access && access.expiresAt > new Date();
+	const held = () =>
+		tx
+			.select({ expiresAt: x.expiresAt })
+			.from(x)
+			.where(and(eq(x.userId, userId), eq(x.competitionId, competitionId), isNull(x.endedAt), inArray(x.role, [...roles])))
+			.for('share');
+	const waitForRenewal = held;
+	await waitForRenewal();
+	return (await held()).some((access) => access.expiresAt > new Date());
 }
 
 async function organisesSeriesOrEdition(tx: Tx, seriesId: string, userId: string): Promise<boolean> {
@@ -162,8 +165,7 @@ export async function checkRight(tx: Tx, right: Right, comp: CompRow): Promise<v
 		if (!(await isSiteAdmin(tx, who.userId))) notFound();
 		return;
 	}
-	const { accessId, userId } = who;
-	const may = accessId ? await hasAccess(tx, comp.id, who, accessId) : (await holdAccount(tx, userId)) && (await hasRole(tx, comp.id, who));
+	const may = who.temporaryAccess ? await hasAccess(tx, comp.id, who) : (await holdAccount(tx, who.userId)) && (await hasRole(tx, comp.id, who));
 	if (!may) error(403, NOT_YOUR_COMPETITION);
 	if (comp.suspendedAt) error(423, COMPETITION_SUSPENDED);
 }
@@ -176,4 +178,9 @@ export async function checkSeriesRight(tx: Tx, right: SeriesRight): Promise<void
 		return;
 	}
 	if (!(await holdAccount(tx, who.userId)) || !(await organisesSeriesOrEdition(tx, right.seriesId, who.userId))) error(403, NOT_YOUR_SERIES);
+}
+
+/** Throws 423 when an edition is suspended, except for a site admin. The rest of the series can still be changed. */
+export function checkEdition(right: SeriesRight, edition: CompRow): void {
+	if (edition.suspendedAt && WholeSeriesRight.who(right).as !== 'site admin') error(423, COMPETITION_SUSPENDED);
 }
