@@ -105,6 +105,9 @@ describe('a number in free text', () => {
 		['Född 2010-05-12 12:34', PERSONNUMMER],
 		['Född 10.05.12 1985', PERSONNUMMER],
 		['Född 12/5 2010-1985', PERSONNUMMER],
+		['Född 12 maj 2010-1234', PERSONNUMMER],
+		['Född 12 maj 2010, 1234', PERSONNUMMER],
+		['Född 15/10 2010 1234', PERSONNUMMER],
 		['300−0001 föreslogs 2010-05-12: 1234', MEMBER_NO]
 	])('is found in %j', (text, what) => {
 		expect(numberInText(text, typed)).toContain(what);
@@ -125,6 +128,10 @@ describe('a number in free text', () => {
 		'Mejl den 15/1 2027 kl. 10.30',
 		'Mejl den 15/1 2027, 10.30',
 		'Mejl 15.1.2027',
+		'Mejl den 15/10 2027, 12 kårer',
+		'Mejl den 15/10 2027, 10.30',
+		'Mejl 15.01.2027 10:30',
+		'Lägret 2027-01-15–2027-01-17',
 		'Mejl 15 januari 2027, 12 personer',
 		'Möte 2027-01-15, 12 kårer',
 		'Möte 2027-01-15 kl. 10:30',

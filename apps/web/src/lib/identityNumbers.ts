@@ -58,8 +58,12 @@ const alone = (digits: string) => new RegExp(String.raw`(?<!\d)${[...digits].joi
 const YEAR = String.raw`(?:19|20)\d\d`;
 const [MONTH, DAY, CLOCK] = [String.raw`(?:0?[1-9]|1[0-2])`, String.raw`(?:0?[1-9]|[12]\d|3[01])`, String.raw`(?:[01]?\d|2[0-3])[.:][0-5]\d`];
 const SEP = String.raw`[./ \p{Pd}\u2212]{1,2}`;
-const DATE = `(?:${YEAR}${SEP}${MONTH}${SEP}${DAY}|${DAY}${SEP}${MONTH}${SEP}${YEAR})`;
-const BIRTH_DATE_AND_FOUR = new RegExp(String.raw`(?<!\d)${DATE}${GAP}\d{4}(?!\d)`, 'u');
+const DAY_FIRST = `${DAY}${SEP}${MONTH}${SEP}${YEAR}`;
+const DATE = `(?:${YEAR}${SEP}${MONTH}${SEP}${DAY}|${DAY_FIRST})`;
+const MONTH_NAME = String.raw`(?:jan|feb|mar|apr|maj|jun|jul|aug|sep|okt|nov|dec)\p{L}*`;
+const BIRTH_DATE_AND_FOUR = new RegExp(String.raw`(?<!\d)(?:${DATE}|${DAY}${GAP}${MONTH_NAME}${GAP}${YEAR})${GAP}(?!${DATE})\d{4}(?!\d)`, 'iu');
+/** Dates that can't be the start of a personnummer: day first, or two in a row, with no four digits after them. */
+const WHOLE_DATES = new RegExp(String.raw`(?<!\d${GAP})(?:${DAY_FIRST}|${DATE}${GAP}${DATE})(?!\d|${GAP}\d{4}(?!\d))`, 'gu');
 /** Digits that say what they are: a date, a time, an amount in kronor and a year. */
 const HARMLESS = new RegExp(String.raw`(?<!\d)(?:${DATE}(?!\d)|(?<!\d[.:])${CLOCK}(?![.:]?\d)|\d{1,3}(?: \d{3})+ ?kr(?!\p{L})|${YEAR}(?!\d))`, 'gu');
 const LONG_NUMBER = new RegExp(String.raw`\d(?:${GAP}\d){5,}`, 'u');
@@ -95,6 +99,6 @@ export function numberInText(text: string, typed: { memberNo: string; orgNo: str
 	if (memberNo.length >= 3 && memberNo.length <= 12 && alone(memberNo).test(t)) return 'företrädarens medlemsnummer';
 	const org = enteredOrgNo(typed.orgNo);
 	const rest = 'orgNo' in org ? t.replace(alone(org.orgNo), ' ') : t;
-	if (BIRTH_DATE_AND_FOUR.test(rest) || holdsPersonnummer(rest)) return 'något som ser ut som ett personnummer';
+	if (BIRTH_DATE_AND_FOUR.test(rest) || holdsPersonnummer(rest.replace(WHOLE_DATES, ' x '))) return 'något som ser ut som ett personnummer';
 	return LONG_NUMBER.test(rest.replace(HARMLESS, ' ')) ? 'sex siffror eller fler i rad' : null;
 }
