@@ -48,6 +48,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'competition.export_personal_data': 'Exporterade personuppgifter',
 	'competition.import_gokapp': 'Importerade år från gokapp',
 	'organisation.add': 'Lade till en organisation med företrädare',
+	'organisation.representative_add': 'Lade till en företrädare',
+	'organisation.representative_remove': 'Tog bort en företrädare',
 	'user.suspend': 'Stängde av användaren',
 	'user.unsuspend': 'Öppnade användaren igen',
 	'access.grant': 'Tog tillfällig åtkomst',
@@ -197,13 +199,23 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 					.where(inArray(schema.organisationRepresentative.id, [...representativeIds]))
 			: []
 	]);
+	const removedRepresentatives = representativeIds.size
+		? await db
+				.select({ id: sql<string>`${a.details}->>'representativeId'`, hadAccount: sql<boolean>`${a.details} ? 'userId'`, name: schema.appUser.name })
+				.from(a)
+				.leftJoin(schema.appUser, sql`${schema.appUser.id}::text = ${a.details}->>'userId'`)
+				.where(and(eq(a.action, 'organisation.representative_remove'), inArray(sql`${a.details}->>'representativeId'`, [...representativeIds])))
+		: [];
 	const uName = new Map(users.map((u) => [u.id, u.name]));
 	const cMap = new Map(comps.map((c) => [c.id, c]));
 	const sMap = new Map(sers.map((s) => [s.id, s]));
 	const dName = new Map(devices.map((d) => [d.id, d.name]));
 	const oMap = new Map(organisations.map((o) => [o.id, o]));
-	const rName = new Map(representatives.map((r) => [r.id, r.name ?? 'någon som inte har loggat in']));
 	const gone = 'Borttagen användare';
+	const rName = new Map([
+		...representatives.map((r) => [r.id, r.name ?? 'någon som inte har loggat in'] as const),
+		...removedRepresentatives.map((r) => [r.id, r.hadAccount ? (r.name ?? gone) : 'någon som aldrig hade loggat in'] as const)
+	]);
 	return rows.map((r) => {
 		const comp = r.competitionId ? cMap.get(r.competitionId) : undefined;
 		const ser = r.seriesId ? sMap.get(r.seriesId) : undefined;

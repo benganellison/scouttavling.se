@@ -64,6 +64,18 @@
 			</section>
 		{/each}
 	{/if}
+
+	{#if data.organisations.length}
+		<section class="group" aria-labelledby="h-orgs" data-testid="my-organisations">
+			<div class="g-head"><h2 id="h-orgs">Organisationer du företräder</h2></div>
+			<p class="muted orgs-help">Du kan skapa tävlingar för dem, och bestämma vilka fler som får det.</p>
+			<ul class="orgs">
+				{#each data.organisations as o (o.id)}
+					<li><a href="/admin/o/{o.id}"><strong>{o.name}</strong></a></li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
 </div>
 
 <style>
@@ -190,6 +202,20 @@
 	.owner {
 		color: var(--ink-2);
 		align-self: center;
+	}
+	.orgs-help {
+		margin: 0;
+	}
+	.orgs {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.orgs a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 48px;
+		overflow-wrap: anywhere;
 	}
 	.empty {
 		display: flex;

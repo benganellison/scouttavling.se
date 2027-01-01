@@ -58,7 +58,7 @@
 				bara patrullens nummer, namn och kår.
 			</li>
 			<li><strong>Borttagna patruller och scouter:</strong> bara tävlingens ägare och arrangörer.</li>
-			<li><strong>Företrädares medlemsnummer:</strong> bara de som driver tjänsten.</li>
+			<li><strong>Företrädares namn och medlemsnummer:</strong> organisationens andra företrädare och de som driver tjänsten.</li>
 			<li><strong>Följ-länken:</strong> var patrullen är och hur det går, men inga namn på scouterna eller kontaktuppgifter.</li>
 		</ul>
 		<p>

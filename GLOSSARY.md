@@ -48,7 +48,7 @@ _Avoid_: Tävlingsledare
 A person who may set up and run a competition but not change its owners or remove personal data.
 
 **Representative** (*företrädare*):
-A person who may choose an organisation outside Scoutnet as owning organisation. Known by member number, also before they have logged in. It gives no role in the organisation's competitions.
+A person who may choose an organisation outside Scoutnet as owning organisation, and decides with the others who else may. All have the same rights. Known by member number, also before they have logged in. It gives no role in the organisation's competitions.
 _Avoid_: Owner, organiser, contact
 
 **Competition management** (*tävlingsledningen*):

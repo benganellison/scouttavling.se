@@ -8,13 +8,14 @@
  *
  * Lock order: the competition (inCompetition.ts), and then the organisation. `chooseOwner` holds the organisation's row
  * `for share` until the choice is saved. Whatever stops or renames an organisation, or removes somebody who represents
- * it, must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
+ * it (organisations.ts), must hold that row with an ordinary update or `for update`: then it is either seen by the
+ * choice or waits for it.
  * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
  * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
  *
  * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
  */
-import { asc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import * as schema from './db/schema.ts';
 import type { CompRow, Queryable, Tx } from './db/index.ts';
 import { UUID } from '#lib/uuid.ts';
@@ -127,4 +128,17 @@ export async function chooseOwner(tx: Tx, userId: string, sent: string, present?
 export function inheritedOwner(from: OwnerColumns): OwnerColumns {
 	const o = fromColumns(from);
 	return o ? toColumns(o) : { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName };
+}
+
+export async function ownedByOrganisation(q: Queryable, organisationId: string) {
+	const [c, s] = [schema.competition, schema.series];
+	const [competitions, series] = await Promise.all([
+		q
+			.select({ slug: c.slug, name: c.name, status: c.status, startDate: c.startDate, endDate: c.endDate })
+			.from(c)
+			.where(eq(c.ownerGroupNo, organisationId))
+			.orderBy(desc(c.startDate), asc(c.name)),
+		q.select({ slug: s.slug, name: s.name }).from(s).where(eq(s.ownerGroupNo, organisationId)).orderBy(asc(s.name))
+	]);
+	return { competitions, series };
 }
