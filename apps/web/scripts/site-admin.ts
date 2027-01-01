@@ -11,11 +11,12 @@
  *     npm run site-admin:grant -- 3000001 --reason "…"
  *
  * The person must have logged in once (an app_user row exists). Every grant/revoke writes an
- * audit_log row (actor_kind 'cli', details.by = "cli:<os user>"). Self-contained on purpose: only
- * `postgres`, so it runs from the production image without the SvelteKit build.
+ * audit_log row (actor_kind 'cli', details.by = "cli:<os user>"). It runs from the production image
+ * without the SvelteKit build, so what it imports must be in the Dockerfile.
  */
 import postgres from 'postgres';
 import { userInfo } from 'node:os';
+import { MEMBER_NO, numberInText, withoutInvisible } from '../src/lib/identityNumbers.ts';
 
 const USAGE = `Usage:
   site-admin grant <memberNo> --reason "<why, at least 10 characters>"
@@ -56,9 +57,14 @@ function fail(msg: string, code = 1): never {
 const { cmd, memberNo, reason } = parse(process.argv.slice(2));
 if (!['grant', 'revoke', 'list'].includes(cmd ?? '')) fail(USAGE, 2);
 if (cmd !== 'list') {
-	if (!/^\d{3,12}$/.test(memberNo)) fail(`Give a member number (digits only).\n${USAGE}`, 2);
-	if (reason.length < 10) fail(`--reason is required (at least 10 characters). Do not write patrol member names.\n${USAGE}`, 2);
+	if (!MEMBER_NO.test(memberNo)) fail(`Give a member number (digits only).\n${USAGE}`, 2);
+	if (withoutInvisible(reason).trim().length < 10) fail(`--reason is required (at least 10 characters). Do not write patrol member names.\n${USAGE}`, 2);
 	if (reason.length > 500) fail('--reason is at most 500 characters.', 2);
+	if (numberInText(reason, { memberNos: [memberNo], orgNo: '' }))
+		fail(
+			'--reason holds a member number, a personnummer, or six digits or more that could be one. Leave it out: the reason is kept for ever. Write a time with a colon.',
+			2
+		);
 }
 const url = process.env.DATABASE_URL;
 if (!url) fail('DATABASE_URL is not set.');

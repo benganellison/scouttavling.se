@@ -1,8 +1,11 @@
 /**
- * A site admin's reason, sent through every form that has one: what is kept in the audit log, and
+ * A site admin's reason, sent through every form that has one and the command line: what is kept in the audit log, and
  * what is refused. All data is invented.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import type { Fields } from './testing/pageEvent.ts';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
 
@@ -11,6 +14,9 @@ const ok = await databaseReady(URL_);
 
 vi.mock('$app/env/private', () => ({ DATABASE_URL: URL_, ORIGIN: 'http://localhost', GRANT_SIGNING_KEY: undefined }));
 vi.mock('$app/env', () => ({ dev: true }));
+
+const run = promisify(execFile);
+const WEB = fileURLToPath(new URL('../../..', import.meta.url));
 
 describe.skipIf(!ok)('a reason from a site admin (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
@@ -164,6 +170,44 @@ describe.skipIf(!ok)('a reason from a site admin (database)', async () => {
 					[w.owner.id, 'owner'],
 					[w.organiser.id, 'organiser']
 				]);
+		});
+	});
+
+	describe('on the command line', () => {
+		const cli = (command: 'grant' | 'revoke', memberNo: string, reason: string) =>
+			run('node', ['scripts/site-admin.ts', command, memberNo, '--reason', reason], {
+				cwd: WEB,
+				env: { ...process.env, DATABASE_URL: URL_, SITE_ADMIN_OPERATOR: 'vitest' }
+			});
+		const reasonsAbout = async (userId: string) =>
+			(await db.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, userId)).orderBy(schema.auditLog.at)).map((r) => r.reason);
+
+		it.each([
+			['the person’s own member number', (no: string) => `Medlem ${no} är driftansvarig`],
+			['what could be another member number', () => 'Medlem 3000001 bad om det'],
+			['a personnummer', () => 'Det är 100512-1234 som bad om det']
+		])('is refused with %s', async (_what, reason) => {
+			const { other } = await world();
+			for (const command of ['grant', 'revoke'] as const) {
+				const refused = await cli(command, other.memberNo, reason(other.memberNo)).catch((e: unknown) => e);
+				expect(refused).toMatchObject({ code: 2, stderr: expect.stringContaining('kept for ever') });
+				expect((refused as { stderr: string }).stderr).not.toMatch(/\d{5}/);
+			}
+			expect(await reasonsAbout(other.id)).toEqual([]);
+		});
+
+		it('has at least 10 characters that show', async () => {
+			const { other } = await world();
+			const refused = await cli('grant', other.memberNo, `Slutat${'\u200b'.repeat(12)}`).catch((e: unknown) => e);
+			expect(refused).toMatchObject({ code: 2, stderr: expect.stringContaining('at least 10 characters') });
+			expect(await reasonsAbout(other.id)).toEqual([]);
+		});
+
+		it('is logged otherwise', async () => {
+			const { other } = await world();
+			await cli('grant', other.memberNo, 'Driftansvarig från 2026-10-15');
+			await cli('revoke', other.memberNo, 'Slutar som driftansvarig');
+			expect(await reasonsAbout(other.id)).toEqual(['Driftansvarig från 2026-10-15', 'Slutar som driftansvarig']);
 		});
 	});
 });
