@@ -48,6 +48,7 @@ COPY --from=build --chown=node:node /repo/apps/web/scripts/migrate.ts ./apps/web
 COPY --from=build --chown=node:node /repo/apps/web/src/lib/server/errorLog.ts ./apps/web/src/lib/server/errorLog.ts
 COPY --from=build --chown=node:node /repo/apps/web/scripts/site-admin.ts ./apps/web/scripts/site-admin.ts
 COPY --from=build --chown=node:node /repo/apps/web/src/lib/identityNumbers.ts ./apps/web/src/lib/identityNumbers.ts
+COPY --from=build --chown=node:node /repo/apps/web/src/lib/reasonLength.ts ./apps/web/src/lib/reasonLength.ts
 COPY --from=build --chown=node:node /repo/apps/web/src/lib/server/locks.ts ./apps/web/src/lib/server/locks.ts
 COPY --from=build --chown=node:node /repo/apps/web/scripts/gokapp-import.ts ./apps/web/scripts/gokapp-import.ts
 COPY --from=build --chown=node:node /repo/apps/web/src/lib/server/gokappImport.ts ./apps/web/src/lib/server/gokappImport.ts

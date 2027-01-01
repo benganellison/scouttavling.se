@@ -16,12 +16,13 @@
  */
 import postgres from 'postgres';
 import { userInfo } from 'node:os';
-import { MEMBER_NO, numberInText, withoutInvisible } from '../src/lib/identityNumbers.ts';
+import { MEMBER_NO, numberInText } from '../src/lib/identityNumbers.ts';
+import { MAX_REASON, MIN_REASON, isTooLong, isTooShort } from '../src/lib/reasonLength.ts';
 import { GAVE_UP_WAITING, accountLockKey } from '../src/lib/server/locks.ts';
 
 const USAGE = `Usage:
-  site-admin grant <memberNo> --reason "<why, at least 10 characters>"
-  site-admin revoke <memberNo> --reason "<why, at least 10 characters>"
+  site-admin grant <memberNo> --reason "<why, at least ${MIN_REASON} characters>"
+  site-admin revoke <memberNo> --reason "<why, at least ${MIN_REASON} characters>"
   site-admin list`;
 
 function operator(): string {
@@ -59,8 +60,8 @@ const { cmd, memberNo, reason } = parse(process.argv.slice(2));
 if (!['grant', 'revoke', 'list'].includes(cmd ?? '')) fail(USAGE, 2);
 if (cmd !== 'list') {
 	if (!MEMBER_NO.test(memberNo)) fail(`Give a member number (digits only).\n${USAGE}`, 2);
-	if (withoutInvisible(reason).trim().length < 10) fail(`--reason is required (at least 10 characters). Do not write patrol member names.\n${USAGE}`, 2);
-	if (reason.length > 500) fail('--reason is at most 500 characters.', 2);
+	if (isTooShort(reason)) fail(`--reason is required (at least ${MIN_REASON} characters). Do not write patrol member names.\n${USAGE}`, 2);
+	if (isTooLong(reason)) fail(`--reason is at most ${MAX_REASON} characters.`, 2);
 	if (numberInText(reason, { memberNos: [memberNo], orgNo: '' }))
 		fail(
 			'--reason holds a member number, a personnummer, or six digits or more that could be one. Leave it out: the reason is kept for ever. Write a time with a colon.',

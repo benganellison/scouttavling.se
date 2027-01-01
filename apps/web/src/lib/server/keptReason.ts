@@ -3,7 +3,8 @@
  * refuses what the log must never hold (docs/architecture/04-security-and-operations.md §10.3).
  */
 import * as v from 'valibot';
-import { numberInText, withoutInvisible } from '#lib/identityNumbers.ts';
+import { numberInText } from '#lib/identityNumbers.ts';
+import { MAX_REASON, MIN_REASON, isTooLong, isTooShort } from '#lib/reasonLength.ts';
 import { checkField } from './forms.ts';
 
 declare const checked: unique symbol;
@@ -14,8 +15,8 @@ export const noNul = v.check<string, string>((s) => !s.includes('\0'), 'Texten i
 
 const reasonField = v.pipe(
 	v.string(),
-	v.check((s) => withoutInvisible(s).trim().length >= 10, 'Skriv en anledning (minst 10 tecken).'),
-	v.maxLength(500, 'Anledningen får vara högst 500 tecken.'),
+	v.check((s) => !isTooShort(s), `Skriv en anledning (minst ${MIN_REASON} tecken).`),
+	v.check((s) => !isTooLong(s), `Anledningen får vara högst ${MAX_REASON} tecken.`),
 	noNul
 );
 
