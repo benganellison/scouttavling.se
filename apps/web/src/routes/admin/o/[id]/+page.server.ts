@@ -1,6 +1,11 @@
+import { error } from '@sveltejs/kit';
 import { requireUser } from '#lib/server/auth.ts';
 import { organisationWithRepresentatives, representedBy } from '#lib/server/organisations.ts';
-import { noSuchOrganisation, representativeAction } from '#lib/server/representativeActions.ts';
+import { representativeAction } from '#lib/server/representativeActions.ts';
+
+function noSuchOrganisation(): never {
+	error(404, 'Organisationen finns inte, eller så företräder du den inte');
+}
 
 /** An organisation outside Scoutnet, for those who represent it. To everybody else it isn't there. */
 export async function load(event) {
@@ -13,6 +18,6 @@ export async function load(event) {
 }
 
 export const actions = {
-	add: (event) => representativeAction('add', event, { kind: 'user', userId: requireUser(event).id }),
-	remove: (event) => representativeAction('remove', event, { kind: 'user', userId: requireUser(event).id })
+	add: (event) => representativeAction('add', event, { kind: 'user', userId: requireUser(event).id }, noSuchOrganisation),
+	remove: (event) => representativeAction('remove', event, { kind: 'user', userId: requireUser(event).id }, noSuchOrganisation)
 };

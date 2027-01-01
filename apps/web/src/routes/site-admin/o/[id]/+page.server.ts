@@ -6,16 +6,20 @@ import { ownedByOrganisation } from '#lib/server/owningOrganisation.ts';
 import { representativeAction } from '#lib/server/representativeActions.ts';
 import { adminActor, requireSiteAdmin } from '#lib/server/siteAdmin.ts';
 
+function noSuchOrganisation(): never {
+	error(404, 'Organisationen finns inte');
+}
+
 export async function load(event) {
 	requireSiteAdmin(event);
 	const { id } = event.params;
 	const found = await organisationWithRepresentatives(id);
-	if (!found) error(404, 'Organisationen finns inte');
+	if (!found) noSuchOrganisation();
 	const [owned, audit] = await Promise.all([ownedByOrganisation(db, id), listAudit({ organisationId: id })]);
 	return { ...found, owned, audit };
 }
 
 export const actions = {
-	add: (event) => representativeAction('add', event, adminActor(requireSiteAdmin(event), '')),
-	remove: (event) => representativeAction('remove', event, adminActor(requireSiteAdmin(event), ''))
+	add: (event) => representativeAction('add', event, adminActor(requireSiteAdmin(event), ''), noSuchOrganisation),
+	remove: (event) => representativeAction('remove', event, adminActor(requireSiteAdmin(event), ''), noSuchOrganisation)
 };

@@ -129,6 +129,14 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			expect(await numbers(id)).toEqual([kim.no]);
 		});
 
+		it('and sees again only what has the form of a member number', async () => {
+			const [kim, robin] = [await logIn('Kim Påhittad'), await logIn('Robin Påhittad')];
+			const id = await organisation(kim, robin);
+			for (const typed of ['Kim 100512-1234', 'Robin Påhittad', '100512-1234'])
+				expect(await act(kim, id, 'add', { memberNo: typed })).toMatchObject({ status: 400, data: { memberNo: '' } });
+			expect(await act(kim, id, 'add', { memberNo: robin.no })).toMatchObject({ status: 400, data: { memberNo: robin.no } });
+		});
+
 		it('who is already there: it is explained, and nothing changes', async () => {
 			const kim = await logIn('Kim Påhittad');
 			const no = unusedMemberNo();
@@ -445,7 +453,10 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 					(async () => admins.actions[action](pageEvent({ slug: '', userId: kim.id, params: { id }, form: { memberNo: unusedMemberNo(), reason: REASON } })))()
 				).rejects.toMatchObject({ status: 404 });
 			for (const gone of [crypto.randomUUID(), 'x'])
-				await expect(adminAct(gone, 'add', { memberNo: unusedMemberNo() })).rejects.toMatchObject({ status: 404 });
+				await expect(adminAct(gone, 'add', { memberNo: unusedMemberNo() })).rejects.toMatchObject({
+					status: 404,
+					body: { message: 'Organisationen finns inte' }
+				});
 			expect(await numbers(id)).toHaveLength(2);
 		});
 	});
