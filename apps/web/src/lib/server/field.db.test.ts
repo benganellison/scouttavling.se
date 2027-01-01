@@ -18,6 +18,7 @@ const SLUG = 'vt-field-sync-test';
 
 describe.skipIf(!ok)('field sync commands (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { inCompetition } = await import('./inCompetition.ts');
 	const { and, eq } = await import('drizzle-orm');
 	const { randomToken, sha256 } = await import('./auth.ts');
 	const { redeemInvite } = await import('./field/join.ts');
@@ -28,7 +29,8 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 	const { FieldDB } = await import('#lib/field/db.ts');
 	const { SyncEngine } = await import('#lib/field/sync.ts');
 	const { PhoneReports, ReportView } = await import('#lib/field/reports.ts');
-	const { correctScore, decideConflict, decideParked, listConflicts, listParked, submitReport, withdrawReport } = await import('./reports.ts');
+	const { listConflicts, listParked } = await import('./reports.ts');
+	const { correctScore, decideConflict, decideParked, submitReport, withdrawReport } = await import('./testing/reports.ts');
 
 	let compId = '';
 	let itemId = '';
@@ -130,17 +132,21 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 		const { deletePatrolForever, removePatrol, restorePatrol } = await import('./patrols.ts');
 		const [{ id }] = await db.insert(schema.patrolWithRemoved).values({ competitionId: compId, number: 150, name: 'Borttagna' }).returning();
 		const by = { via: 'organiser' as const, userId: null };
-		await db.transaction((tx) => removePatrol(tx, compId, id, by));
+		await inCompetition(compId, (c) => removePatrol(c, id, by));
 		expect((await syncCommands(await ctx(), [await score(id, 11)])).results[0]).toMatchObject({ result: 'accepted' });
-		await db.transaction((tx) => restorePatrol(tx, compId, id));
+		await inCompetition(compId, (c) => restorePatrol(c, id), { lock: 'edit' });
 		const [s] = await db.select().from(schema.score).where(eq(schema.score.patrolId, id));
 		expect(s).toMatchObject({ points: 11, state: 'active' });
 		expect((await db.select().from(schema.patrol).where(eq(schema.patrol.id, id)))[0].status).toBe('active');
 
-		await db.transaction(async (tx) => {
-			await removePatrol(tx, compId, id, by);
-			await deletePatrolForever(tx, compId, id, { kind: 'cli', userId: null });
-		});
+		await inCompetition(
+			compId,
+			async (c) => {
+				await removePatrol(c, id, by);
+				await deletePatrolForever(c, id, { kind: 'cli', userId: null });
+			},
+			{ lock: 'edit' }
+		);
 		const late = uuidv7();
 		const jws = await score(id, 12, late);
 		expect((await syncCommands(await ctx(), [jws])).results[0]).toMatchObject({ result: 'rejected' });
@@ -162,7 +168,7 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 		const send = async (...jws: string[]) => (await syncCommands(await ctx(), jws)).results;
 		const before = await score(id, 5);
 		expect((await send(before))[0]).not.toHaveProperty('patrolRemoved');
-		await db.transaction((tx) => removePatrol(tx, compId, id, { via: 'organiser', userId: null }));
+		await inCompetition(compId, (c) => removePatrol(c, id, { via: 'organiser', userId: null }));
 
 		const change = await score(id, 7);
 		const same = await score(id, 7);
@@ -185,7 +191,7 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 		expect((await send(differs))[0]).toEqual(conflict);
 		expect(JSON.stringify([first, conflict])).not.toContain('Hemligheten');
 
-		await db.transaction((tx) => restorePatrol(tx, compId, id));
+		await inCompetition(compId, (c) => restorePatrol(c, id), { lock: 'edit' });
 		expect((await send(await score(id, 9)))[0]).not.toHaveProperty('patrolRemoved');
 		await db.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)); // its open conflict is not for the tests below
 	});
@@ -193,7 +199,7 @@ describe.skipIf(!ok)('field sync commands (database)', async () => {
 	it('the desk hears it too when it sets the status', async () => {
 		const { removePatrol } = await import('./patrols.ts');
 		const [{ id }] = await db.insert(schema.patrolWithRemoved).values({ competitionId: compId, number: 152, name: 'Statusen' }).returning();
-		await db.transaction((tx) => removePatrol(tx, compId, id, { via: 'organiser', userId: null }));
+		await inCompetition(compId, (c) => removePatrol(c, id, { via: 'organiser', userId: null }));
 		const secret = randomToken(16);
 		await db.insert(schema.invite).values({ competitionId: compId, role: 'startfinish', secretHash: await sha256(secret) });
 		const deskKey = await generateDeviceKey();

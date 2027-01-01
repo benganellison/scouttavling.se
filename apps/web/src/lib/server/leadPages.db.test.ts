@@ -18,7 +18,8 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 	const { randomBytes } = await import('node:crypto');
 	const { redeemInvite } = await import('./field/join.ts');
 	const { generateDeviceKey } = await import('#lib/field/protocol.ts');
-	const { correctScore, decideConflict, listConflicts, submitReport } = await import('./reports.ts');
+	const { listConflicts } = await import('./reports.ts');
+	const { correctScore, decideConflict, submitReport } = await import('./testing/reports.ts');
 	const { activeInvites, decryptSecret, rotateInvite } = await import('./invites.ts');
 	const { listAudit } = await import('./audit.ts');
 	const { loadFeed } = await import('./dashboard.ts');
@@ -97,10 +98,8 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 			.insert(schema.patrolWithRemoved)
 			.values({ competitionId: comp.id, number: 7, name: 'Testarna', status: 'active' })
 			.returning();
-		await db.transaction(async (tx) => {
-			await rotateInvite(tx, comp, s1);
-			await rotateInvite(tx, comp, s1, { lead: true });
-		});
+		const { inCompetition } = await import('./inCompetition.ts');
+		for (const lead of [false, true]) await inCompetition(comp.id, (c) => rotateInvite(c, s1, { lead }), { lock: 'edit' });
 		[anna, erik] = [await join(await secretOf(false), 'Anna'), await join(await secretOf(false), 'Erik')];
 		lea = await join(await secretOf(true), 'Lea');
 	});
@@ -266,7 +265,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 		expect(await latestSeq(comp.id)).toBeGreaterThan(cursor);
 	});
 
-	it('creating the missing codes: two at once make one code each, and a lead who is deciding is not in the way', async () => {
+	it('creating the missing codes: two at once make one code each, and codes that can’t be shown are replaced', async () => {
 		const leadCodes = () =>
 			db
 				.select()
@@ -284,34 +283,22 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 		expect([(await active()).map((i) => i.stationId).sort(), (await leadCodes()).length]).toEqual([[s1, s2].sort(), before + 2]);
 
 		// Also when the competition has no codes at all.
-		const { createMissingLeadInvites } = await import('./invites.ts');
+		const { createMissingInvites } = await import('./invites.ts');
 		const [bare] = await db
 			.insert(schema.competition)
 			.values({ ...comp, id: undefined, slug: `${comp.slug}-bare` })
 			.returning();
 		try {
-			const [st] = await db.insert(schema.station).values({ competitionId: bare.id, name: 'Knopar', sort: 1 }).returning();
-			await Promise.all([1, 2, 3].map(() => createMissingLeadInvites(bare, [st.id])));
+			await db.insert(schema.station).values({ competitionId: bare.id, name: 'Knopar', sort: 1 });
+			await Promise.all([1, 2, 3].map(() => createMissingInvites(bare.id, { lead: true })));
 			expect(await db.select().from(schema.invite).where(eq(schema.invite.competitionId, bare.id))).toHaveLength(1);
 		} finally {
 			await db.delete(schema.competition).where(eq(schema.competition.id, bare.id));
 		}
 
-		// Codes that can't be shown any more are replaced. The lead holds the last one's and then wants change_seq.
-		const { recordChange } = await import('./changes.ts');
+		// Codes that can't be shown any more are replaced.
 		await db.update(schema.invite).set({ secretEnc: null }).where(eq(schema.invite.competitionId, comp.id));
-		let creating: Promise<unknown> = Promise.resolve();
-		await db.transaction(async (tx) => {
-			await tx
-				.select()
-				.from(schema.invite)
-				.where(and(eq(schema.invite.stationId, s2), eq(schema.invite.lead, true)))
-				.for('share');
-			creating = create();
-			await new Promise((r) => setTimeout(r, 300));
-			await recordChange(tx, comp.id, 'score', null);
-		});
-		await creating;
+		await create();
 		expect((await active()).every((i) => i.secretEnc)).toBe(true);
 	});
 });

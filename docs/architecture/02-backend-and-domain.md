@@ -500,7 +500,7 @@ Fixed, each with a test (`scores.db.test.ts` reproduces the races against Postgr
 |---|---|
 | A failed or duplicate sync answered "Behandlas redan" as **rejected**: the phone dropped the report for good | Each command is one transaction (claim → checks → apply/quarantine → result, `BatchDeps.atomic`): a failure leaves nothing behind and the retry is processed afresh; a concurrent copy waits and reads the stored result. |
 | Two first reports for the same patrol and item → unique-key error (500) instead of a conflict | `INSERT … ON CONFLICT DO NOTHING`, then the normal version check (→ conflict for HQ, or a merged duplicate). |
-| Deadlock between score writes and patrol updates (desk status, HQ edit, import) | One lock order everywhere: patrol row, then score, then `change_seq`. |
+| Deadlock between score writes and patrol updates (desk status, HQ edit, import) | One lock order everywhere (§19). |
 | Re-joining (expired grant, new code) sent reports signed by the old key → rejected for good | Pending reports lose the old signature on re-join and are signed by the new key; reports from well before the join go to HQ's review. |
 | A phone clock stepping back could block the outbox forever | A report waiting for an earlier one's result is skipped for one round, not the whole batch. |
 | Import merged same-named patrols of different kårer, and a re-import cleared "Betald" and the class | Match on member number + name, then name + kår, then a unique name; never a patrol created in the same import; no payment column / no class keeps the patrol's value. |
@@ -585,7 +585,7 @@ Second round, from the same reviews:
 - **Field app sync engine** (`lib/field/sync.ts`, `SyncEngine`): signing, push, results, read receipts, pull and pruning, with the database and `fetch` passed in. `FieldApp` keeps the UI state, scheduling and lifecycle. `sync.test.ts` runs it against fake-indexeddb and a stub server: signing order and the hash chain, an edit chained to an unsent report, refusals, a disconnected phone.
 - **Stations:** the rules (`validateStation`, `normaliseItem`, `scoringChangeLocked`, `displayOrder`, `DEFAULT_ITEM`/`CHECKPOINT_ITEM`) are pure in `packages/domain/stations.ts` (tested); saving, creating, deleting and moving are in `lib/server/stations.ts`; the route only parses and answers. One station read model (`queries.ts loadStations`, in display order); the preparation pages' loader moved from a route folder to `lib/server/prep.ts` and adapts it; `codeInput()` replaces six copies of the paper-code input (the uniqueness check now uses the stored roles, like the codes shown).
 - **Creating a competition:** `lib/server/competitions.ts` (`insertCompetition`, `slugTaken`), kit-free, used by "Ny tävling", "Skapa nästa år" and the gokapp import (which also uses the shared `slugify` now).
-- **Smaller:** the phone's snapshot format is an explicit `Snapshot` interface in `lib/field/protocol.ts` (the server must return exactly it); joining is `joinDevice()` in `lib/field/join.ts` with a typed `JoinResponse`; one `competitionLive()`/`liveKey()` for the admin pages' live channel; `FieldApp.stationReport()` and one `SYNC_SEVERITY` order for the log; score writers take `Queryable` (no casts), `recordChange` takes a transaction only; the auth guard takes `readOnly` from the layout instead of knowing a route.
+- **Smaller:** the phone's snapshot format is an explicit `Snapshot` interface in `lib/field/protocol.ts` (the server must return exactly it); joining is `joinDevice()` in `lib/field/join.ts` with a typed `JoinResponse`; one `competitionLive()`/`liveKey()` for the admin pages' live channel; `FieldApp.stationReport()` and one `SYNC_SEVERITY` order for the log; whatever writes takes the handle of the locked competition (§19); the auth guard takes `readOnly` from the layout instead of knowing a route.
 
 **For later:** a shared label + input + error component for the long admin forms; the settings page's day rules (auto names, prefixes, start/end dates from the days) as pure functions next to `daysBetween`.
 
@@ -613,9 +613,10 @@ Machine: 4 cores, 15 GB, load generator on the same machine. Result (production 
 Registration, the organiser's form, import and the manage link each saved the patrol, its contact and members in their own way. They now validate their own input and call one module, `lib/server/patrols.ts`:
 
 - **Not mentioned and empty are different.** A key left out of the values leaves the stored value alone (or gives a new patrol the default); `''`, `null` and `[]` empty it.
-- **Number:** the highest plus one, else 101. Removed and permanently deleted patrols count too (§18). Everything that creates patrols takes the competition row first (`lockForNewPatrols`, `FOR NO KEY UPDATE`: creators wait for each other, phones saving scores don't). An edit doesn't wait for that lock, so a new patrol whose number an edit takes at the same moment tries the next one. A typed number that is taken throws `PatrolNumberTaken`.
+- **Number:** the highest plus one, else 101. Removed and permanently deleted patrols count too (§18). Whoever creates patrols or can change a number waits for the others who do (§19); phones saving scores don't. A typed number that is taken throws `PatrolNumberTaken`.
 - **Members** are matched by name (and kår, when two have the same name): one who remains keeps the row's id, so other rows can refer to a member. Their kår stays when it isn't mentioned.
-- **Lock order** as for scores: competition, patrol, members, `change_seq`. An edit only takes the competition `FOR KEY SHARE`, which keeps "Ta bort personuppgifter" out and nobody else; what waited for that is refused (409). An import locks the patrols it updates up front in id order, and records one change last.
+- **Locks** as for every change (§19). An import locks the patrols it updates up front, and is one change.
+- **Class:** checked when the patrol is saved. One that has been deleted gives an error at the field (`TrackGone`), and the form keeps what was typed.
 - **Importing again** leaves alone what the file has no column for (the payload leaves the field out): kår, contact, member number, members, as before for "Betald". A column that is there but empty still clears the value, except class and members: a row that lists no members keeps the patrol's members, and so its patrol leader. The review step says what is kept.
 
 ## 17. The patrol leader 2026-12-31 (issue #13)
@@ -636,7 +637,7 @@ Why it works this way: [ADR-0016](../adr/0016-removed-patrols-are-kept-until-per
 - **Stored** on `patrol` and `member`: `removed_at`, `removed_by` and `removed_via` (`organiser`, `manage_link` or `import`). Removing a patrol doesn't mark its members, so those removed earlier stay removed after a restore. A removed member is never patrol leader (check `member_leader_present`).
 - **Reading:** `schema.patrol` and `schema.member` are the views `patrol_present` and `member_present`. The tables are `patrolWithRemoved` and `memberWithRemoved`, which only the files listed in `eslint.config.js` may use. The files for personal data may use nothing else. Scores, reports and conflicts that are read without their patrol take the condition `ofPresentPatrol`.
 - **Writing:** `lib/server/patrols.ts` removes, restores and permanently deletes. `removedIn` lists what is removed.
-- **Locks**, in the order in §16: removing, and restoring or permanently deleting a member, take the competition `FOR KEY SHARE`. Restoring and permanently deleting a patrol take it `FOR NO KEY UPDATE`, as creating one does. A phone's command takes the patrol `FOR KEY SHARE` when its result is stored, so nothing about a patrol is kept after its permanent deletion. Code that must see a patrol whether it is removed or not locks it through the table.
+- **Locks** as for every change (§19). A phone's command takes the patrol `FOR KEY SHARE` when its result is stored, so nothing about a patrol is kept after its permanent deletion. Code that must see a patrol whether it is removed or not locks it through the table.
 - **Numbers** of permanently deleted patrols are in `retired_patrol_number`. They can't be typed in either.
 - **Saving:** a member who is added again, by id or as the only removed one with that name, gets the old row back, without the role of patrol leader unless the save gives it.
 - **Restoring** a member stops at the 12 that a registration may have. Restoring a patrol into a full competition is asked about first. When a restore has been committed, also one in an import, HQ's acknowledged conflict alarms in the competition are forgotten, so conflicts that are still open alarm again.
@@ -645,3 +646,26 @@ Why it works this way: [ADR-0016](../adr/0016-removed-patrols-are-kept-until-per
 - **Links:** `/m/…` and `/folj/…` of a removed patrol answer 410, and `/p/…` 200 with the same message. None of them names the patrol or its people, and none may be cached.
 - **Import:** `matchRows` (`import/validate.ts`) is the one rule for the review step and the commit. A row that fits a removed patrol must be answered with `restore` or `skip`; a present patrol is matched first. The commit matches again under the competition's lock. If a row no longer fits what was reviewed, nothing is imported (409), except that a row reviewed as new updates a patrol that is there by then.
 - **Test:** `removedEverywhere.db.test.ts` reads every page, printout, export and phone answer that shows patrols, before, during and after a removal. It fails when a `+page.server.ts` is neither read there nor excused.
+
+## 19. Changes in a competition
+
+Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-through-one-entry.md). Code: `lib/server/inCompetition.ts`, whose comments are the reference, also for which change takes which lock (`Lock`).
+
+- **The entry:** `inCompetition(id, fn, { lock, archived })` opens the transaction, locks the competition's row, checks that its personal data has not been removed, and calls `fn` with a handle (`HeldCompetition`). The handle has the transaction (`c.tx`) and the competition as it was when it was locked (`c.comp`).
+- **Three locks.** A writer asks for what it needs at once; it is never raised later. The handle's type says which one it has, so a function that needs `edit` can't be called with `share`.
+
+  | Lock | In PostgreSQL | Waits for |
+  |---|---|---|
+  | `share` (default) | `FOR KEY SHARE` | `alone` |
+  | `edit` | `FOR NO KEY UPDATE` | `edit` and `alone` |
+  | `alone` | `FOR UPDATE` | everybody |
+
+- **From `edit` to `alone`:** a writer that finds out under the lock that it needs `alone` ends its transaction without saving, and starts again with `alone`. Saving a station does so when a score item goes or is counted in another way.
+- **When many save:** whoever can't get the competition within the database's time limits (§11) is answered 503 with the text `BUSY`, and nothing is saved. A phone gets the same status as when a sync is busy, keeps its reports and tries again.
+
+- **Lock order:** the competition, its patrols in id order (`lockPatrols`), their members and other rows, and last the change counter (`change_seq`).
+- **The change feed:** `recordChange(c, kind, id)` notes a change. The entry saves what was noted last in the transaction, each change once.
+- **After the personal-data removal** a change is answered with 409 and the reason (`ARCHIVED`). A form that keeps what was typed shows it there (`unlessArchived`). A phone gets the answer it would get to its next request (`asPhone`, `field/device.ts`), also when it went with its station. `archived: 'allow'` is for the few changes meant for an archived competition.
+- **Several competitions:** `inEditions` takes all editions of a series in id order, for what they share. `changeLook` (`assets.ts`) uses it for the look of a series, and the ordinary entry for an edition's own. A competition made in the same transaction gets its handle from `inNewCompetition` or `newCompetition`.
+- **The distribution** locks all patrols before it reads what it calculates from, and is one change without an id. Phones then fetch their pack, which has every patrol's start.
+- **Checked by** the types, a lint rule that lists the files that write outside the entry, and tests that run each writer before, during and after the removal (CONTRIBUTING "Shared code").

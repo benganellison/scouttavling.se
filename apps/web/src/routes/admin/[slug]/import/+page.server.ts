@@ -3,8 +3,9 @@ import { takesSpot } from '@scouttavling/domain';
 import { count, eq, inArray } from 'drizzle-orm';
 import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
-import { db, schema, type Tx } from '#lib/server/db/index.ts';
-import { PatrolGone, lockForNewPatrols, removedIn, savePatrols, spotCount } from '#lib/server/patrols.ts';
+import { db, schema } from '#lib/server/db/index.ts';
+import { inCompetition, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import { PatrolGone, removedIn, savePatrols, spotCount } from '#lib/server/patrols.ts';
 import { loadPatrols, loadTracks } from '#lib/server/prep.ts';
 import { matchRows, parseImportPayload, stillAsReviewed } from './validate.ts';
 import { tracksOf } from '#lib/server/queries.ts';
@@ -73,11 +74,10 @@ export const actions = {
 		if (!parsed.ok) return fail(400, { message: parsed.message });
 		const { rows, createTracks } = parsed.payload;
 
-		const commit = async (tx: Tx) => {
-			// Before looking at what exists: the same file imported twice at once must not make every patrol twice.
-			// Restoring and permanent deletion wait for it too.
-			const { maxPatrols, anonymisedAt } = await lockForNewPatrols(tx, comp.id);
-			if (anonymisedAt) return null;
+		// One at a time (`edit`): the same file imported twice at once must not make every patrol twice. Restoring and
+		// permanent deletion wait for it too.
+		const commit = async (c: HeldCompetition<'edit'>) => {
+			const { tx, comp } = c;
 			const existing = await tx
 				.select({ id: schema.patrol.id, name: schema.patrol.name, troop: schema.patrol.troop, contactMemberNo: schema.patrol.contactMemberNo })
 				.from(schema.patrol)
@@ -101,8 +101,7 @@ export const actions = {
 
 			const { ids, membersRemoved } = saved.length
 				? await savePatrols(
-						tx,
-						comp.id,
+						c,
 						saved.map(({ row, match }) => {
 							const { patrolName, trackText, paid, members, action: _, patrolId: __, ...rest } = row;
 							// An update never erases what the file does not say: without a column the field is absent
@@ -132,11 +131,15 @@ export const actions = {
 				linked: saved.filter(({ row }) => row.contactMemberNo).length,
 				members: members.n,
 				membersRemoved,
-				overFull: maxPatrols !== null && back.some((p) => takesSpot(p.status)) && (await spotCount(comp.id, tx)) > maxPatrols
+				overFull: comp.maxPatrols !== null && back.some((p) => takesSpot(p.status)) && (await spotCount(comp.id, tx)) > comp.maxPatrols
 			};
 		};
 		try {
-			const done = await db.transaction(commit);
+			const done = await unlessArchived(
+				() => inCompetition(comp.id, commit, { lock: 'edit' }),
+				(message) => fail(409, { message })
+			);
+			if (done && 'status' in done) return done;
 			if (done?.restored) forgetConflictAcks(comp.id);
 			return done ? { done } : changed();
 		} catch (e) {

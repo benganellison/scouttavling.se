@@ -128,7 +128,7 @@ const registrationSchema = (contactIsLeader: boolean) =>
 	v.object({
 		patrolName: text(2, 40, 'Skriv patrullens namn (minst 2 tecken)'),
 		troop: text(2, 80, 'Skriv vilken kår ni kommer från'),
-		trackId: v.pipe(v.string(), v.uuid('Välj en klass')),
+		trackId: v.pipe(v.string(), v.uuid(TRACK_MISSING)),
 		members: MembersSchema,
 		...contactFields(contactIsLeader)
 	});
@@ -149,6 +149,9 @@ export function contactNotice(name: string, left: readonly ContactDetail[]): str
 	return `Kontaktpersonen är nu ${name}. ${what} är kvar från den förra kontaktpersonen. Kontrollera att ${it} stämmer.`;
 }
 
+export const TRACK_MISSING = 'Välj en klass';
+/** The class that was chosen has been deleted. */
+export const TRACK_GONE = 'Välj en annan klass: den här finns inte längre.';
 export const LEADER_MISSING = 'Välj vem av scouterna som är patrulledare';
 
 export interface RawMember {
@@ -211,7 +214,7 @@ export function validateRegistration(raw: RawRegistration, trackIds: string[]): 
 	const r = v.safeParse(registrationSchema(raw.contactIsLeader), raw);
 	const errors = r.success ? {} : flatten(r.issues);
 	if (leaderMissing(raw)) errors.leader = LEADER_MISSING;
-	if (!errors.trackId && !trackIds.includes(raw.trackId)) errors.trackId = 'Välj en klass';
+	if (!errors.trackId && !trackIds.includes(raw.trackId)) errors.trackId = TRACK_GONE;
 	if (!r.success || Object.keys(errors).length) return { ok: false, errors };
 	return { ok: true, data: r.output };
 }

@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { createNextEdition, planNextEdition, requireNextEditionSource, slugTaken } from '#lib/server/series.ts';
+import { createNextEdition, EditionExists, planNextEdition, requireNextEditionSource, slugTaken } from '#lib/server/series.ts';
 import * as v from 'valibot';
 import { checkField, formInput, isoDate, optionalIsoDate, parseForm, requiredText, type FieldErrors } from '#lib/server/forms.ts';
 import { isReservedSlug, slugify } from '#lib/routing/slugs.ts';
@@ -57,7 +57,13 @@ export const actions = {
 		if (!r.ok || Object.keys(errors).length) return fail(400, { errors, values });
 		const { name, registrationOpensOn: opens, registrationClosesOn: closes } = r.data;
 		const dates = values.dates;
-		const created = await createNextEdition(comp, { name, slug, dates, registrationOpensOn: opens || null, registrationClosesOn: closes || null }, user.id);
+		let created;
+		try {
+			created = await createNextEdition(comp, { name, slug, dates, registrationOpensOn: opens || null, registrationClosesOn: closes || null }, user.id);
+		} catch (e) {
+			if (e instanceof EditionExists) return fail(409, { errors: { form: e.message } as FieldErrors, values });
+			throw e;
+		}
 		redirect(303, `/admin/${created.slug}?ny=1`);
 	}
 };

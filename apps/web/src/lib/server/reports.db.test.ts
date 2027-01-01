@@ -14,21 +14,10 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
-	const {
-		submitReport,
-		withdrawReport,
-		setNote,
-		correctScore,
-		decideConflict,
-		decideParked,
-		parkReport,
-		listConflicts,
-		listParked,
-		openDecisions,
-		reportsOfPhone
-	} = await import('./reports.ts');
+	const { listConflicts, listParked, openDecisions, reportsOfPhone } = await import('./reports.ts');
+	const { submitReport, withdrawReport, setNote, correctScore, decideConflict, decideParked, parkReport } = await import('./testing/reports.ts');
 	const { loadFeed } = await import('./dashboard.ts');
-	const { recordChange } = await import('./changes.ts');
+	const { inCompetition, lockPatrols, recordChange } = await import('./inCompetition.ts');
 	const { eq, and } = await import('drizzle-orm');
 	const { randomBytes, randomUUID } = await import('node:crypto');
 	const slug = `reports-test-${randomBytes(4).toString('hex')}`;
@@ -600,12 +589,12 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 
 	it('score writes racing with patrol updates never deadlock', async () => {
 		const patrols = await Promise.all(Array.from({ length: 10 }, newPatrol));
-		// Like the start & finish desk / HQ edits: patrol row first, then a change_log entry.
+		// Like the start & finish desk / HQ edits.
 		const deskUpdate = (patrolId: string) =>
-			db.transaction(async (tx) => {
-				await tx.select().from(schema.patrol).where(eq(schema.patrol.id, patrolId)).for('update');
-				await tx.update(schema.patrolWithRemoved).set({ paid: true }).where(eq(schema.patrolWithRemoved.id, patrolId));
-				await recordChange(tx, compId, 'patrol', patrolId);
+			inCompetition(compId, async (c) => {
+				await lockPatrols(c, [patrolId]);
+				await c.tx.update(schema.patrolWithRemoved).set({ paid: true }).where(eq(schema.patrolWithRemoved.id, patrolId));
+				recordChange(c, 'patrol', patrolId);
 			});
 		const jobs: Promise<unknown>[] = [];
 		for (let round = 0; round < 3; round++)

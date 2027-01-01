@@ -66,7 +66,9 @@
 		};
 	}}
 >
-	{#if Object.keys(errors).length}
+	{#if err('form')}
+		<p class="error-text" role="alert">{err('form')}</p>
+	{:else if Object.keys(errors).length}
 		<p class="error-text" role="alert">Rätta fälten som är markerade nedan.</p>
 	{/if}
 

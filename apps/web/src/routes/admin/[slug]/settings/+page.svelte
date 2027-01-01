@@ -118,6 +118,7 @@
 		</div>
 		<div class="act">
 			<button class="btn btn-primary" disabled={!canEdit}>Spara grundinfo</button>
+			{#if eB.form}<span class="error-text" role="alert">{eB.form}</span>{/if}
 			{#if ok('basics')}<span class="pill pill-ok" role="status">Sparat</span>{/if}
 		</div>
 	</form>
@@ -233,6 +234,7 @@
 		</div>
 		<div class="act">
 			<button class="btn btn-primary" disabled={!canEdit}>Spara anmälan</button>
+			{#if eR.form}<span class="error-text" role="alert">{eR.form}</span>{/if}
 			{#if ok('registration')}<span class="pill pill-ok" role="status">Sparat</span>{/if}
 		</div>
 	</form>

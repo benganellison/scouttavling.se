@@ -56,12 +56,12 @@ export interface StationInfo {
 }
 
 /** Every page's view of the stations: in display order (by day, then position), with paper codes, classes and items. */
-export async function loadStations(competitionId: string): Promise<StationInfo[]> {
+export async function loadStations(competitionId: string, q: Queryable = db): Promise<StationInfo[]> {
 	const [stations, days, links, items] = await Promise.all([
-		stationsOf(competitionId),
-		db.select().from(schema.day).where(eq(schema.day.competitionId, competitionId)),
-		stationTrackLinks(competitionId),
-		itemsOf(competitionId)
+		stationsOf(competitionId, q),
+		q.select().from(schema.day).where(eq(schema.day.competitionId, competitionId)),
+		stationTrackLinks(competitionId, q),
+		itemsOf(competitionId, q)
 	]);
 	const codes = stationCodes(
 		stations.map(codeInput),

@@ -7,17 +7,23 @@ import { classColorTemplate, loadBranding } from '#lib/server/assets.ts';
 import { trackColors } from '#lib/brand/colors.ts';
 import { type PatrolStatus, type Snapshot, type SnapshotUnchanged } from '#lib/field/protocol.ts';
 import { tracksOf } from '../queries.ts';
-import { noteContact, type DeviceContext } from './device.ts';
+import { denyUnknown, noteContact, type DeviceContext } from './device.ts';
 import { latestSeq } from '../changes.ts';
 import { stationCodeMap } from '../queries.ts';
 
 export async function buildSnapshot(ctx: DeviceContext, since: number | null): Promise<Snapshot | SnapshotUnchanged> {
-	const { comp, device } = ctx;
+	const { device } = ctx;
 	await noteContact(ctx);
-	const cursor = await latestSeq(comp.id);
-	// Read after the cursor: a role given or removed in between is in this pack, or in the next one.
-	const [now] = await db.select({ isLead: schema.device.isLead }).from(schema.device).where(eq(schema.device.id, device.id));
-	const isLead = !!now?.isLead && device.role === 'station_volunteer';
+	const cursor = await latestSeq(ctx.comp.id);
+	// Read after the cursor: a change to the competition or the phone's role is in this pack, or in the next one.
+	const [now] = await db
+		.select({ comp: schema.competition, isLead: schema.device.isLead })
+		.from(schema.device)
+		.innerJoin(schema.competition, eq(schema.competition.id, schema.device.competitionId))
+		.where(eq(schema.device.id, device.id));
+	if (!now) denyUnknown();
+	const { comp } = now;
+	const isLead = now.isLead && device.role === 'station_volunteer';
 	const serverTime = new Date().toISOString();
 	if (since !== null && since >= cursor) return { unchanged: true as const, cursor, serverTime };
 

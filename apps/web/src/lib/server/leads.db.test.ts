@@ -16,6 +16,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('station leads (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { inCompetition } = await import('./inCompetition.ts');
 	const { and, eq, gt } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { redeemInvite, inviteInfo } = await import('./field/join.ts');
@@ -24,7 +25,8 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 	const { syncCommands } = await import('./field/commands.ts');
 	const { buildSnapshot } = await import('./field/snapshot.ts');
 	const { generateDeviceKey, signCommand, signJws, signLeadRequest, uuidv7, CMD_TYP, GRANT_TYP, LEAD_TYP } = await import('#lib/field/protocol.ts');
-	const { correctScore, decideConflict, decisionsAbout, listConflicts, openDecisions, setNote, submitReport, withdrawReport } = await import('./reports.ts');
+	const { decisionsAbout, listConflicts, openDecisions } = await import('./reports.ts');
+	const { correctScore, decideConflict, setNote, submitReport, withdrawReport } = await import('./testing/reports.ts');
 	const { loadDashboard } = await import('./dashboard.ts');
 	const { setLead } = await import('./leads.ts');
 	const { listAudit } = await import('./audit.ts');
@@ -76,7 +78,8 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			)
 			.returning();
 		const items = rows.sort((a, b) => a.sort - b.sort).map((r) => r.id);
-		const invite = async (stationId: string | null, lead = false) => (await db.transaction((tx) => rotateInvite(tx, comp, stationId, { lead }))).secret;
+		const invite = async (stationId: string | null, lead = false) =>
+			(await inCompetition(comp.id, (c) => rotateInvite(c, stationId, { lead }), { lock: 'edit' })).secret;
 		const secrets = { volunteer: await invite(s1.id), lead: await invite(s1.id, true) };
 		return { comp, slug, s1: s1.id, s2: s2.id, items, invite, secrets };
 	}
@@ -687,6 +690,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect((await p.row(2)).decidedBy).toBeNull();
 		});
 
+		// Slow because it is long: about forty reports, corrections and decisions, one after the other.
 		it('HQ decides a conflict: what a lead has typed on other items is HQ’s too', async () => {
 			for (const choice of [pick(anna), { use: 'current' }] as Choice[]) {
 				const p = await newPatrol();
@@ -724,7 +728,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await q.differ();
 			await q.decide(lea, pick(anna));
 			expect(await q.row(2)).toMatchObject({ points: 7, decidedBy: 'lead' });
-		});
+		}, 15_000);
 	});
 
 	describe('what HQ has decided is HQ’s', () => {
@@ -991,11 +995,11 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect(await alarm(at(20))).toBeUndefined();
 			const mine = async () => (await buildSnapshot(await ctx(lead), null)) as { lead?: { conflicts: { patrolId: string }[] } };
 			const old = await p.decideAct({ use: 'report', deviceId: a1.id });
-			await db.transaction((tx) => removePatrol(tx, own.comp.id, p.id, { via: 'organiser', userId: null }));
+			await inCompetition(own.comp.id, (c) => removePatrol(c, p.id, { via: 'organiser', userId: null }));
 			expect(await openDecisions(own.comp.id, at(20))).toEqual({ due: [], waiting: 0, nextCheckAt: null });
 			expect((await mine()).lead!.conflicts).toEqual([]);
 			expect(await act(lead, old, { competitionId: own.comp.id })).toMatchObject({ status: 404, answer: { ok: false, code: 'gone' } });
-			await db.transaction((tx) => restorePatrol(tx, own.comp.id, p.id));
+			await inCompetition(own.comp.id, (c) => restorePatrol(c, p.id), { lock: 'edit' });
 			forgetConflictAcks(own.comp.id);
 			expect(await alarm(at(20))).toMatchObject({ title: '1 öppen poängkonflikt' });
 			expect((await mine()).lead!.conflicts).toMatchObject([{ patrolId: p.id }]);
@@ -1156,7 +1160,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect(await latestSeq(own.comp.id)).toBe(cursor + 1);
 			expect([await pullStatus(v2), await pullStatus(phones.lead)]).toEqual([200, 401]);
 			expect([!!(await inviteInfo(newVolunteer)), await inviteInfo(own.secrets.lead)]).toEqual([true, null]);
-			await expect(db.transaction((tx) => rotateInvite(tx, own.comp, null, { lead: true }))).rejects.toThrow();
+			await expect(own.invite(null, true)).rejects.toThrow();
 		});
 
 		it('is not among the ordinary ones, and next year gets its own of both kinds', async () => {

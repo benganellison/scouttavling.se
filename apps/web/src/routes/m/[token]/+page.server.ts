@@ -5,6 +5,7 @@ import { asc, eq } from 'drizzle-orm';
 import { codeInput, patrolCodeUrl, stationCodes } from '@scouttavling/domain';
 import { db, schema } from '#lib/server/db/index.ts';
 import { NO_STORE, decryptToken, missLimiter, patrolByManageToken, publicOrigin, qrSvg, updateRegistration, windowFor } from '#lib/server/registration.ts';
+import { unlessArchived } from '#lib/server/inCompetition.ts';
 import { spotCount } from '#lib/server/patrols.ts';
 import { loadBranding, trackColorFor } from '#lib/server/assets.ts';
 import { LEADER_MISSING, canEditRegistration, dayMonth, readForm, validateManage } from '#lib/registration/rules.ts';
@@ -95,7 +96,11 @@ export const actions = {
 		const raw = readForm(await request.formData());
 		const v = validateManage(raw);
 		if (!v.ok) return fail(400, { errors: v.errors, values: raw });
-		const res = await updateRegistration(comp.id, patrol.id, v.data);
+		const res = await unlessArchived(
+			() => updateRegistration(comp.id, patrol.id, v.data),
+			(text) => fail(409, { errors: { form: text } as Record<string, string>, values: raw })
+		);
+		if ('status' in res) return res;
 		if (!res.ok && res.reason === 'removed') removedPatrol();
 		if (!res.ok) return fail(400, { errors: { leader: LEADER_MISSING }, values: raw });
 		return { saved: true, check: res.check };

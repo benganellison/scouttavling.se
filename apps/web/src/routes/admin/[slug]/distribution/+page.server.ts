@@ -1,17 +1,18 @@
 import { fail } from '@sveltejs/kit';
 import { distribute, expectedAtStations, type DistPatrol, type DistStation, type Strategy } from '@scouttavling/domain';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { db } from '#lib/server/db/index.ts';
-import { setStartStation } from '#lib/server/patrols.ts';
+import type { Queryable } from '#lib/server/db/index.ts';
+import { inCompetition, lockPatrols, unlessArchived } from '#lib/server/inCompetition.ts';
+import { setStartStations } from '#lib/server/patrols.ts';
 import { loadPatrols, loadStations, loadTracks } from '#lib/server/prep.ts';
 
 const STRATEGIES: Strategy[] = ['BALANCED', 'ALL', 'PER_TRACK'];
 
-async function inputs(competitionId: string) {
+async function inputs(competitionId: string, q?: Queryable) {
 	const [tracks, { stations: allStations, days }, all] = await Promise.all([
-		loadTracks(competitionId),
-		loadStations(competitionId),
-		loadPatrols(competitionId)
+		loadTracks(competitionId, q),
+		loadStations(competitionId, q),
+		loadPatrols(competitionId, q)
 	]);
 	const patrols = all.filter((p) => expectedAtStations(p.status));
 	// Patrols start on the first day (later days start from that day's start), never at a start or
@@ -46,18 +47,21 @@ export const actions = {
 		const strategy = String(form.get('strategy')) as Strategy;
 		const seed = Number(form.get('seed'));
 		if (!STRATEGIES.includes(strategy) || !Number.isInteger(seed) || seed < 0 || seed > 2 ** 31) return fail(400, { message: 'Ogiltig fördelning' });
-		const { distStations, distPatrols } = await inputs(comp.id);
-		if (!distStations.some((s) => s.startable)) return fail(400, { message: 'Det finns inga kontroller som kan vara start.' });
-		// Recomputed here (deterministic for the same seed) so the browser cannot place patrols arbitrarily.
-		const { assignment } = distribute(distPatrols, distStations, strategy, seed);
-		let saved = 0;
-		await db.transaction(async (tx) => {
-			for (const p of distPatrols) {
-				if (p.lockedStationId) continue;
-				await setStartStation(tx, comp.id, p.id, assignment.get(p.id) ?? null);
-				saved++;
-			}
-		});
-		return { saved };
+		const save = () =>
+			inCompetition(
+				comp.id,
+				async (c) => {
+					await lockPatrols(c);
+					const { distStations, distPatrols } = await inputs(c.id, c.tx);
+					if (!distStations.some((s) => s.startable)) return fail(400, { message: 'Det finns inga kontroller som kan vara start.' });
+					// Recomputed here (deterministic for the same seed) so the browser cannot place patrols arbitrarily.
+					const { assignment } = distribute(distPatrols, distStations, strategy, seed);
+					const free = distPatrols.filter((p) => !p.lockedStationId);
+					await setStartStations(c, new Map(free.map((p) => [p.id, assignment.get(p.id) ?? null])));
+					return { saved: free.length };
+				},
+				{ lock: 'edit' }
+			);
+		return unlessArchived(save, (message) => fail(409, { message }));
 	}
 };

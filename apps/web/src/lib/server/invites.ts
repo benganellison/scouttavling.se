@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
-import { recordChange } from './changes.ts';
-import { db, schema, type Queryable, type Tx } from './db/index.ts';
+import { and, desc, eq, isNull } from 'drizzle-orm';
+import { db, schema, type Queryable } from './db/index.ts';
+import { inCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
+import { stationsOf } from './queries.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { publicOrigin } from './origin.ts';
 import { qrSvg } from './qr.ts';
@@ -36,7 +37,8 @@ export type InviteRow = typeof schema.invite.$inferSelect;
  * Creates a new invite (generation = previous + 1) and revokes any active one for the same target.
  * `lead`: the station's second invite, for station leads; replacing one leaves the other as it is.
  */
-export async function rotateInvite(tx: Tx, comp: { id: string; patrolCodeKey: string }, stationId: string | null, { lead = false }: { lead?: boolean } = {}) {
+export async function rotateInvite(c: HeldCompetition<'edit'>, stationId: string | null, { lead = false }: { lead?: boolean } = {}) {
+	const { tx, comp } = c;
 	if (lead && !stationId) throw new Error('The start & finish desk has no leads');
 	const target = stationId
 		? and(eq(schema.invite.stationId, stationId), eq(schema.invite.lead, lead))
@@ -52,7 +54,7 @@ export async function rotateInvite(tx: Tx, comp: { id: string; patrolCodeKey: st
 		.set({ revokedAt: new Date() })
 		.where(and(eq(schema.invite.competitionId, comp.id), target, isNull(schema.invite.revokedAt)));
 	// Its phones are out, and leads among them no leads any more: a conflict may alarm HQ now.
-	if (stationId && prev) await recordChange(tx, comp.id, 'device', null);
+	if (stationId && prev) recordChange(c, 'device');
 	const secret = randomToken(16);
 	const [row] = await tx
 		.insert(schema.invite)
@@ -109,19 +111,18 @@ export async function codeSheets(
 	return { sheets, missing: only ? 0 : wanted.length - sheets.length };
 }
 
-/** Creates leads' codes for the stations that have none, or whose code can no longer be shown. */
-export async function createMissingLeadInvites(comp: { id: string; patrolCodeKey: string }, stationIds: string[]) {
-	await db.transaction(async (tx) => {
-		// The competition first: two people who press the button wait for each other, also when there is no invite yet.
-		await tx.select({ id: schema.competition.id }).from(schema.competition).where(eq(schema.competition.id, comp.id)).for('no key update');
-		// Every invite is locked before the first is replaced (which takes change_seq): a lead who is deciding
-		// holds their invite and then wants change_seq.
-		await tx.select({ id: schema.invite.id }).from(schema.invite).where(eq(schema.invite.competitionId, comp.id)).orderBy(asc(schema.invite.id)).for('update');
-		const invites = await activeInvites(comp.id, { lead: true }, tx);
-		for (const id of stationIds) {
-			const inv = invites.get(id);
-			if (inv && (await decryptSecret(comp.patrolCodeKey, inv.secretEnc))) continue;
-			await rotateInvite(tx, comp, id, { lead: true });
-		}
-	});
+/** Creates codes (`lead`: the leads') for the stations that have none, or whose code can no longer be shown. */
+export async function createMissingInvites(competitionId: string, { lead }: { lead: boolean }) {
+	await inCompetition(
+		competitionId,
+		async (c) => {
+			const invites = await activeInvites(c.id, { lead }, c.tx);
+			for (const { id } of await stationsOf(c.id, c.tx)) {
+				const inv = invites.get(id);
+				if (inv && (await decryptSecret(c.comp.patrolCodeKey, inv.secretEnc))) continue;
+				await rotateInvite(c, id, { lead });
+			}
+		},
+		{ lock: 'edit' }
+	);
 }

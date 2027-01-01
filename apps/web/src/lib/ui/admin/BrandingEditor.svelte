@@ -122,6 +122,7 @@
 	</fieldset>
 	<div class="act">
 		<button class="btn btn-primary" disabled={!canEdit}>Spara utseende</button>
+		{#if errors.form}<span class="error-text" role="alert">{errors.form}</span>{/if}
 		{#if saved && !uploaded}<span class="pill pill-ok" role="status">Sparat</span>{/if}
 	</div>
 </form>

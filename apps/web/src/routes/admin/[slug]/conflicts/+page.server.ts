@@ -2,6 +2,7 @@ import { fail, type RequestEvent } from '@sveltejs/kit';
 import { and, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
+import { inCompetition, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { decideConflict, decideParked, listConflicts, listParked, type Choice, type DecideResult } from '#lib/server/reports.ts';
 import { loadStations } from '#lib/server/queries.ts';
 import { formatTime } from '#lib/time.ts';
@@ -59,19 +60,27 @@ async function read(event: Event) {
 	const get = (k: string) => String(form.get(k) ?? '');
 	return { compId: comp.id, userId: user.id, id: get('id'), seen: get('seen'), get };
 }
-const answer = (r: DecideResult) => (r.ok ? { message: r.message } : fail(r.status, { message: r.message }));
+/** Saves the decision in the competition, and answers what the page shows. */
+const save = (compId: string, decision: (c: HeldCompetition) => Promise<DecideResult>) =>
+	unlessArchived(
+		async () => {
+			const r = await inCompetition(compId, decision);
+			return r.ok ? { message: r.message } : fail(r.status, { message: r.message });
+		},
+		(message) => fail(409, { message })
+	);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 async function decide(event: Event, choiceOf: (get: (k: string) => string) => Choice) {
 	const f = await read(event);
 	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig konflikt' });
-	return answer(await decideConflict(f.compId, f.id, choiceOf(f.get), f.seen, { kind: 'hq', userId: f.userId }));
+	return save(f.compId, (c) => decideConflict(c, f.id, choiceOf(f.get), f.seen, { kind: 'hq', userId: f.userId }));
 }
 
 async function park(event: Event, choice: 'use' | 'discard') {
 	const f = await read(event);
 	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig rapport' });
-	return answer(await decideParked(f.compId, f.id, choice, f.seen, f.userId));
+	return save(f.compId, (c) => decideParked(c, f.id, choice, f.seen, f.userId));
 }
 
 export const actions = {

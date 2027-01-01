@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { writeAudit, type Actor } from './audit.ts';
-import { recordChange } from './changes.ts';
-import { db, schema } from './db/index.ts';
+import { schema } from './db/index.ts';
+import { inCompetition, recordChange } from './inCompetition.ts';
 
 export type SetLeadResult = { ok: true; changed: boolean } | { ok: false; status: 400 | 404; message: string };
 
@@ -9,11 +9,12 @@ export type SetLeadResult = { ok: true; changed: boolean } | { ok: false; status
  * Gives a joined station phone the role of station lead (kontrollansvarig), or removes it. For owners,
  * organisers and HQ. It counts from the next request, and the phone hears about it at its next sync.
  *
- * Locks the phone, then change_seq, and never a patrol: a decision by the same phone (reports.ts, which
- * holds patrol → phone → change_seq) comes either before this or after it.
+ * Locks the phone and never a patrol: a decision by the same phone (reports.ts, which locks the patrol and
+ * then the phone) comes either before this or after it.
  */
 export async function setLead(competitionId: string, deviceId: string, lead: boolean, actor: Actor): Promise<SetLeadResult> {
-	return db.transaction(async (tx) => {
+	return inCompetition(competitionId, async (c) => {
+		const { tx } = c;
 		const [row] = await tx
 			.select({ device: schema.device, inviteRevokedAt: schema.invite.revokedAt })
 			.from(schema.device)
@@ -38,7 +39,7 @@ export async function setLead(competitionId: string, deviceId: string, lead: boo
 			competitionId,
 			details: { deviceId, stationId: device.stationIds[0] ?? null }
 		});
-		await recordChange(tx, competitionId, 'device', deviceId);
+		recordChange(c, 'device', deviceId);
 		return { ok: true, changed: true };
 	});
 }

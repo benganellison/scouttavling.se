@@ -13,6 +13,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 it.skipIf(!ok)('counts people, contacts and what was removed before', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
+	const { inCompetition } = await import('#lib/server/inCompetition.ts');
 	const { createPatrol, removePatrol, updatePatrol } = await import('#lib/server/patrols.ts');
 	const { load } = await import('./+page.server.ts');
 	const { eq } = await import('drizzle-orm');
@@ -35,15 +36,19 @@ it.skipIf(!ok)('counts people, contacts and what was removed before', async () =
 	const by = { via: 'organiser' as const, userId: user.id };
 	const scouts = (...names: string[]) => names.map((firstName) => ({ firstName, lastName: 'Påhittad' }));
 
-	const kept = await db.transaction((tx) => createPatrol(tx, comp.id, { name: 'Ekorrarna', contactPhone: '070-1', members: scouts('Alva', 'Bo') }, by));
-	await db.transaction((tx) => createPatrol(tx, comp.id, { name: 'Utan kontakt' }, by));
+	const kept = await inCompetition(comp.id, (c) => createPatrol(c, { name: 'Ekorrarna', contactPhone: '070-1', members: scouts('Alva', 'Bo') }, by), {
+		lock: 'edit'
+	});
+	await inCompetition(comp.id, (c) => createPatrol(c, { name: 'Utan kontakt' }, by), { lock: 'edit' });
 	expect(await counts()).toMatchObject({ contacts: 1, members: 2, removedPatrols: 0, removedMembers: 0 });
 
-	const gone = await db.transaction((tx) => createPatrol(tx, comp.id, { name: 'Dubbletten', contactName: 'Kim Testsson', members: scouts('Cleo', 'Dan') }, by));
-	await db.transaction(async (tx) => {
-		await updatePatrol(tx, comp.id, kept.id, { members: scouts('Alva') }, by);
-		await updatePatrol(tx, comp.id, gone.id, { members: scouts('Cleo') }, by);
-		await removePatrol(tx, comp.id, gone.id, by);
+	const gone = await inCompetition(comp.id, (c) => createPatrol(c, { name: 'Dubbletten', contactName: 'Kim Testsson', members: scouts('Cleo', 'Dan') }, by), {
+		lock: 'edit'
+	});
+	await inCompetition(comp.id, async (c) => {
+		await updatePatrol(c, kept.id, { members: scouts('Alva') }, by);
+		await updatePatrol(c, gone.id, { members: scouts('Cleo') }, by);
+		await removePatrol(c, gone.id, by);
 	});
 	// Dan went before the patrol did, and is counted with it.
 	expect(await counts()).toMatchObject({ contacts: 2, members: 4, removedPatrols: 1, removedMembers: 1 });

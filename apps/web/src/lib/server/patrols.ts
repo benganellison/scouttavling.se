@@ -12,23 +12,22 @@
  * A removed patrol can't be saved: for createPatrol, updatePatrol and savePatrols it does not exist, except
  * that its number is taken. The same goes for the number of a permanently deleted one.
  *
- * Lock order: the competition, then the patrol, then change_seq in recordChange (see scores.ts). Creating,
- * restoring and permanent deletion lock the competition, one at a time. Removing only holds it against
- * "Ta bort personuppgifter" (`holdCompetition`), and so does an edit: whoever comes after it saves nothing.
+ * Everything that changes something takes the handle from inCompetition.ts, where the lock order is. Its type says
+ * which lock is needed: `edit` for creating, restoring and permanently deleting a patrol, so that these are done one at
+ * a time.
  */
 import { randomUUID } from 'node:crypto';
-import { error } from '@sveltejs/kit';
 import { takesSpot, type PatrolStatusValue } from '@scouttavling/domain';
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { fullName, matchMembers, memberNamed, sameName } from '../patrolLeader.ts';
 import { MAX_MEMBERS } from '../registration/rules.ts';
 import type { RemovedVia } from '../removedVia.ts';
 import { writeAudit, type Actor } from './audit.ts';
-import { db, schema, type CompRow, type Queryable, type Tx } from './db/index.ts';
-import { recordChange } from './changes.ts';
+import { db, schema, type Queryable, type Tx } from './db/index.ts';
+import { lockPatrols, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { patrolColumns } from './contact.ts';
 import { patrolsWhere, setPatrolStatus } from './patrolStatus.ts';
-import { lockPatrol } from './scores.ts';
+import { tracksOf } from './queries.ts';
 
 export interface MemberValues {
 	/** The member this was when it was read, so that a new name is not a new member. Only the patrol's own members count. */
@@ -80,6 +79,13 @@ export class PatrolGone extends Error {
 	}
 }
 
+/** The competition has no such class (any more). */
+export class TrackGone extends Error {
+	constructor(readonly id: string) {
+		super(`Track ${id} is gone`);
+	}
+}
+
 /** Who saves or removes, and which way in. Kept on the members a save removes, and on a patrol that is removed. */
 export interface SavedBy {
 	via: RemovedVia;
@@ -124,53 +130,43 @@ export async function spotCount(competitionId: string, q: Pick<Queryable, 'selec
 	return r?.n ?? 0;
 }
 
-/**
- * Take this before deciding what to create (is there a spot left? is the patrol new?): one at a time
- * per competition. "No key update", because "update" would also stop phones from saving scores.
- */
-export async function lockForNewPatrols(tx: Tx, competitionId: string): Promise<CompRow> {
-	const [comp] = await tx.select().from(schema.competition).where(eq(schema.competition.id, competitionId)).for('no key update');
-	return comp;
+/** Throws TrackGone unless the competition has the classes. They stay until the save is done: deleting one takes the lock `alone`. */
+async function requireTracks(c: HeldCompetition, saves: Pick<PatrolValues, 'trackId'>[]): Promise<void> {
+	const wanted = new Set(saves.flatMap((v) => v.trackId ?? []));
+	if (!wanted.size) return;
+	const has = new Set((await tracksOf(c.id, c.tx)).map((t) => t.id));
+	for (const id of wanted) if (!has.has(id)) throw new TrackGone(id);
 }
 
-/** The request passed this check when it came in (requireCompetition), but may have waited for "Ta bort personuppgifter". */
-function refuseIfArchived(comp: Pick<CompRow, 'anonymisedAt'> | undefined) {
-	if (comp?.anonymisedAt) error(409, 'Tävlingen är arkiverad och kan inte ändras');
-}
-
-/** Before saving a patrol, and before its lock. Nothing personal can be saved after "Ta bort personuppgifter". */
-export async function holdForSaving(tx: Tx, competitionId: string): Promise<void> {
-	refuseIfArchived(await heldCompetition(tx, competitionId));
-}
-
-/** Creates a patrol and tells phones. Without a number it gets the next one; a typed one can throw PatrolNumberTaken. */
-export async function createPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: SavedBy) {
-	refuseIfArchived(await lockForNewPatrols(tx, competitionId));
-	const patrol = await insertPatrol(tx, competitionId, values, by);
-	await recordChange(tx, competitionId, 'patrol', patrol.id);
+/** Creates a patrol and tells phones. Without a number it gets the next one; a typed one can throw PatrolNumberTaken, and a class TrackGone. */
+export async function createPatrol(c: HeldCompetition<'edit'>, values: NewPatrol, by: SavedBy) {
+	await requireTracks(c, [values]);
+	const patrol = await insertPatrol(c, values, by);
+	recordChange(c, 'patrol', patrol.id);
 	return patrol;
 }
 
-/** Changes what `values` mentions and tells phones. False when the competition has no such patrol (any more), or it is removed. */
-export async function updatePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: SavedBy): Promise<boolean> {
-	await holdForSaving(tx, competitionId);
-	await lockPatrol(tx, id);
-	if (!(await changePatrol(tx, competitionId, id, values, by))) return false;
-	await recordChange(tx, competitionId, 'patrol', id);
+/** Changes what `values` mentions and tells phones. False when the competition has no such patrol (any more), or it is removed. Throws as createPatrol. */
+export async function updatePatrol(c: HeldCompetition, id: string, values: PatrolValues, by: SavedBy): Promise<boolean> {
+	await lockPatrols(c, [id]);
+	await requireTracks(c, [values]);
+	if (!(await changePatrol(c, id, values, by))) return false;
+	recordChange(c, 'patrol', id);
 	return true;
 }
 
 /**
- * Gives a patrol its start station (distribution) and tells phones. A patrol whose station is locked keeps it,
- * and so does one that was removed since the list was read.
+ * Gives patrols their start stations (distribution) and tells phones, as one change. The caller has locked all the
+ * patrols (`lockPatrols`) before it read what the stations are chosen from. A patrol whose start is locked keeps it.
  */
-export async function setStartStation(tx: Tx, competitionId: string, id: string, stationId: string | null): Promise<void> {
+export async function setStartStations(c: HeldCompetition<'edit'>, starts: ReadonlyMap<string, string | null>): Promise<void> {
 	const p = schema.patrolWithRemoved;
-	await tx
-		.update(p)
-		.set({ startStationId: stationId })
-		.where(and(eq(p.id, id), eq(p.competitionId, competitionId), eq(p.startLocked, false), isNull(p.removedAt)));
-	await recordChange(tx, competitionId, 'patrol', id);
+	for (const [stationId, own] of Map.groupBy(starts.keys(), (id) => starts.get(id) ?? null))
+		await c.tx
+			.update(p)
+			.set({ startStationId: stationId })
+			.where(and(eq(p.competitionId, c.id), inArray(p.id, own), eq(p.startLocked, false)));
+	recordChange(c, 'patrol', null);
 }
 
 /** `restore`: the patrol is removed, and comes back with this save. */
@@ -180,44 +176,41 @@ export type PatrolSave = { id: null; values: NewPatrol } | { id: string; restore
  * Many patrols as one change (import): phones reload the list once. Returns the patrols' ids in the same order,
  * and how many members the save removed; throws PatrolGone when a patrol to update is gone or removed.
  */
-export async function savePatrols(tx: Tx, competitionId: string, saves: PatrolSave[], by: SavedBy): Promise<{ ids: string[]; membersRemoved: number }> {
-	if (saves.some((s) => s.id === null || s.restore)) refuseIfArchived(await lockForNewPatrols(tx, competitionId));
-	else await holdForSaving(tx, competitionId);
-	// All patrols up front and always in the same order, or two saves (or a phone) could wait for each other.
+export async function savePatrols(c: HeldCompetition<'edit'>, saves: PatrolSave[], by: SavedBy): Promise<{ ids: string[]; membersRemoved: number }> {
 	const known = saves.flatMap((s) => (s.id === null ? [] : [s.id]));
-	if (known.length)
-		await tx
-			.select({ id: schema.patrolWithRemoved.id })
-			.from(schema.patrolWithRemoved)
-			.where(inArray(schema.patrolWithRemoved.id, known))
-			.orderBy(asc(schema.patrolWithRemoved.id))
-			.for('update');
+	await lockPatrols(c, known);
+	await requireTracks(
+		c,
+		saves.map((s) => s.values)
+	);
 	const back = saves.flatMap((s) => (s.id !== null && s.restore ? [s.id] : []));
 	if (back.length)
-		await tx
+		await c.tx
 			.update(schema.patrolWithRemoved)
 			.set(NOT_REMOVED)
-			.where(and(eq(schema.patrolWithRemoved.competitionId, competitionId), inArray(schema.patrolWithRemoved.id, back)));
+			.where(and(eq(schema.patrolWithRemoved.competitionId, c.id), inArray(schema.patrolWithRemoved.id, back)));
 	const m = schema.member;
-	const before = known.length ? await tx.select({ id: m.id }).from(m).where(inArray(m.patrolId, known)) : [];
+	const membersNow = async () => (known.length ? await c.tx.select({ id: m.id }).from(m).where(inArray(m.patrolId, known)) : []);
+	const before = await membersNow();
 	const ids: string[] = [];
 	for (const s of saves) {
-		if (s.id === null) ids.push((await insertPatrol(tx, competitionId, s.values, by)).id);
-		else if (await changePatrol(tx, competitionId, s.id, s.values, by)) ids.push(s.id);
+		if (s.id === null) ids.push((await insertPatrol(c, s.values, by)).id);
+		else if (await changePatrol(c, s.id, s.values, by)) ids.push(s.id);
 		else throw new PatrolGone(s.id);
 	}
-	const left = new Set(known.length ? (await tx.select({ id: m.id }).from(m).where(inArray(m.patrolId, known))).map((x) => x.id) : []);
-	await recordChange(tx, competitionId, 'patrol', null);
+	const left = new Set((await membersNow()).map((x) => x.id));
+	recordChange(c, 'patrol', null);
 	return { ids, membersRemoved: before.filter((x) => !left.has(x.id)).length };
 }
 
-async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by: SavedBy) {
-	// Nobody can retire a number meanwhile: that takes the competition's lock too.
+async function insertPatrol(c: HeldCompetition<'edit'>, values: NewPatrol, by: SavedBy) {
+	const { tx, id: competitionId } = c;
+	// No number is retired until this is done: that takes the lock `edit` too.
 	if (values.number !== undefined && (await isRetired(tx, competitionId, values.number))) throw new PatrolNumberTaken(values.number);
 	const row = { ...columns(values), ...values.links, name: values.name, competitionId, paidAt: values.paid ? new Date() : null };
 	let created: { id: string; number: number } | undefined;
 	while (!created) {
-		// An edit can take the number at this moment (it doesn't wait for us): then try the next one.
+		// Somebody who changes a number and holds only `share` doesn't wait for us: then try the next one.
 		const number = values.number ?? (await nextPatrolNumber(competitionId, tx));
 		[created] = await tx
 			.insert(schema.patrolWithRemoved)
@@ -227,12 +220,13 @@ async function insertPatrol(tx: Tx, competitionId: string, values: NewPatrol, by
 		if (!created && values.number !== undefined) throw new PatrolNumberTaken(number);
 	}
 	if (values.status && values.status !== 'registered')
-		await setPatrolStatus(tx, { competitionId, patrolId: created.id, from: 'registered', to: values.status, userId: by.userId, feed: false });
+		await setPatrolStatus(c, { patrolId: created.id, from: 'registered', to: values.status, userId: by.userId, feed: false });
 	await saveMembers(tx, competitionId, created.id, values, by);
 	return created;
 }
 
-async function changePatrol(tx: Tx, competitionId: string, id: string, values: PatrolValues, by: SavedBy): Promise<boolean> {
+async function changePatrol(c: HeldCompetition, id: string, values: PatrolValues, by: SavedBy): Promise<boolean> {
+	const { tx, id: competitionId } = c;
 	const [cur] = await tx
 		.select({
 			status: schema.patrol.status,
@@ -266,7 +260,7 @@ async function changePatrol(tx: Tx, competitionId: string, id: string, values: P
 		if (values.number !== undefined && (await isRetired(tx, competitionId, values.number))) throw new PatrolNumberTaken(values.number);
 	}
 	if (values.status && values.status !== cur.status)
-		await setPatrolStatus(tx, { competitionId, patrolId: id, from: cur.status, to: values.status, userId: by.userId, feed: false });
+		await setPatrolStatus(c, { patrolId: id, from: cur.status, to: values.status, userId: by.userId, feed: false });
 	return true;
 }
 
@@ -387,41 +381,14 @@ function columns(v: PatrolValues) {
 
 // ---------- remove, restore, delete permanently ----------
 
-/** Locks the competition until the transaction ends. Null when it is archived: then nothing in it is removed, restored or deleted. */
-async function lockCompetition(tx: Tx, competitionId: string): Promise<CompRow | null> {
-	const comp = await lockForNewPatrols(tx, competitionId);
-	return comp && !comp.anonymisedAt ? comp : null;
-}
-
-/** Only keeps "Ta bort personuppgifter" out: it either comes before us, or waits. False when it has been run. */
-async function holdCompetition(tx: Tx, competitionId: string): Promise<boolean> {
-	const comp = await heldCompetition(tx, competitionId);
-	return !!comp && !comp.anonymisedAt;
-}
-async function heldCompetition(tx: Tx, competitionId: string) {
-	const [comp] = await tx
-		.select({ anonymisedAt: schema.competition.anonymisedAt })
-		.from(schema.competition)
-		.where(eq(schema.competition.id, competitionId))
-		.for('key share');
-	return comp;
-}
-
 /** Locks the patrol and reads it, removed or not. */
-async function lockedPatrol(tx: Tx, competitionId: string, id: string) {
-	const [row] = await tx
-		.select()
-		.from(schema.patrolWithRemoved)
-		.where(and(eq(schema.patrolWithRemoved.id, id), eq(schema.patrolWithRemoved.competitionId, competitionId)))
-		.for('update');
-	return row;
-}
+const lockedPatrol = async (c: HeldCompetition, id: string) => (await lockPatrols(c, [id])).at(0);
 
 /** Locks the member's patrol, and reads both. `gone` when the competition has no such member. */
-async function lockedMember(tx: Tx, competitionId: string, memberId: string) {
-	const find = async () => (await tx.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.id, memberId)))[0];
+async function lockedMember(c: HeldCompetition, memberId: string) {
+	const find = async () => (await c.tx.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.id, memberId)))[0];
 	const found = await find();
-	const patrol = found && (await lockedPatrol(tx, competitionId, found.patrolId));
+	const patrol = found && (await lockedPatrol(c, found.patrolId));
 	// Read again under the lock.
 	const member = patrol && (await find());
 	return member ? { member, patrol } : null;
@@ -429,15 +396,14 @@ async function lockedMember(tx: Tx, competitionId: string, memberId: string) {
 
 /**
  * Hides the patrol everywhere but keeps all of it, and tells phones. Its members are not marked themselves.
- * `gone`: the competition has no such patrol, or is archived.
+ * `gone`: the competition has no such patrol.
  */
-export async function removePatrol(tx: Tx, competitionId: string, id: string, by: SavedBy): Promise<'removed' | 'already' | 'gone'> {
-	if (!(await holdCompetition(tx, competitionId))) return 'gone';
-	const patrol = await lockedPatrol(tx, competitionId, id);
+export async function removePatrol(c: HeldCompetition, id: string, by: SavedBy): Promise<'removed' | 'already' | 'gone'> {
+	const patrol = await lockedPatrol(c, id);
 	if (!patrol) return 'gone';
 	if (patrol.removedAt) return 'already';
-	await tx.update(schema.patrolWithRemoved).set(removedNow(by)).where(eq(schema.patrolWithRemoved.id, id));
-	await recordChange(tx, competitionId, 'patrol', id);
+	await c.tx.update(schema.patrolWithRemoved).set(removedNow(by)).where(eq(schema.patrolWithRemoved.id, id));
+	recordChange(c, 'patrol', id);
 	return 'removed';
 }
 
@@ -445,14 +411,14 @@ export async function removePatrol(tx: Tx, competitionId: string, id: string, by
  * Brings a removed patrol back as it was. `overFull`: the competition now has more patrols than its limit.
  * Whoever commits it then calls forgetConflictAcks (alarmAcks.ts), as after `savePatrols` with `restore`.
  */
-export async function restorePatrol(tx: Tx, competitionId: string, id: string): Promise<{ result: 'restored' | 'already' | 'gone'; overFull: boolean }> {
-	const comp = await lockCompetition(tx, competitionId);
-	const patrol = comp && (await lockedPatrol(tx, competitionId, id));
+export async function restorePatrol(c: HeldCompetition<'edit'>, id: string): Promise<{ result: 'restored' | 'already' | 'gone'; overFull: boolean }> {
+	const patrol = await lockedPatrol(c, id);
 	if (!patrol) return { result: 'gone', overFull: false };
 	if (!patrol.removedAt) return { result: 'already', overFull: false };
-	await tx.update(schema.patrolWithRemoved).set(NOT_REMOVED).where(eq(schema.patrolWithRemoved.id, id));
-	await recordChange(tx, competitionId, 'patrol', id);
-	const overFull = comp.maxPatrols !== null && takesSpot(patrol.status) && (await spotCount(competitionId, tx)) > comp.maxPatrols;
+	await c.tx.update(schema.patrolWithRemoved).set(NOT_REMOVED).where(eq(schema.patrolWithRemoved.id, id));
+	recordChange(c, 'patrol', id);
+	const { maxPatrols } = c.comp;
+	const overFull = maxPatrols !== null && takesSpot(patrol.status) && (await spotCount(c.id, c.tx)) > maxPatrols;
 	return { result: 'restored', overFull };
 }
 
@@ -460,16 +426,29 @@ export async function restorePatrol(tx: Tx, competitionId: string, id: string): 
  * Brings a removed member back, never as patrol leader. `full`: the patrol has as many members as a
  * registration may have. `gone`: also while the patrol itself is removed, which must be restored first.
  */
-export async function restoreMember(tx: Tx, competitionId: string, memberId: string): Promise<'restored' | 'already' | 'full' | 'gone'> {
-	if (!(await holdCompetition(tx, competitionId))) return 'gone';
-	const at = await lockedMember(tx, competitionId, memberId);
+export async function restoreMember(c: HeldCompetition, memberId: string): Promise<RestoredMember> {
+	const at = await lockedMember(c, memberId);
 	if (!at || at.patrol.removedAt) return 'gone';
 	if (!at.member.removedAt) return 'already';
-	const present = await tx.select({ id: schema.member.id }).from(schema.member).where(eq(schema.member.patrolId, at.patrol.id));
+	const present = await c.tx.select({ id: schema.member.id }).from(schema.member).where(eq(schema.member.patrolId, at.patrol.id));
 	if (present.length >= MAX_MEMBERS) return 'full';
-	await tx.update(schema.memberWithRemoved).set(NOT_REMOVED).where(eq(schema.memberWithRemoved.id, memberId));
-	await recordChange(tx, competitionId, 'patrol', at.patrol.id);
+	await c.tx.update(schema.memberWithRemoved).set(NOT_REMOVED).where(eq(schema.memberWithRemoved.id, memberId));
+	recordChange(c, 'patrol', at.patrol.id);
 	return 'restored';
+}
+export type RestoredMember = 'restored' | 'already' | 'full' | 'gone';
+
+/** Brings back several members, also of different patrols, and says how it went for each. */
+export async function restoreMembers(c: HeldCompetition, memberIds: string[]): Promise<{ id: string; result: RestoredMember }[]> {
+	const m = schema.memberWithRemoved;
+	const patrols = await c.tx.selectDistinct({ id: m.patrolId }).from(m).where(inArray(m.id, memberIds));
+	await lockPatrols(
+		c,
+		patrols.map((p) => p.id)
+	);
+	const results: { id: string; result: RestoredMember }[] = [];
+	for (const id of memberIds) results.push({ id, result: await restoreMember(c, id) });
+	return results;
 }
 
 /** `present`: it is not removed, and only what is removed can be deleted. */
@@ -486,9 +465,9 @@ const sentAbout = (patrolId: string) => {
  * Deletes a removed patrol for good, with everything about it, also what phones sent (their comments are in
  * the command log). Its number is retired (`retiredPatrolNumber`). Owners only: the caller checks that.
  */
-export async function deletePatrolForever(tx: Tx, competitionId: string, id: string, by: Actor): Promise<DeletedForever> {
-	const comp = await lockCompetition(tx, competitionId);
-	const patrol = comp && (await lockedPatrol(tx, competitionId, id));
+export async function deletePatrolForever(c: HeldCompetition<'edit'>, id: string, by: Actor): Promise<DeletedForever> {
+	const { tx, id: competitionId } = c;
+	const patrol = await lockedPatrol(c, id);
 	if (!patrol) return 'gone';
 	if (!patrol.removedAt) return 'present';
 	const members = await tx.$count(schema.memberWithRemoved, eq(schema.memberWithRemoved.patrolId, id));
@@ -528,9 +507,9 @@ function contactGoesWith(
  * patrol, the contact details go too (`contactGoesWith`). A patrol that is present keeps its contact:
  * somebody must be reachable. Owners only: the caller checks that.
  */
-export async function deleteMemberForever(tx: Tx, competitionId: string, memberId: string, by: Actor): Promise<DeletedForever> {
-	if (!(await holdCompetition(tx, competitionId))) return 'gone';
-	const at = await lockedMember(tx, competitionId, memberId);
+export async function deleteMemberForever(c: HeldCompetition, memberId: string, by: Actor): Promise<DeletedForever> {
+	const { tx, id: competitionId } = c;
+	const at = await lockedMember(c, memberId);
 	if (!at) return 'gone';
 	if (!at.member.removedAt && !at.patrol.removedAt) return 'present';
 	const m = schema.memberWithRemoved;
@@ -617,9 +596,9 @@ export async function removedIn(competitionId: string, { patrolId, q = db }: { p
 }
 
 /** How many patrols have the class, or start at the station: a removed one would come back without it. */
-export async function patrolsWith(where: { trackId: string } | { startStationId: string }): Promise<{ present: number; removed: number }> {
+export async function patrolsWith(where: { trackId: string } | { startStationId: string }, tx: Tx): Promise<{ present: number; removed: number }> {
 	const p = schema.patrolWithRemoved;
-	const [{ all, removed }] = await db
+	const [{ all, removed }] = await tx
 		.select({ all: count(), removed: count(p.removedAt) })
 		.from(p)
 		.where('trackId' in where ? eq(p.trackId, where.trackId) : eq(p.startStationId, where.startStationId));

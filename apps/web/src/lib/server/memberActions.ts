@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { OwnershipError, changeMembers, transferOwnership, userByMemberNo, type ManagedRole, type OwnershipActor, type Scope } from './ownership.ts';
 import { reasonError } from './audit.ts';
+import { unlessArchived } from './inCompetition.ts';
 
 /**
  * Form actions behind the "Ägare och arrangörer" panel (#lib/ui/admin/MembersPanel.svelte), shared by
@@ -12,7 +13,13 @@ export type MemberAction = 'add' | 'role' | 'remove' | 'leave' | 'transfer';
 
 const role = (v: FormDataEntryValue | null): ManagedRole | null => (v === 'owner' || v === 'organiser' ? v : null);
 
-export async function memberAction(kind: MemberAction, f: FormData, scope: Scope, actor: OwnershipActor, names: Map<string, string> = new Map()) {
+export const memberAction = (kind: MemberAction, f: FormData, scope: Scope, actor: OwnershipActor, names: Map<string, string> = new Map()) =>
+	unlessArchived(
+		() => act(kind, f, scope, actor, names),
+		(text) => fail(409, { section: 'members', errors: { members: text } as Record<string, string>, memberNo: String(f.get('memberNo') ?? '') })
+	);
+
+async function act(kind: MemberAction, f: FormData, scope: Scope, actor: OwnershipActor, names: Map<string, string>) {
 	const userId = String(f.get('userId') ?? '');
 	const memberNo = String(f.get('memberNo') ?? '');
 	if (actor.kind === 'site_admin' && !actor.accessRole) {

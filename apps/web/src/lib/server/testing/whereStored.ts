@@ -13,11 +13,10 @@ export async function whereStored(q: Queryable, text: string): Promise<string[]>
 		where c.table_schema = 'public' and t.table_type = 'BASE TABLE' and c.data_type <> 'bytea'
 		order by 1, 2`);
 	const found: string[] = [];
-	for (const { table, column } of columns) {
-		const [row] = await q.execute<{ hit: boolean }>(
-			sql`select exists (select 1 from ${sql.identifier(table)} where strpos(lower(${sql.identifier(column)}::text), ${text.toLowerCase()}) > 0) as hit`
-		);
-		if (row.hit) found.push(`${table}.${column}`);
+	for (const [table, its] of Map.groupBy(columns, (c) => c.table)) {
+		const hits = its.map(({ column }) => sql`bool_or(strpos(lower(${sql.identifier(column)}::text), ${text.toLowerCase()}) > 0)`);
+		const [row] = await q.execute<{ hits: (boolean | null)[] }>(sql`select array[${sql.join(hits, sql`, `)}] as hits from ${sql.identifier(table)}`);
+		found.push(...its.filter((_, i) => row.hits[i]).map(({ column }) => `${table}.${column}`));
 	}
 	return found;
 }

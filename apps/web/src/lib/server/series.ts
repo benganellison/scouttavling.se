@@ -1,9 +1,9 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { tookPart } from '@scouttavling/domain';
-import { db, schema, type Tx, type CompRow } from './db/index.ts';
+import { db, schema, type Tx, type CompRow, type Queryable } from './db/index.ts';
 import { randomToken, requireUser, type CompetitionRole } from './auth.ts';
-import { recordChange } from './changes.ts';
+import { inCompetition, newCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
 import { insertCompetition, slugTaken as isTaken } from './competitions.ts';
@@ -134,7 +134,7 @@ export async function patrolCounts(ids: string[]): Promise<Map<string, number>> 
  * Makes sure a competition belongs to a series, creating one from its year-stripped name when it is
  * a one-off. A new series takes over the competition's branding (copied; the edition keeps its own).
  */
-export async function ensureSeries(tx: Tx, comp: CompRow, userId: string): Promise<SeriesRow> {
+export async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId: string): Promise<SeriesRow> {
 	if (comp.seriesId) {
 		const [s] = await tx.select().from(schema.series).where(eq(schema.series.id, comp.seriesId)).limit(1);
 		if (s) return s;
@@ -181,6 +181,24 @@ export interface NextPlan {
 	existing: { slug: string; name: string } | null;
 }
 
+/** The series' edition of that year, or null. */
+async function editionIn(seriesId: string, year: number, q: Queryable = db): Promise<NextPlan['existing']> {
+	const c = schema.competition;
+	const [e] = await q
+		.select({ slug: c.slug, name: c.name })
+		.from(c)
+		.where(and(eq(c.seriesId, seriesId), eq(c.editionYear, year)))
+		.limit(1);
+	return e ?? null;
+}
+
+/** The series has an edition that year. The message is for the organiser. */
+export class EditionExists extends Error {
+	constructor(name: string) {
+		super(`${name} finns redan.`);
+	}
+}
+
 export const editionYearOf = (c: Pick<CompRow, 'editionYear' | 'name' | 'startDate'>) => c.editionYear ?? yearIn(c.name) ?? Number(c.startDate.slice(0, 4));
 
 /** What "Skapa <serie> <år+1>" would create from `source` (nothing is written). */
@@ -207,15 +225,7 @@ export async function planNextEdition(source: CompRow): Promise<NextPlan> {
 		activeInvites(source.id),
 		activeInvites(source.id, { lead: true })
 	]);
-	let existing: NextPlan['existing'] = null;
-	if (series) {
-		const [e] = await db
-			.select({ slug: schema.competition.slug, name: schema.competition.name })
-			.from(schema.competition)
-			.where(and(eq(schema.competition.seriesId, series.id), eq(schema.competition.editionYear, year)))
-			.limit(1);
-		existing = e ?? null;
-	}
+	const existing = series && (await editionIn(series.id, year));
 	const root = slugify(`${series?.slug ?? seriesName}-${year}`);
 	let slug = root;
 	for (let i = 2; i < 50; i++) {
@@ -254,134 +264,140 @@ export interface NextInput {
  * Creates the next edition from `source`. Copies days, classes, stations (roles, class limits) and
  * their items, score settings, registration settings (registration closed) and the invite structure
  * with NEW secrets. Never copies patrols, members, scores, devices, messages or contacts
- * (station contacts, HQ phone). Branding is not copied: the new edition inherits the series.
+ * (station contacts, HQ phone). Branding is not copied: the new edition inherits the series. An
+ * archived source is fine: it is only read, except that a one-off gets its series.
  */
-export async function createNextEdition(source: CompRow, input: NextInput, userId: string): Promise<CompRow> {
-	return db.transaction(async (tx) => {
-		const series = await ensureSeries(tx, source, userId);
-		const year = editionYearOf(source) + 1;
-		const dates = [...input.dates];
-		const comp = await insertCompetition(
-			tx,
-			{
-				slug: input.slug,
-				name: input.name,
-				ownerGroupNo: source.ownerGroupNo,
-				ownerGroupName: source.ownerGroupName,
-				multiDay: source.multiDay,
-				startDate: dates[0],
-				endDate: dates.at(-1)!,
-				location: source.location,
-				styleEnabled: source.styleEnabled,
-				publicResults: source.publicResults,
-				stationResultsLive: source.stationResultsLive,
-				feePerPatrol: source.feePerPatrol,
-				registrationOpen: false,
-				registrationOpensOn: input.registrationOpensOn,
-				registrationClosesOn: input.registrationClosesOn,
-				maxPatrols: source.maxPatrols,
-				infoText: source.infoText,
-				confirmationText: source.confirmationText,
-				followEnabled: source.followEnabled,
-				followShowScores: source.followShowScores,
-				status: 'draft',
-				seriesId: series.id,
-				editionYear: year,
-				archivePublic: true
-			},
-			userId
-		);
+export const createNextEdition = ({ id }: Pick<CompRow, 'id'>, input: NextInput, userId: string): Promise<CompRow> =>
+	inCompetition(id, (from) => copyEdition(from, input, userId), { lock: 'edit', archived: 'allow' });
 
-		// The organising team carries over (owners/organisers); day-of roles do not.
-		const team = await tx
+async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, userId: string): Promise<CompRow> {
+	const { tx, comp: source } = from;
+	const series = await ensureSeries(from, userId);
+	const year = editionYearOf(source) + 1;
+	const existing = await editionIn(series.id, year, tx);
+	if (existing) throw new EditionExists(existing.name);
+	const dates = [...input.dates];
+	const comp = await insertCompetition(
+		tx,
+		{
+			slug: input.slug,
+			name: input.name,
+			ownerGroupNo: source.ownerGroupNo,
+			ownerGroupName: source.ownerGroupName,
+			multiDay: source.multiDay,
+			startDate: dates[0],
+			endDate: dates.at(-1)!,
+			location: source.location,
+			styleEnabled: source.styleEnabled,
+			publicResults: source.publicResults,
+			stationResultsLive: source.stationResultsLive,
+			feePerPatrol: source.feePerPatrol,
+			registrationOpen: false,
+			registrationOpensOn: input.registrationOpensOn,
+			registrationClosesOn: input.registrationClosesOn,
+			maxPatrols: source.maxPatrols,
+			infoText: source.infoText,
+			confirmationText: source.confirmationText,
+			followEnabled: source.followEnabled,
+			followShowScores: source.followShowScores,
+			status: 'draft',
+			seriesId: series.id,
+			editionYear: year,
+			archivePublic: true
+		},
+		userId
+	);
+
+	// The organising team carries over (owners/organisers); day-of roles do not.
+	const team = await tx
+		.select()
+		.from(schema.competitionMember)
+		.where(and(eq(schema.competitionMember.competitionId, source.id), inArray(schema.competitionMember.role, ['owner', 'organiser'])));
+	const rows = new Map(team.map((m) => [`${m.userId}:${m.role}`, { competitionId: comp.id, userId: m.userId, role: m.role }]));
+	// The creator is already the owner (insertCompetition).
+	rows.delete(`${userId}:owner`);
+	rows.delete(`${userId}:organiser`);
+	if (rows.size) await tx.insert(schema.competitionMember).values([...rows.values()]);
+
+	const srcDays = await tx.select().from(schema.day).where(eq(schema.day.competitionId, source.id)).orderBy(asc(schema.day.sort));
+	const dayMap = new Map<string, string>();
+	for (const [i, d] of srcDays.entries()) {
+		const [nd] = await tx
+			.insert(schema.day)
+			.values({ competitionId: comp.id, date: dates[i] ?? addDays(d.date, 365), name: d.name, prefix: d.prefix, sort: d.sort })
+			.returning({ id: schema.day.id });
+		dayMap.set(d.id, nd.id);
+	}
+
+	const srcTracks = await tracksOf(source.id, tx);
+	const trackMap = new Map<string, string>();
+	for (const t of srcTracks) {
+		const [nt] = await tx
+			.insert(schema.track)
+			.values({ competitionId: comp.id, name: t.name, sort: t.sort, color: t.color })
+			.returning({ id: schema.track.id });
+		trackMap.set(t.id, nt.id);
+	}
+
+	const srcStations = await stationsOf(source.id, tx);
+	const stationMap = new Map<string, string>();
+	for (const s of srcStations) {
+		const [ns] = await tx
+			.insert(schema.station)
+			.values({
+				competitionId: comp.id,
+				dayId: s.dayId ? (dayMap.get(s.dayId) ?? null) : null,
+				sort: s.sort,
+				name: s.name,
+				customCode: s.customCode,
+				allTracks: s.allTracks,
+				role: s.role,
+				startable: s.startable
+				// contactName / contactPhone: personal, never copied.
+			})
+			.returning({ id: schema.station.id });
+		stationMap.set(s.id, ns.id);
+	}
+	if (srcStations.length) {
+		const links = await tx
 			.select()
-			.from(schema.competitionMember)
-			.where(and(eq(schema.competitionMember.competitionId, source.id), inArray(schema.competitionMember.role, ['owner', 'organiser'])));
-		const rows = new Map(team.map((m) => [`${m.userId}:${m.role}`, { competitionId: comp.id, userId: m.userId, role: m.role }]));
-		// The creator is already the owner (insertCompetition).
-		rows.delete(`${userId}:owner`);
-		rows.delete(`${userId}:organiser`);
-		if (rows.size) await tx.insert(schema.competitionMember).values([...rows.values()]);
-
-		const srcDays = await tx.select().from(schema.day).where(eq(schema.day.competitionId, source.id)).orderBy(asc(schema.day.sort));
-		const dayMap = new Map<string, string>();
-		for (const [i, d] of srcDays.entries()) {
-			const [nd] = await tx
-				.insert(schema.day)
-				.values({ competitionId: comp.id, date: dates[i] ?? addDays(d.date, 365), name: d.name, prefix: d.prefix, sort: d.sort })
-				.returning({ id: schema.day.id });
-			dayMap.set(d.id, nd.id);
-		}
-
-		const srcTracks = await tracksOf(source.id, tx);
-		const trackMap = new Map<string, string>();
-		for (const t of srcTracks) {
-			const [nt] = await tx
-				.insert(schema.track)
-				.values({ competitionId: comp.id, name: t.name, sort: t.sort, color: t.color })
-				.returning({ id: schema.track.id });
-			trackMap.set(t.id, nt.id);
-		}
-
-		const srcStations = await stationsOf(source.id, tx);
-		const stationMap = new Map<string, string>();
-		for (const s of srcStations) {
-			const [ns] = await tx
-				.insert(schema.station)
-				.values({
-					competitionId: comp.id,
-					dayId: s.dayId ? (dayMap.get(s.dayId) ?? null) : null,
-					sort: s.sort,
-					name: s.name,
-					customCode: s.customCode,
-					allTracks: s.allTracks,
-					role: s.role,
-					startable: s.startable
-					// contactName / contactPhone: personal, never copied.
-				})
-				.returning({ id: schema.station.id });
-			stationMap.set(s.id, ns.id);
-		}
-		if (srcStations.length) {
-			const links = await tx
-				.select()
-				.from(schema.stationTrack)
-				.where(
-					inArray(
-						schema.stationTrack.stationId,
-						srcStations.map((s) => s.id)
-					)
-				);
-			const vals = links.flatMap((l) =>
-				stationMap.has(l.stationId) && trackMap.has(l.trackId) ? [{ stationId: stationMap.get(l.stationId)!, trackId: trackMap.get(l.trackId)! }] : []
+			.from(schema.stationTrack)
+			.where(
+				inArray(
+					schema.stationTrack.stationId,
+					srcStations.map((s) => s.id)
+				)
 			);
-			if (vals.length) await tx.insert(schema.stationTrack).values(vals);
-			const items = await tx
-				.select()
-				.from(schema.scoreItem)
-				.where(
-					inArray(
-						schema.scoreItem.stationId,
-						srcStations.map((s) => s.id)
-					)
-				);
-			if (items.length) {
-				await tx.insert(schema.scoreItem).values(items.map(({ id: _id, stationId, ...rest }) => ({ ...rest, stationId: stationMap.get(stationId)! })));
-			}
+		const vals = links.flatMap((l) =>
+			stationMap.has(l.stationId) && trackMap.has(l.trackId) ? [{ stationId: stationMap.get(l.stationId)!, trackId: trackMap.get(l.trackId)! }] : []
+		);
+		if (vals.length) await tx.insert(schema.stationTrack).values(vals);
+		const items = await tx
+			.select()
+			.from(schema.scoreItem)
+			.where(
+				inArray(
+					schema.scoreItem.stationId,
+					srcStations.map((s) => s.id)
+				)
+			);
+		if (items.length) {
+			await tx.insert(schema.scoreItem).values(items.map(({ id: _id, stationId, ...rest }) => ({ ...rest, stationId: stationMap.get(stationId)! })));
 		}
+	}
 
-		// Invite structure: one fresh invite (new secret) per target that had an active one.
-		for (const lead of [false, true]) {
-			for (const inv of (await activeInvites(source.id, { lead })).values()) {
-				const target = inv.stationId ? stationMap.get(inv.stationId) : null;
-				if (inv.stationId && !target) continue;
-				await rotateInvite(tx, comp, target ?? null, { lead });
-			}
+	const next = await newCompetition(from, comp.id);
+	// Invite structure: one fresh invite (new secret) per target that had an active one.
+	for (const lead of [false, true]) {
+		for (const inv of (await activeInvites(source.id, { lead }, tx)).values()) {
+			const target = inv.stationId ? stationMap.get(inv.stationId) : null;
+			if (inv.stationId && !target) continue;
+			await rotateInvite(next, target ?? null, { lead });
 		}
+	}
 
-		await recordChange(tx, comp.id, 'competition', comp.id);
-		return comp;
-	});
+	recordChange(next, 'competition', next.id);
+	return comp;
 }
 
 // ---------------------------------------------------------------- public archive

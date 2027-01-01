@@ -1,12 +1,12 @@
 /** Verifying a device grant on every field request (04 §3, C3). */
 import { refuseIfSuspended } from '../suspended.ts';
-import { error } from '@sveltejs/kit';
+import { error, isHttpError } from '@sveltejs/kit';
 import { and, eq, inArray, isNull, lt, or } from 'drizzle-orm';
 import { LEAD_WAIT_MS } from '@scouttavling/domain';
 import { calculateJwkThumbprint, compactVerify, decodeProtectedHeader, type JWK } from 'jose';
 import { db, schema, type CompRow } from '#lib/server/db/index.ts';
 import { GRANT_TYP, type GrantClaims } from '#lib/field/protocol.ts';
-import { recordChange } from '../changes.ts';
+import { inCompetition, recordChange, type HeldCompetition } from '../inCompetition.ts';
 import { signingKey, GRANT_ISSUER } from './keys.ts';
 
 export interface DeviceContext {
@@ -21,6 +21,8 @@ export interface DeviceContext {
 function deny(code: string, message: string): never {
 	error(401, { message: `${code}: ${message}` });
 }
+/** The server has no such phone in the competition (any more). */
+export const denyUnknown = (): never => deny('grant_invalid', 'Behörigheten gäller inte den här tävlingen');
 
 /** Verifies `Authorization: Grant <jws>` for a competition slug. Expiry is reported, not thrown (commands made in time still count). */
 export async function authenticateDevice(request: Request, slug: string): Promise<DeviceContext> {
@@ -46,7 +48,7 @@ export async function authenticateDevice(request: Request, slug: string): Promis
 		.innerJoin(schema.invite, eq(schema.invite.id, schema.device.inviteId))
 		.where(eq(schema.device.id, claims.sub))
 		.limit(1);
-	if (!row || row.comp.id !== claims.cid || row.comp.slug !== slug) deny('grant_invalid', 'Behörigheten gäller inte den här tävlingen');
+	if (!row || row.comp.id !== claims.cid || row.comp.slug !== slug) denyUnknown();
 	if ((await calculateJwkThumbprint(row.device.publicJwk as JWK)) !== claims.cnf?.jkt) deny('grant_invalid', 'Fel enhetsnyckel');
 	// Suspended by a site admin: no snapshot, no sync. Commands stay in the device's outbox.
 	refuseIfSuspended(row.comp);
@@ -61,6 +63,39 @@ export async function authenticateDevice(request: Request, slug: string): Promis
 	};
 }
 
+/**
+ * `inCompetition` for what somebody asks for with a phone that may not have joined yet. A phone app, also an older one,
+ * must only get answers it knows: `gone` when the competition is archived or gone, and 503, as when a sync is busy,
+ * when the competition can't be had in time.
+ */
+export async function inPhonesCompetition<T>(competitionId: string, fn: (c: HeldCompetition) => Promise<T>, gone: () => never): Promise<T> {
+	let entered = false;
+	try {
+		return await inCompetition(competitionId, (c) => {
+			entered = true;
+			return fn(c);
+		});
+	} catch (e) {
+		if (entered || !isHttpError(e)) throw e;
+		if (e.status === 503) error(503, 'Upptaget, försök igen strax');
+		return gone();
+	}
+}
+
+/**
+ * The same for a phone that has joined. When its row is gone, with its station or its competition's personal data, it is
+ * answered as on its next request. Otherwise the row stays until `fn` is done: what deletes it takes the lock `alone`.
+ */
+export const asPhone = <T>({ comp, device }: DeviceContext, fn: (c: HeldCompetition) => Promise<T>): Promise<T> =>
+	inPhonesCompetition(
+		comp.id,
+		async (c) => {
+			const [known] = await c.tx.select({ id: schema.device.id }).from(schema.device).where(eq(schema.device.id, device.id));
+			return known ? fn(c) : denyUnknown();
+		},
+		denyUnknown
+	);
+
 /** `last_seen_at` is written at most this often per phone. */
 const CONTACT_EVERY_MS = 60_000;
 
@@ -73,7 +108,8 @@ export async function noteContact(ctx: DeviceContext, now = new Date()) {
 	if (ctx.revoked || ctx.superseded || ctx.expired) return;
 	const last = ctx.device.lastSeenAt;
 	if (last && now.getTime() - last.getTime() < CONTACT_EVERY_MS) return;
-	await db.transaction(async (tx) => {
+	await asPhone(ctx, async (c) => {
+		const { tx } = c;
 		const [d] = await tx
 			.update(schema.device)
 			.set({ lastSeenAt: now })
@@ -88,6 +124,6 @@ export async function noteContact(ctx: DeviceContext, now = new Date()) {
 			.where(and(inArray(schema.conflict.stationId, d.stationIds), eq(schema.conflict.status, 'open'), schema.ofPresentPatrol(schema.conflict)))
 			.limit(1);
 		// Without the phone's id: no phone need fetch anything.
-		if (open) await recordChange(tx, ctx.comp.id, 'device', null);
+		if (open) recordChange(c, 'device');
 	});
 }

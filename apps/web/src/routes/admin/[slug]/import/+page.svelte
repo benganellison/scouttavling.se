@@ -344,7 +344,7 @@
 				// The file and the choices are kept, and the rows are matched again.
 				if (result.data?.changed) await invalidateAll();
 			} else {
-				submitError = 'Importen misslyckades. Försök igen.';
+				submitError = (result.type === 'error' && result.error?.message) || 'Importen misslyckades. Försök igen.';
 			}
 		} catch {
 			submitError = 'Kunde inte nå servern. Kontrollera anslutningen och försök igen.';

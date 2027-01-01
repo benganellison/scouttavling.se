@@ -541,7 +541,7 @@ Built in v0.1 (2026-10-26), decided with the product owner. Code: `apps/web/src/
 
 - A competition (edition) and a series each have **owners** and **organisers** ("Ägare och arrangörer" in Inställningar and on `/admin/series/<slug>`). Owners add a co-owner by member number (the person must have logged in once, same rule as before), change roles (owner ↔ organiser), remove people and **transfer** ownership (the owner becomes organiser). Organisers can add and remove organisers and leave, never touch an owner. Removal and transfer ask for confirmation.
 - Series owners live in `series_member` (owner/organiser). A series without rows is initialised lazily from its editions' owners/organisers (`ensureSeriesMembers`). Access to the series page is unchanged (owner/organiser of any edition) plus series members.
-- **Invariant: at least one owner at all times.** `changeMembers()` is the only write path. It locks the competition/series row `FOR UPDATE`, applies a list of operations, re-counts owners from the database and rolls back if none is left. Concurrent demotions are serialised by the lock (tested: two owners leaving at the same time leave exactly one). The UI only explains the rule; the server enforces it.
+- **Invariant: at least one owner at all times.** `changeMembers()` is the only write path. It holds the competition alone (02 §19), or locks the series row `FOR UPDATE`, applies a list of operations, re-counts owners from the database and rolls back if none is left. Concurrent demotions are serialised by the lock (tested: two owners leaving at the same time leave exactly one). The UI only explains the rule; the server enforces it.
 
 ### 10.2 Site admin
 

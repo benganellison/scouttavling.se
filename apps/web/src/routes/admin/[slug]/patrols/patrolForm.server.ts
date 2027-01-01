@@ -1,11 +1,11 @@
 import { PATROL_STATUSES } from '@scouttavling/domain';
 import { fail } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import * as v from 'valibot';
-import { isLeaderRow } from '#lib/registration/rules.ts';
-import { db, schema, type Tx } from '#lib/server/db/index.ts';
-import { PatrolNumberTaken, byOrganiser, createPatrol, holdForSaving, updatePatrol } from '#lib/server/patrols.ts';
-import { lockPatrol } from '#lib/server/scores.ts';
+import { TRACK_GONE, isLeaderRow } from '#lib/registration/rules.ts';
+import { schema, type Tx } from '#lib/server/db/index.ts';
+import { inCompetition, lockPatrols, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import { PatrolNumberTaken, TrackGone, byOrganiser, createPatrol, updatePatrol } from '#lib/server/patrols.ts';
 import { patrolMissing } from './removal.server.ts';
 
 /** Server side of the add/edit patrol form. No birth data is ever accepted. */
@@ -82,41 +82,40 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 		return { error: fail(400, { values, errors }) };
 	}
 	const data = parsed.output;
-	if (data.trackId) {
-		const [t] = await db
-			.select()
-			.from(schema.track)
-			.where(and(eq(schema.track.id, data.trackId), eq(schema.track.competitionId, competitionId)));
-		if (!t) errors.trackId = 'Okänd klass';
-	}
-	if (Object.keys(errors).length) return { error: fail(400, { values, errors }) };
 
 	const { status, ...rest } = data;
 	const by = byOrganiser(userId);
 	const patrol = { ...rest, trackId: data.trackId || null };
-	let gone: string[] = [];
-	try {
-		const found = await db.transaction(async (tx) => {
-			if (!patrolId) {
-				await createPatrol(tx, competitionId, { ...patrol, status }, by);
-				return true;
-			}
-			// Locked already here (lock order: patrols.ts), so that a member somebody else removes meanwhile isn't taken for ours.
-			await holdForSaving(tx, competitionId);
-			await lockPatrol(tx, patrolId);
-			const before = await memberIds(tx, patrolId);
+	const refused = (errors: Record<string, string>, status = 400) => ({ error: fail(status, { values, errors }) });
+	/** The ids of the members it removed, or null when there is no such patrol. */
+	const save = async (): Promise<string[] | null> => {
+		if (!patrolId) {
+			await inCompetition(competitionId, (c) => createPatrol(c, { ...patrol, status }, by), { lock: 'edit' });
+			return [];
+		}
+		const update = async (c: HeldCompetition<'edit'>) => {
+			// Locked already here, so that the members it counts as removed are those that this save removes.
+			await lockPatrols(c, [patrolId]);
+			const before = await memberIds(c.tx, patrolId);
 			// The status is live: phones and the desk change it while this form is open, so it is only
 			// mentioned when the organiser changed it here.
 			const changes = { ...patrol, status: status === statusWas ? undefined : status };
-			if (!(await updatePatrol(tx, competitionId, patrolId, changes, by))) return false;
-			const after = await memberIds(tx, patrolId);
-			gone = before.filter((id) => !after.includes(id));
-			return true;
-		});
-		if (!found && patrolId) await patrolMissing(competitionId, { id: patrolId });
+			if (!(await updatePatrol(c, patrolId, changes, by))) return null;
+			const after = await memberIds(c.tx, patrolId);
+			return before.filter((id) => !after.includes(id));
+		};
+		// `edit`, since it can change the number: those who do take turns.
+		return inCompetition(competitionId, update, { lock: 'edit' });
+	};
+	let gone: string[];
+	try {
+		const saved = await unlessArchived(save, (text) => refused({ form: text }, 409));
+		if (saved && 'error' in saved) return saved;
+		gone = saved ?? (await patrolMissing(competitionId, { id: patrolId! }));
 	} catch (e) {
+		if (e instanceof TrackGone) return refused({ trackId: TRACK_GONE });
 		if (!(e instanceof PatrolNumberTaken)) throw e;
-		return { error: fail(400, { values, errors: { number: `Nummer ${e.number} används redan` } as Record<string, string> }) };
+		return refused({ number: `Nummer ${e.number} används redan` });
 	}
 	return { number: data.number, ...(gone.length ? { gone } : {}) };
 }

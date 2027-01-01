@@ -1,10 +1,10 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { CHECKPOINT_ITEM, daysBetween, DEFAULT_ITEM } from '@scouttavling/domain';
-import { db, schema } from '#lib/server/db/index.ts';
+import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { requireUser } from '#lib/server/auth.ts';
 import { insertCompetition } from '#lib/server/competitions.ts';
-import { recordChange } from '#lib/server/changes.ts';
+import { inNewCompetition, recordChange } from '#lib/server/inCompetition.ts';
 import * as v from 'valibot';
 import { slugify } from '#lib/routing/slugs.ts';
 import { checkbox, checkField, formInput, isoDate, optionalInt, parseForm, text } from '#lib/server/forms.ts';
@@ -218,7 +218,7 @@ export const actions = {
 			if (i > 99) return fail(400, { errors: { slug: 'Välj en annan adress.' }, values });
 		}
 
-		const created = await db.transaction(async (tx) => {
+		const create = async (tx: Tx) => {
 			const [series] =
 				seriesMode === 'new'
 					? await tx
@@ -247,6 +247,10 @@ export const actions = {
 				},
 				user.id
 			);
+			return comp.id;
+		};
+		await inNewCompetition(create, async (c) => {
+			const { tx, comp } = c;
 			const dayRows = multiDay
 				? await tx
 						.insert(schema.day)
@@ -283,10 +287,9 @@ export const actions = {
 						)
 					);
 			}
-			await recordChange(tx, comp.id, 'competition', comp.id);
-			return comp;
+			recordChange(c, 'competition', c.id);
 		});
 
-		redirect(303, `/admin/${created.slug}`);
+		redirect(303, `/admin/${finalSlug}`);
 	}
 };

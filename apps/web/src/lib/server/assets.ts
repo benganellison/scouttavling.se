@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
-import { db, schema } from './db/index.ts';
-import { recordChange } from './changes.ts';
+import { db, schema, type Tx } from './db/index.ts';
+import { inCompetition, inEditions, recordChange } from './inCompetition.ts';
 import { validateImage } from './imageValidate.ts';
 import { deleteAsset, listAssets, saveAsset, type AssetOwner } from './assetStore.ts';
 import { trackColors, type ClassColorTemplate } from '#lib/brand/colors.ts';
@@ -51,34 +51,44 @@ export async function loadSeriesBranding(series: SeriesRow): Promise<Branding> {
 }
 
 /**
- * Validates, strips and stores an upload for an edition or a series, replacing the previous image
- * of that kind. Callers must have checked the organiser role first. `notify` = editions whose live
- * screens should refresh (the edition itself, or every edition of the series).
+ * Changes the look of an edition, or what a series' editions share, and tells the live screens of the edition or
+ * of all of them. One at a time. An archived edition keeps its own look, but the series' still reaches it.
+ * Callers must have checked the organiser role first.
  */
+export async function changeLook<T>(owner: AssetOwner, change: (tx: Tx) => Promise<T>): Promise<T> {
+	if (owner.competitionId !== undefined)
+		return inCompetition(
+			owner.competitionId,
+			async (c) => {
+				recordChange(c, 'competition', c.id);
+				return change(c.tx);
+			},
+			{ lock: 'edit' }
+		);
+	return inEditions(owner.seriesId, async (tx, editions) => {
+		// After the editions, like everybody else who holds an edition and then needs its series.
+		await tx.select({ id: schema.series.id }).from(schema.series).where(eq(schema.series.id, owner.seriesId)).for('no key update');
+		for (const c of editions) recordChange(c, 'competition', c.id);
+		return change(tx);
+	});
+}
+
+/** Validates, strips and stores an upload for an edition or a series, replacing the previous image of that kind. */
 export async function uploadImage(
 	owner: AssetOwner,
 	kind: AssetKind,
 	input: Uint8Array,
-	userId: string | null,
-	notify: string[]
+	userId: string | null
 ): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
 	const v = validateImage(input);
 	if (!v.ok) return v;
 	const sha256 = createHash('sha256').update(v.bytes).digest('hex');
-	const id = await db.transaction(async (tx) => {
-		const id = await saveAsset(tx, owner, kind, { mime: v.mime, bytes: v.bytes, width: v.width, height: v.height, sha256 }, userId);
-		for (const c of notify) await recordChange(tx, c, 'competition', c);
-		return id;
-	});
+	const image = { mime: v.mime, bytes: v.bytes, width: v.width, height: v.height, sha256 };
+	const id = await changeLook(owner, (tx) => saveAsset(tx, owner, kind, image, userId));
 	return { ok: true, id };
 }
 
-export async function removeImage(owner: AssetOwner, kind: AssetKind, notify: string[]) {
-	await db.transaction(async (tx) => {
-		await deleteAsset(tx, owner, kind);
-		for (const c of notify) await recordChange(tx, c, 'competition', c);
-	});
-}
+export const removeImage = (owner: AssetOwner, kind: AssetKind) => changeLook(owner, (tx) => deleteAsset(tx, owner, kind));
 
 /** The series' class colour template for an edition ({} for one-off competitions). */
 export async function classColorTemplate(competitionId: string): Promise<ClassColorTemplate> {
