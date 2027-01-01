@@ -1,8 +1,11 @@
 <script lang="ts">
 	import AuditList from '#lib/ui/admin/AuditList.svelte';
+	import RepresentativesPanel from '#lib/ui/admin/RepresentativesPanel.svelte';
+	import StatusPill from '#lib/ui/admin/StatusPill.svelte';
+	import { dateRange } from '#lib/ui/admin/format.ts';
 	import { showOrgNo } from '#lib/identityNumbers.ts';
 
-	let { data } = $props();
+	let { data, form } = $props();
 	const o = $derived(data.organisation);
 	const at = (d: Date) => d.toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Stockholm' });
 </script>
@@ -13,18 +16,30 @@
 <h1 class="sa-h1">{o.name}</h1>
 <p class="muted">Organisationsnummer {showOrgNo(o.orgNo)} · tillagd {at(o.createdAt)}</p>
 
+{#if o.whyNobodyCanAct}
+	<p class="nobody" data-testid="nobody">
+		<strong>Ingen kan företräda organisationen just nu.</strong>
+		{o.whyNobodyCanAct === 'suspended' ? 'Alla företrädare som har loggat in är avstängda.' : 'Ingen av företrädarna har loggat in än.'}
+	</p>
+{/if}
+
 <section class="card sa-sec" aria-labelledby="h-rep">
 	<h2 id="h-rep">Företrädare</h2>
-	<ul class="rows" data-testid="representatives">
-		{#each data.representatives as r (r.id)}
+	<RepresentativesPanel representatives={data.representatives} {form} siteAdmin />
+</section>
+
+<section class="card sa-sec" aria-labelledby="h-owned" data-testid="owned">
+	<h2 id="h-owned">Tävlingar och serier</h2>
+	{#if data.owned.competitions.length + data.owned.series.length === 0}<p class="muted">Inga än.</p>{/if}
+	<ul class="rows" hidden={data.owned.competitions.length + data.owned.series.length === 0}>
+		{#each data.owned.series as s (s.slug)}
+			<li><a href="/site-admin/s/{s.slug}"><strong>{s.name}</strong></a><span class="muted small">Tävlingsserie</span></li>
+		{/each}
+		{#each data.owned.competitions as c (c.slug)}
 			<li>
-				{#if r.name}
-					<a href="/site-admin/u/{r.memberNo}"><strong>{r.name}</strong></a>
-				{:else}
-					<span class="pill pill-warn">Ingen har loggat in med numret</span>
-				{/if}
-				<span>Medlemsnr {r.memberNo}</span>
-				<span class="muted small">Tillagd av {r.addedBy ?? 'någon vars konto är borttaget'} {at(r.addedAt)}</span>
+				<a href="/site-admin/c/{c.slug}"><strong>{c.name}</strong></a>
+				<StatusPill status={c.status} />
+				<span class="muted small">{dateRange(c.startDate, c.endDate)}</span>
 			</li>
 		{/each}
 	</ul>
@@ -60,6 +75,17 @@
 		align-items: center;
 		padding: 8px 0;
 		border-top: 1px solid var(--line);
+	}
+	.rows a {
+		overflow-wrap: anywhere;
+	}
+	.nobody {
+		margin: 0;
+		padding: 12px 16px;
+		background: var(--tint);
+		border-left: 4px solid var(--orange);
+		border-radius: var(--r-sm);
+		max-width: 860px;
 	}
 	.small {
 		font-size: 13px;

@@ -1,11 +1,11 @@
 import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { db, schema, type Tx } from './db/index.ts';
+import { shownName, type LoggedOwner } from './owningOrganisation.ts';
 
 /**
  * The append-only audit log (docs/architecture/04-security-and-operations.md §10). The only write
- * path is `writeAudit`; a DB trigger refuses UPDATE/DELETE. Rows hold ids only: names are looked up
- * when the log is read, so removing a user's or a competition's personal data never needs to touch it.
- * The `reason` text is free text from an organiser or site admin and must never name patrol members.
+ * path is `writeAudit`; a DB trigger refuses UPDATE/DELETE. What rows hold, and what must never be in
+ * them: §10.3.
  */
 
 export type AuditActorKind = (typeof schema.auditLog.$inferInsert)['actorKind'];
@@ -44,10 +44,13 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'patrol.delete_member_permanently': 'Raderade en borttagen medlem permanent',
 	'competition.suspend': 'Stängde av tävlingen',
 	'competition.unsuspend': 'Öppnade tävlingen igen',
+	'competition.owning_organisation': 'Bytte arrangerande organisation',
 	'competition.anonymise': 'Tog bort personuppgifter',
 	'competition.export_personal_data': 'Exporterade personuppgifter',
 	'competition.import_gokapp': 'Importerade år från gokapp',
 	'organisation.add': 'Lade till en organisation med företrädare',
+	'organisation.representative_add': 'Lade till en företrädare',
+	'organisation.representative_remove': 'Tog bort en företrädare',
 	'user.suspend': 'Stängde av användaren',
 	'user.unsuspend': 'Öppnade användaren igen',
 	'access.grant': 'Tog tillfällig åtkomst',
@@ -113,6 +116,13 @@ export interface AuditRow {
 	subjectName: string | null;
 	/** details.replaced (the previous owner in owner.replace), resolved to a name. */
 	replacedName: string | null;
+	owningOrganisation: { from: string; to: string } | null;
+}
+
+function owningOrganisationsBeforeAndAfter(r: typeof schema.auditLog.$inferSelect): (LoggedOwner | null)[] {
+	if (r.action !== 'competition.owning_organisation') return [];
+	const { from, to } = r.details as { from: LoggedOwner | null; to: LoggedOwner | null };
+	return [from, to];
 }
 
 /** Reads the log, newest first, with names resolved now (never stored). */
@@ -155,6 +165,7 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 		if (typeof r.details?.deviceId === 'string') deviceIds.add(r.details.deviceId);
 		if (typeof r.details?.representativeId === 'string') representativeIds.add(r.details.representativeId);
 		if (r.targetType === 'organisation' && r.targetId) organisationIds.add(r.targetId);
+		for (const o of owningOrganisationsBeforeAndAfter(r)) if (o?.kind === 'organisation') organisationIds.add(o.no);
 		if (r.competitionId) compIds.add(r.competitionId);
 		if (r.seriesId) seriesIds.add(r.seriesId);
 	}
@@ -197,17 +208,33 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 					.where(inArray(schema.organisationRepresentative.id, [...representativeIds]))
 			: []
 	]);
+	const removedRepresentatives = representativeIds.size
+		? await db
+				.select({ id: sql<string>`${a.details}->>'representativeId'`, hadAccount: sql<boolean>`${a.details} ? 'userId'`, name: schema.appUser.name })
+				.from(a)
+				.leftJoin(schema.appUser, sql`${schema.appUser.id}::text = ${a.details}->>'userId'`)
+				.where(and(eq(a.action, 'organisation.representative_remove'), inArray(sql`${a.details}->>'representativeId'`, [...representativeIds])))
+		: [];
 	const uName = new Map(users.map((u) => [u.id, u.name]));
 	const cMap = new Map(comps.map((c) => [c.id, c]));
 	const sMap = new Map(sers.map((s) => [s.id, s]));
 	const dName = new Map(devices.map((d) => [d.id, d.name]));
 	const oMap = new Map(organisations.map((o) => [o.id, o]));
-	const rName = new Map(representatives.map((r) => [r.id, r.name ?? 'någon som inte har loggat in']));
 	const gone = 'Borttagen användare';
+	const ownerText = (o: LoggedOwner | null) => {
+		if (!o) return 'ingen';
+		if (o.kind === 'organisation') return shownName(o.kind, oMap.get(o.no)?.name ?? 'Borttagen organisation');
+		return o.name ?? o.no;
+	};
+	const rName = new Map([
+		...representatives.map((r) => [r.id, r.name ?? 'någon som inte har loggat in'] as const),
+		...removedRepresentatives.map((r) => [r.id, r.hadAccount ? (r.name ?? gone) : 'någon som aldrig hade loggat in'] as const)
+	]);
 	return rows.map((r) => {
 		const comp = r.competitionId ? cMap.get(r.competitionId) : undefined;
 		const ser = r.seriesId ? sMap.get(r.seriesId) : undefined;
 		const org = r.targetType === 'organisation' && r.targetId ? oMap.get(r.targetId) : undefined;
+		const owners = owningOrganisationsBeforeAndAfter(r).map(ownerText);
 		const sub =
 			typeof r.details?.userId === 'string'
 				? (uName.get(r.details.userId as string) ?? gone)
@@ -247,7 +274,8 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 			reason: r.reason,
 			details: r.details ?? {},
 			subjectName: sub,
-			replacedName: typeof r.details?.replaced === 'string' ? (uName.get(r.details.replaced as string) ?? gone) : null
+			replacedName: typeof r.details?.replaced === 'string' ? (uName.get(r.details.replaced as string) ?? gone) : null,
+			owningOrganisation: owners.length ? { from: owners[0], to: owners[1] } : null
 		};
 	});
 }

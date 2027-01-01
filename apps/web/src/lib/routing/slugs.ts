@@ -1,8 +1,8 @@
 /**
  * Addresses a competition or series may not take. Every top-level route (scouttavling.se/<x>) is
  * here, because scouttavling.se/<slug> is the short address of a competition or series and the
- * route would win. slugs.test.ts fails when a new top-level route folder is missing from the list.
- * The rest are words kept free for later (ny, new, series, …).
+ * route would win. So is every route beside /admin/<slug>. slugs.test.ts fails when one of these route
+ * folders is missing from the list. The rest are words kept free for later (ny, serie, …).
  */
 export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
 	// top-level routes
@@ -22,10 +22,12 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
 	'r',
 	'site-admin',
 	't',
-	// kept free
+	// pages beside a competition's under /admin
 	'new',
-	'ny',
+	'o',
 	'series',
+	// kept free
+	'ny',
 	'serie',
 	'statistik',
 	'om',

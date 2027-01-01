@@ -2,7 +2,7 @@ import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { inCompetition, inTime, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import { inCompetition, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { ASSET_KINDS, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { parseHex } from '#lib/brand/colors.ts';
@@ -13,7 +13,8 @@ import { memberAction, type MemberAction } from '#lib/server/memberActions.ts';
 import { listAudit } from '#lib/server/audit.ts';
 import { accessNotices } from '#lib/server/siteAdmin.ts';
 import { tracksOf } from '#lib/server/queries.ts';
-import { CHOOSE_OWNER, chooseOwner, ownerChoices, ownerKey } from '#lib/server/owningOrganisation.ts';
+import { ownerChoices, ownerKey, ownerName } from '#lib/server/owningOrganisation.ts';
+import { ownerFromSettings, saveOwner } from '#lib/server/changeOwningOrganisation.ts';
 import * as v from 'valibot';
 import { checkbox, checkField, formInput, isoDate, optionalInt, optionalIsoDate, parseForm, requiredText, text } from '#lib/server/forms.ts';
 
@@ -101,7 +102,7 @@ export async function load(event) {
 	const isOwner = roles.includes('owner');
 	const [members, owners, trackUse, dayUse, audit, notices] = await Promise.all([
 		listMembers({ kind: 'competition', id: comp.id }),
-		ownerChoices(db, user.id, comp),
+		isOwner ? ownerChoices(db, user.id, comp) : [],
 		db
 			.select({ trackId: schema.patrol.trackId, n: sql<number>`count(*)::int` })
 			.from(schema.patrol)
@@ -121,6 +122,7 @@ export async function load(event) {
 		notices,
 		owners,
 		owner: ownerKey(comp),
+		ownerName: ownerName(comp),
 		members,
 		trackPatrols: Object.fromEntries(trackUse.filter((t) => t.trackId).map((t) => [t.trackId!, t.n])) as Record<string, number>,
 		dayStations: Object.fromEntries(dayUse.filter((d) => d.dayId).map((d) => [d.dayId!, d.n])) as Record<string, number>
@@ -133,15 +135,16 @@ export const actions = {
 		const input = formInput(await event.request.formData());
 		const r = parseForm(BasicsSchema, input);
 		const errors: Errors = r.ok ? {} : r.errors;
+		const sent = (field: 'owner' | 'ownerWhenLoaded') => (input[field] === undefined ? undefined : String(input[field]).trim());
 		if (!comp.multiDay) {
 			const bad = checkField(isoDate(), input.date);
 			if (bad) errors.date = bad;
 		}
 		return saveSection(comp.id, 'basics', async (c) => {
 			// Checked even when another field is wrong, so every error shows at once.
-			const owner = await inTime(chooseOwner(c.tx, user.id, String(input.owner ?? '').trim(), c.comp));
-			if (!owner) errors.owner = CHOOSE_OWNER;
-			if (!r.ok || !owner || Object.keys(errors).length) return errors;
+			const choice = await ownerFromSettings(c, user.id, sent('owner'), sent('ownerWhenLoaded'));
+			if ('error' in choice) errors.owner = choice.error;
+			if (!r.ok || 'error' in choice || Object.keys(errors).length) return errors;
 			const d = r.data;
 			await c.tx
 				.update(schema.competition)
@@ -149,13 +152,13 @@ export const actions = {
 					name: d.name,
 					location: d.location || null,
 					hqPhone: d.hqPhone || null,
-					...owner,
 					styleEnabled: d.styleEnabled,
 					publicResults: d.publicResults,
 					stationResultsLive: d.stationResultsLive,
 					...(comp.multiDay ? {} : { startDate: d.date, endDate: d.date })
 				})
 				.where(eq(schema.competition.id, c.id));
+			if (choice.owner) await saveOwner(c, { kind: 'user', userId: user.id }, choice.owner);
 		});
 	},
 

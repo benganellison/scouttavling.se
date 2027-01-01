@@ -6,6 +6,10 @@ import { listAudit, reasonError } from '#lib/server/audit.ts';
 import { listMembers } from '#lib/server/ownership.ts';
 import { memberAction, replaceOwner, type MemberAction } from '#lib/server/memberActions.ts';
 import { personalDataLeft } from '#lib/server/anonymise.ts';
+import { formInput } from '#lib/server/forms.ts';
+import { unlessArchived } from '#lib/server/inCompetition.ts';
+import { changeOwnerOnBehalf, choicesOnBehalf } from '#lib/server/changeOwningOrganisation.ts';
+import { ownerKey, ownerName } from '#lib/server/owningOrganisation.ts';
 import {
 	ACCESS_HOURS,
 	DEFAULT_ACCESS_HOURS,
@@ -31,12 +35,13 @@ export async function load(event) {
 	const admin = requireSiteAdmin(event);
 	const c = await comp(event.params.slug);
 	const [hit] = await competitionHits(eq(schema.competition.id, c.id), 1);
-	const [members, access, notices, audit, left, series] = await Promise.all([
+	const [members, access, notices, audit, left, owners, series] = await Promise.all([
 		listMembers({ kind: 'competition', id: c.id }),
 		activeAccess(admin.id, c.id),
 		accessNotices(c.id, 30),
 		listAudit({ competitionId: c.id, limit: 100 }),
 		personalDataLeft(c.id),
+		choicesOnBehalf(db, c),
 		c.seriesId
 			? db
 					.select({ slug: schema.series.slug, name: schema.series.name })
@@ -46,8 +51,10 @@ export async function load(event) {
 			: null
 	]);
 	return {
-		comp: { ...hit, ownerGroupName: c.ownerGroupName, endDate: c.endDate, suspendedAt: c.suspendedAt, anonymisedAt: c.anonymisedAt },
+		comp: { ...hit, ownerName: ownerName(c), endDate: c.endDate, suspendedAt: c.suspendedAt, anonymisedAt: c.anonymisedAt },
 		series,
+		owners,
+		owner: ownerKey(c),
 		members,
 		access,
 		notices,
@@ -90,6 +97,15 @@ export const actions = {
 		const admin = requireSiteAdmin(event);
 		const c = await comp(event.params.slug);
 		return replaceOwner(await event.request.formData(), { kind: 'competition', id: c.id }, adminActor(admin, ''));
+	},
+	owningOrganisation: async (event) => {
+		const admin = requireSiteAdmin(event);
+		const c = await comp(event.params.slug);
+		const f = formInput(await event.request.formData());
+		return unlessArchived(
+			() => step('owner', () => changeOwnerOnBehalf(admin, c.id, String(f.owner ?? ''), String(f.reason ?? '')), 'Den arrangerande organisationen är bytt.'),
+			(text) => fail(409, { section: 'owner', error: text })
+		);
 	},
 	suspend: async (event) => {
 		const admin = requireSiteAdmin(event);

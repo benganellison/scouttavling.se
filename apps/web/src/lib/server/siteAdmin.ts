@@ -1,6 +1,6 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { and, desc, eq, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
-import { db, schema } from './db/index.ts';
+import { db, schema, type Tx } from './db/index.ts';
 import { inCompetition, recordChange } from './inCompetition.ts';
 import { reasonError, writeAudit, type Actor } from './audit.ts';
 import { anonymiseCompetition } from './anonymise.ts';
@@ -19,11 +19,31 @@ import type { SessionUser } from './auth.ts';
 export const ACCESS_HOURS = [1, 2, 4, 8] as const;
 export const DEFAULT_ACCESS_HOURS = 2;
 
+/** What everybody but site admins gets. */
+export function notFound(): never {
+	error(404, 'Sidan finns inte');
+}
+
 /** 404 for anyone but a site admin (also when logged out). */
 export function requireSiteAdmin(event: Pick<RequestEvent, 'locals'>): SessionUser {
 	const user = event.locals.user;
-	if (!user?.siteAdmin) error(404, 'Sidan finns inte');
+	if (!user?.siteAdmin) notFound();
 	return user;
+}
+
+/**
+ * Whether the person is a site admin and isn't suspended, for a change that checks it again when it saves: ask when
+ * there is nothing left to wait for. Holds the account, so that a suspension is either seen or waits.
+ */
+export async function isSiteAdmin(tx: Tx, userId: string): Promise<boolean> {
+	const [a, u] = [schema.siteAdmin, schema.appUser];
+	const rows = await tx
+		.select({ id: u.id })
+		.from(a)
+		.innerJoin(u, eq(u.id, a.userId))
+		.where(and(eq(a.userId, userId), isNull(u.suspendedAt)))
+		.for('share', { of: u });
+	return rows.length > 0;
 }
 
 export function adminActor(user: SessionUser, reason: string): Actor {
@@ -32,7 +52,7 @@ export function adminActor(user: SessionUser, reason: string): Actor {
 
 export class SiteAdminError extends Error {}
 
-function needReason(reason: string) {
+export function needReason(reason: string) {
 	const e = reasonError(reason);
 	if (e) throw new SiteAdminError(e);
 }

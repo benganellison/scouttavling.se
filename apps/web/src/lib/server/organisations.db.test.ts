@@ -94,7 +94,7 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 			const d = await page(id);
 			expect(d.organisation).toMatchObject({ id, name: 'Påhittade samarbetet', orgNo: form.orgNo });
 			expect(d.representatives).toEqual([
-				{ id: expect.any(String), memberNo: form.memberNo, name: null, addedBy: 'Admin Påhittad', addedAt: expect.any(Date) }
+				{ id: expect.any(String), memberNo: form.memberNo, name: null, suspended: false, addedBy: 'Admin Påhittad', addedAt: expect.any(Date) }
 			]);
 			const l = await list.load(pageEvent({ slug: '', userId: admin, siteAdmin: true }));
 			expect(l!.organisations).toContainEqual(expect.objectContaining({ id, name: 'Påhittade samarbetet', orgNo: form.orgNo }));
@@ -164,8 +164,8 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 			const form = filled();
 			const spaced = form.memberNo.replace(/(\d{3})(?=\d)/g, '$1 ');
 			for (const [no, what] of [
-				[form.memberNo, 'företrädarens medlemsnummer'],
-				[spaced, 'företrädarens medlemsnummer'],
+				[form.memberNo, 'ett medlemsnummer'],
+				[spaced, 'ett medlemsnummer'],
 				['100512-1234', 'personnummer'],
 				['3000009', 'sex siffror eller fler i rad']
 			]) {

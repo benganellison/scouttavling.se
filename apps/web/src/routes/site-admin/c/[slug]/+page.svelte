@@ -36,8 +36,8 @@
 			</dd>
 		</div>
 		<div>
-			<dt>Kår/distrikt</dt>
-			<dd>{c.ownerGroupName ?? '–'}</dd>
+			<dt>Arrangerande organisation</dt>
+			<dd>{c.ownerName ?? '–'}</dd>
 		</div>
 		<div>
 			<dt>Patruller</dt>
@@ -117,6 +117,39 @@
 		{form}
 		lead="Lägg till, ändra eller ta bort ägare, t.ex. när ägaren har slutat. Tävlingen har alltid minst en ägare."
 	/>
+</section>
+
+<section class="card sa-sec" aria-labelledby="h-owner" data-testid="owning-organisation">
+	<h2 id="h-owner">Arrangerande organisation</h2>
+	<p class="muted">
+		Den ansvarar för deltagarnas personuppgifter. Ägarna byter den själva i tävlingens inställningar. Här kan du göra det åt dem, till en organisation som minst
+		en av ägarna kan välja.
+	</p>
+	{#if c.anonymised}
+		<p class="muted">{c.ownerName ?? 'Ingen vald'}. Tävlingen är arkiverad och kan inte ändras.</p>
+	{:else if !data.owners.some((o) => o.key !== data.owner)}
+		<p class="muted">{c.ownerName ?? 'Ingen vald'}. Ägarna har ingen annan organisation att välja.</p>
+	{:else}
+		<form method="POST" action="?/owningOrganisation" class="stack" use:enhance>
+			<div class="field">
+				<label for="own-owner">Organisation</label>
+				<select id="own-owner" name="owner" value={data.owner}>
+					{#if !data.owner}<option value="">Välj organisation</option>{/if}
+					{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
+				</select>
+			</div>
+			<div class="field">
+				<label for="own-reason">Anledning (krävs, minst 10 tecken)</label>
+				<textarea id="own-reason" name="reason" rows="2" aria-describedby="own-help"></textarea>
+				<span id="own-help" class="muted small"
+					>Sparas i händelseloggen för alltid och visas för ägarna. Skriv inte medlemsnummer eller namn på patrullmedlemmar.</span
+				>
+			</div>
+			<div class="row-form"><button class="btn btn-primary">Byt organisation</button></div>
+		</form>
+	{/if}
+	{#if res('owner')?.error}<p class="error-text" role="alert">{res('owner')?.error}</p>{/if}
+	{#if res('owner')?.ok}<p class="pill pill-ok msg" role="status">{res('owner')?.message}</p>{/if}
 </section>
 
 <section class="card sa-sec" aria-labelledby="h-susp">

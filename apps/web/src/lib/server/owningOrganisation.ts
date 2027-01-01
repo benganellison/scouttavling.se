@@ -6,15 +6,16 @@
  * A kår is the person's from the latest login. An organisation outside Scoutnet is theirs as long as they represent it
  * (organisations.ts), which is read each time.
  *
- * Lock order: the competition (inCompetition.ts), and then the organisation. `chooseOwner` holds the organisation's row
- * `for share` until the choice is saved. Whatever stops or renames an organisation, or removes somebody who represents
- * it, must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
+ * Lock order: the competition (inCompetition.ts), the organisation, and then people's accounts. `chooseOwner` holds the
+ * organisation's row `for share` until the choice is saved. Whatever stops or renames an organisation, or removes
+ * somebody who represents it (organisations.ts), must hold that row with an ordinary update or `for update`: then it is
+ * either seen by the choice or waits for it.
  * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
  * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
  *
  * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
  */
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import * as schema from './db/schema.ts';
 import type { CompRow, Queryable, Tx } from './db/index.ts';
 import { UUID } from '#lib/uuid.ts';
@@ -56,29 +57,37 @@ function kindOf(kind: OwnerColumns['ownerGroupKind'], no: string): Organisation[
 const fromColumns = (c: OwnerColumns): Organisation | null =>
 	c.ownerGroupNo ? { kind: kindOf(c.ownerGroupKind, c.ownerGroupNo), no: c.ownerGroupNo, name: c.ownerGroupName } : null;
 
-/** What the person can choose now: their kårer in the order of the login, and then the organisations they represent. */
-async function ownOrganisations(q: Queryable, userId: string): Promise<Organisation[]> {
+type OneOrMoreUsers = string | readonly string[];
+
+async function ownOrganisations(q: Queryable, who: OneOrMoreUsers): Promise<Organisation[]> {
 	const { appUser: u, organisation: o, organisationRepresentative: r } = schema;
-	const [user] = await q.select({ groups: u.groups, memberNo: u.memberNo }).from(u).where(eq(u.id, userId)).limit(1);
-	if (!user) return [];
+	const users = await q
+		.select({ groups: u.groups, memberNo: u.memberNo })
+		.from(u)
+		.where(inArray(u.id, [who].flat()))
+		.orderBy(sql`${desc(u.lastLoginAt)} nulls last`, asc(u.id));
+	if (!users.length) return [];
 	const represented = await q
-		.select({ no: o.id, name: o.name })
+		.selectDistinct({ no: o.id, name: o.name })
 		.from(r)
 		.innerJoin(o, eq(o.id, r.organisationId))
-		.where(eq(r.memberNo, user.memberNo))
+		.where(
+			inArray(
+				r.memberNo,
+				users.map((x) => x.memberNo)
+			)
+		)
 		.orderBy(asc(o.name), asc(o.id));
-	return [
-		...user.groups.map((g) => ({ kind: 'kar' as const, no: g.groupNo, name: g.name })),
+	const all = [
+		...users.flatMap((x) => x.groups.map((g) => ({ kind: 'kar' as const, no: g.groupNo, name: g.name }))),
 		...represented.map((g) => ({ kind: 'organisation' as const, ...g }))
 	];
+	const keys = all.map(keyOf);
+	return all.filter((o, i) => keys.indexOf(keyOf(o)) === i);
 }
 
-/**
- * The person's own, and the present one, which can always be kept: first, when it isn't among them. A present
- * organisation outside Scoutnet keeps the name it was saved with, and a kår gets the one from the login.
- */
-async function available(q: Queryable, userId: string, present?: OwnerColumns): Promise<Organisation[]> {
-	const own = await ownOrganisations(q, userId);
+async function available(q: Queryable, who: OneOrMoreUsers, present?: OwnerColumns): Promise<Organisation[]> {
+	const own = await ownOrganisations(q, who);
 	const kept = present && fromColumns(present);
 	if (!kept) return own;
 	const i = own.findIndex((o) => keyOf(o) === keyOf(kept));
@@ -87,18 +96,32 @@ async function available(q: Queryable, userId: string, present?: OwnerColumns): 
 }
 
 /** Holds the organisation that is being chosen, unless it is a kår or the present one. See the lock order above. */
-async function holdChosen(tx: Tx, sent: string, present?: OwnerColumns): Promise<void> {
+export async function holdChosen(tx: Tx, sent: string, present?: OwnerColumns): Promise<{ orgNo: string } | null> {
 	const id = sent.startsWith('organisation:') ? sent.slice('organisation:'.length) : '';
-	if (!isId(id) || (present && ownerKey(present) === sent)) return;
-	await tx.select({ id: schema.organisation.id }).from(schema.organisation).where(eq(schema.organisation.id, id)).for('share');
+	if (!isId(id) || (present && ownerKey(present) === sent)) return null;
+	const o = schema.organisation;
+	const [held] = await tx.select({ orgNo: o.orgNo }).from(o).where(eq(o.id, id)).for('share');
+	return held ?? null;
 }
 
-/** The choices for a form. `present`: the competition whose owning organisation is being changed. */
-export async function ownerChoices(q: Queryable, userId: string, present?: OwnerColumns): Promise<OwnerChoice[]> {
-	return (await available(q, userId, present)).map((o) => {
-		const name = o.name ?? o.no;
-		return { key: keyOf(o), name: o.kind === 'organisation' ? `${name} (utanför Scoutnet)` : name };
-	});
+/** The choices for a form, for several people what any of them can choose. `present`: the competition whose owning organisation is being changed. */
+export async function ownerChoices(q: Queryable, who: OneOrMoreUsers, present?: OwnerColumns): Promise<OwnerChoice[]> {
+	return (await available(q, who, present)).map((o) => ({ key: keyOf(o), name: shownName(o.kind, o.name ?? o.no) }));
+}
+
+export const shownName = (kind: Organisation['kind'], name: string) => (kind === 'organisation' ? `${name} (utanför Scoutnet)` : name);
+
+export function ownerName(present: OwnerColumns): string | null {
+	const o = fromColumns(present);
+	return o ? shownName(o.kind, o.name ?? o.no) : present.ownerGroupName;
+}
+
+export type LoggedOwner = { kind: 'organisation'; no: string } | { kind: 'kar'; no: string; name: string | null };
+
+export function loggedOwner(c: OwnerColumns): LoggedOwner | null {
+	const o = fromColumns(c);
+	if (!o) return null;
+	return o.kind === 'organisation' ? { kind: o.kind, no: o.no } : { kind: o.kind, no: o.no, name: o.name };
 }
 
 /** The key of the present owning organisation, or '' when there is none. */
@@ -113,13 +136,14 @@ export async function mayChooseOwner(q: Queryable, userId: string, sent: string)
 }
 
 /**
- * What to save for the choice that a form sent, or null when the person can't make it. Takes the transaction that
- * saves it, so that what was taken from the person a moment ago counts. Locks: see the top of this file.
+ * What to save for the choice that a form sent, or null when none of `who` can make it. The present one can always be
+ * kept. Takes the transaction that saves it, so that what was taken from them a moment ago counts. When `who` depends on
+ * what may change meanwhile, call `holdChosen` before finding out. Locks: see the top of this file.
  */
-export async function chooseOwner(tx: Tx, userId: string, sent: string, present?: OwnerColumns): Promise<OwnerColumns | null> {
+export async function chooseOwner(tx: Tx, who: OneOrMoreUsers, sent: string, present?: OwnerColumns): Promise<OwnerColumns | null> {
 	// Before reading: whatever it had to wait for is then seen.
 	await holdChosen(tx, sent, present);
-	const chosen = (await available(tx, userId, present)).find((o) => keyOf(o) === sent);
+	const chosen = (await available(tx, who, present)).find((o) => keyOf(o) === sent);
 	return chosen ? toColumns(chosen) : null;
 }
 
@@ -127,4 +151,18 @@ export async function chooseOwner(tx: Tx, userId: string, sent: string, present?
 export function inheritedOwner(from: OwnerColumns): OwnerColumns {
 	const o = fromColumns(from);
 	return o ? toColumns(o) : { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName };
+}
+
+export async function ownedByOrganisation(q: Queryable, organisationId: string) {
+	const [c, s] = [schema.competition, schema.series];
+	const owns = (t: typeof c | typeof s) => and(eq(t.ownerGroupNo, organisationId), sql`${t.ownerGroupKind} is distinct from 'kar'`);
+	const [competitions, series] = await Promise.all([
+		q
+			.select({ slug: c.slug, name: c.name, status: c.status, startDate: c.startDate, endDate: c.endDate })
+			.from(c)
+			.where(owns(c))
+			.orderBy(desc(c.startDate), asc(c.name)),
+		q.select({ slug: s.slug, name: s.name }).from(s).where(owns(s)).orderBy(asc(s.name))
+	]);
+	return { competitions, series };
 }

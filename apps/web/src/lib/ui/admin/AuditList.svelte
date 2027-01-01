@@ -17,6 +17,7 @@
 		details: Record<string, unknown>;
 		subjectName: string | null;
 		replacedName?: string | null;
+		owningOrganisation?: { from: string; to: string } | null;
 	}
 	let { rows, showTarget = false, siteLinks = false }: { rows: Row[]; showTarget?: boolean; siteLinks?: boolean } = $props();
 

@@ -56,6 +56,7 @@
 	const platform = $derived(power === 'platform');
 	const canOwners = $derived(power === 'owner' || power === 'platform');
 	const canAdd = $derived(power !== null);
+	const ownersOnly = $derived(scopeText === 'tävlingen' ? 'ägarna och den arrangerande organisationen' : 'ägarna');
 	const done =
 		() =>
 		async ({ update, result }: { update: (o?: { reset?: boolean }) => Promise<void>; result: { type: string } }) => {
@@ -169,7 +170,7 @@
 								<button type="button" class="btn btn-ghost sm" onclick={() => (confirming = null)}>Avbryt</button>
 							</form>
 						{:else if isAsking(m.userId, 'selfDemote')}
-							<p><strong>Bli arrangör?</strong> Du kan fortfarande ändra allt utom ägarna.</p>
+							<p><strong>Bli arrangör?</strong> Du kan fortfarande ändra allt utom {ownersOnly}.</p>
 							<form method="POST" action="{action}?/memberRole" use:enhance={done}>
 								<input type="hidden" name="userId" value={m.userId} /><input type="hidden" name="role" value="organiser" />
 								<button class="btn btn-primary sm">Ja, bli arrangör</button>
@@ -227,7 +228,7 @@
 			{/if}
 			<button class="btn btn-accent">{addRole === 'owner' ? 'Lägg till ägare' : 'Lägg till arrangör'}</button>
 			<span id="mn-help" class="muted small full"
-				>Personen måste ha loggat in på scouttavling.se minst en gång. Ägare kan ändra allt, även vilka som är ägare. Arrangörer kan ändra allt utom ägarna.</span
+				>Personen måste ha loggat in på scouttavling.se minst en gång. Ägare kan ändra allt, även vilka som är ägare. Arrangörer kan ändra allt utom {ownersOnly}.</span
 			>
 			{#if errors.memberNo}<span class="error-text full" role="alert">{errors.memberNo}</span>{/if}
 		</form>

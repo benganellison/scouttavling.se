@@ -53,7 +53,8 @@ const clips = [
 	{ out: '09-patrulledare.mp4', budget: 1_250_000 },
 	{ out: '10-ta-bort-och-aterstall.mp4', budget: 1_250_000 },
 	{ out: '11-skyltar-och-koder.mp4', budget: 700_000 },
-	{ out: '12-organisation-utanfor-scoutnet.mp4', budget: 700_000 }
+	{ out: '12-organisation-utanfor-scoutnet.mp4', budget: 700_000 },
+	{ out: '13-byta-arrangerande-organisation.mp4', budget: 700_000 }
 ];
 const ONLY = process.env.ONLY?.split(',');
 const wanted = (n: number) => !ONLY || ONLY.includes(clips[n - 1].out.slice(0, 2));
@@ -71,7 +72,8 @@ const titles = [
 	['Patrulledaren', 'Väljs bland scouterna, och kan vara kontaktperson'],
 	['Ta bort och återställ', 'Ett misstag går att rätta, och poängen finns kvar'],
 	['Skyltar och koder', 'Skylten sätts upp, och koden ges till funktionärerna'],
-	['Organisation utanför Scoutnet', 'En förening kan arrangera tävlingar, precis som en kår']
+	['Organisation utanför Scoutnet', 'En förening kan arrangera tävlingar, precis som en kår'],
+	['Byta arrangerande organisation', 'Ägarna byter, och bytet syns i händelseloggen']
 ];
 const CARD_SECONDS = 1.5;
 
@@ -125,6 +127,7 @@ const sizes: [number, number][] = [
 	[1280, 810],
 	[1350 + 390, PHONE_H],
 	[1350 + 390, PHONE_H],
+	[1280, 810],
 	[1280, 810],
 	[1280, 810]
 ];
@@ -288,7 +291,6 @@ for (const [name, clip] of [
 
 // 5: event branding. Desktop (settings + public page), phone (public pages), desktop (scorecards).
 // 11: station signs. Desktop (printing), phone (joining).
-// 12: an organisation outside Scoutnet. Desktop (the site admin), desktop (the representative).
 // Each on the same 1280×810 canvas with captions below, played one after the other.
 const band = 90;
 const canvas = (name: string, scale: string, x: string) =>
@@ -320,10 +322,18 @@ if (wanted(11))
 
 if (wanted(12))
 	encode(
-		[rawVideo('demo-12-admin'), rawVideo('demo-12-foretradare')],
-		`[0:v]${desk('demo-12-admin')}[a];[1:v]${desk('demo-12-foretradare')}[b];[a][b]concat=n=2:v=1:a=0[body]`,
+		[rawVideo('demo-12-admin'), rawVideo('demo-12-foretradare'), rawVideo('demo-12-ny')],
+		`[0:v]${desk('demo-12-admin')}[a];[1:v]${desk('demo-12-foretradare')}[b];[2:v]${desk('demo-12-ny')}[c];[a][b][c]concat=n=3:v=1:a=0[body]`,
 		clips[11].out,
 		clips[11].budget
+	);
+
+if (wanted(13))
+	encode(
+		[rawVideo('demo-13-arrangor'), rawVideo('demo-13-agare'), rawVideo('demo-13-admin')],
+		`[0:v]${desk('demo-13-arrangor')}[a];[1:v]${desk('demo-13-agare')}[b];[2:v]${desk('demo-13-admin')}[c];[a][b][c]concat=n=3:v=1:a=0[body]`,
+		clips[12].out,
+		clips[12].budget
 	);
 
 // 6: two phones side by side, each with its own caption band

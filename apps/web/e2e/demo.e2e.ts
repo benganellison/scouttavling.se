@@ -94,6 +94,13 @@ async function actor(browser: Browser, name: string, viewport: { width: number; 
 	return { ctx, page };
 }
 
+async function signIn(p: Page, who: string) {
+	await p.goto('/login');
+	await p.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
+	await p.waitForURL(/\/admin$/);
+}
+const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+
 const now = (page: Page) => (Date.now() - timing[actorOf.get(page)!]) / 1000;
 /** Marks the first frame worth showing (call once the first real page is on screen). */
 async function shown(page: Page) {
@@ -863,21 +870,15 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 	const [ORGANISATION, NAME, AT] = ['Hittepåföreningen', 'Påhittsträffen 2027', 'pahittstraffen-2027'];
 	const BENGT = '3000001';
 	const KIM = '3000003';
-	/** Takes away what an earlier recording made, so that Kim logs in for the first time. */
-	const clear = async () => {
+	const ANNA = '3000002';
+	const forgetEarlierRecordings = async () => {
 		await sql`delete from competition where slug = ${AT}`;
 		await sql`delete from organisation where name = ${ORGANISATION}`;
-		await sql`delete from app_user where member_no = ${KIM}`;
+		await sql`delete from app_user where member_no in (${KIM}, ${ANNA})`;
 		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
 	};
-	const signIn = async (p: Page, who: string) => {
-		await p.goto('/login');
-		await p.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
-		await p.waitForURL(/\/admin$/);
-	};
-	const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 	const type = (l: ReturnType<Page['getByRole']>, text: string) => l.pressSequentially(text, { delay: 55 });
-	await clear();
+	await forgetEarlierRecordings();
 
 	const { page: admin } = await actor(browser, 'demo-12-admin', DESK5);
 	await signIn(admin, 'Bengt');
@@ -941,10 +942,155 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 		await kim.goto(`/personuppgifter?t=${AT}`);
 		await expect(kim.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
 		await say(kim, '…och den ansvarar för deltagarnas personuppgifter.', 700);
+
 		await hush(kim);
-		await pause(kim, 600);
+		await kim.goto('/admin');
+		const mine = kim.getByTestId('my-organisations').getByRole('link', { name: ORGANISATION });
+		await middle(mine);
+		await say(kim, 'Under sina tävlingar hittar Kim föreningen…');
+		await tap(kim, mine, 700);
+		await expect(kim.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
+		await kim.waitForLoadState('networkidle').catch(() => undefined);
+		await expect(kim.getByRole('button', { name: 'Ta bort mig' })).toBeDisabled();
+		await say(kim, '…och kan lägga till fler som får skapa tävlingar åt den.');
+		await type(kim.getByLabel('Lägg till med medlemsnummer'), ANNA);
+		await pause(kim, 300);
+		await tap(kim, kim.getByRole('button', { name: 'Lägg till företrädare' }), 500);
+		await expect(kim.getByRole('status')).toContainText('Personen är tillagd.');
+		await expect(kim.getByTestId(`representative-${ANNA}`)).toContainText('Ingen har loggat in med numret');
+		await middle(kim.getByTestId(`representative-${KIM}`));
+		await say(kim, 'Anna har aldrig loggat in, men kan läggas till ändå.', 300);
+		await say(kim, 'Alla företrädare har samma rätt, och någon som kan logga in måste alltid vara kvar.', 500);
+		await hush(kim);
+		await kim.context().close();
+
+		const { page: anna } = await actor(browser, 'demo-12-ny', DESK5);
+		await signIn(anna, 'Anna');
+		await anna.waitForLoadState('networkidle').catch(() => undefined);
+		await middle(anna.getByTestId('my-organisations'));
+		await shown(anna);
+		await say(anna, 'Anna loggar in för första gången, och föreningen finns där direkt.');
+		await tap(anna, anna.getByTestId('my-organisations').getByRole('link', { name: ORGANISATION }), 700);
+		await expect(anna.getByTestId(`representative-${ANNA}`)).toContainText('Tillagd av Kim Påhittad');
+		await expect(anna.getByTestId(`representative-${KIM}`).getByRole('button')).toBeEnabled();
+		await say(anna, 'Här syns vilka som företräder föreningen, och vem som lade till dem.', 700);
+		await hush(anna);
+		await pause(anna, 600);
 	} finally {
 		await sql`update app_user set name = ${me.name} where id = ${me.id}`;
-		await clear();
+		await forgetEarlierRecordings();
+	}
+});
+
+test('13 byta arrangerande organisation', async ({ browser }) => {
+	const ORGANISATION = 'Hittepåföreningen';
+	const [BENGT, ANNA, KIM] = ['3000001', '3000002', '3000003'];
+	const [FIRST, SECOND] = [
+		{ name: 'Påhittsträffen 2027', slug: 'pahittstraffen-2027' },
+		{ name: 'Påhittshajken 2027', slug: 'pahittshajken-2027' }
+	];
+	const label = 'Arrangerande organisation';
+	const forgetEarlierRecordings = async () => {
+		await sql`delete from competition where slug in (${FIRST.slug}, ${SECOND.slug})`;
+		await sql`delete from organisation where name = ${ORGANISATION}`;
+		await sql`delete from app_user where member_no = ${KIM}`;
+		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
+	};
+	const settled = (p: Page) => p.waitForLoadState('networkidle').catch(() => undefined);
+	await forgetEarlierRecordings();
+	for (const who of ['Anna', 'Kim']) {
+		const p = await browser.newPage({ baseURL: BASE });
+		await signIn(p, who);
+		await p.close();
+	}
+	const idOf = async (no: string) => (await sql`select id from app_user where member_no = ${no}`)[0].id as string;
+	const [anna, kim, me] = [await idOf(ANNA), await idOf(KIM), (await sql`select id, name from app_user where member_no = ${BENGT}`)[0]];
+	const [o] = await sql`insert into organisation (name, org_no) values (${ORGANISATION}, ${inventedOrgNo()}) returning id`;
+	await sql`insert into organisation_representative (organisation_id, member_no) values (${o.id}, ${KIM})`;
+	for (const c of [FIRST, SECOND]) {
+		const [{ id }] = await sql`
+			insert into competition (slug, name, start_date, end_date, patrol_code_key, status, owner_group_kind, owner_group_no, owner_group_name, created_by)
+			values (${c.slug}, ${c.name}, '2027-09-18', '2027-09-18', 'demo', 'live', 'kar', '900', 'Granlidens scoutkår', ${kim}) returning id`;
+		await sql`insert into competition_member (competition_id, user_id, role) values (${id}, ${kim}, 'owner'), (${id}, ${anna}, 'organiser')`;
+	}
+
+	try {
+		const { page: organiser } = await actor(browser, 'demo-13-arrangor', DESK5);
+		await signIn(organiser, 'Anna');
+		await organiser.goto(`/admin/${FIRST.slug}/settings`);
+		await settled(organiser);
+		await shown(organiser);
+		const fixed = organiser.getByTestId('owning-organisation');
+		await middle(fixed);
+		await expect(fixed).toContainText('Granlidens scoutkår');
+		await say(organiser, 'Anna är arrangör och ser i inställningarna att fel organisation står som arrangör.');
+		await expect(fixed).toContainText('Fråga Kim Påhittad.');
+		await expect(organiser.getByRole('combobox', { name: label })).toHaveCount(0);
+		await say(organiser, 'Bara ägare kan byta den. Anna ser vem som är ägare: Kim.', 500);
+		await hush(organiser);
+		await organiser.context().close();
+
+		const { page: owner } = await actor(browser, 'demo-13-agare', DESK5);
+		await signIn(owner, 'Kim');
+		await owner.goto(`/admin/${FIRST.slug}/settings`);
+		await settled(owner);
+		await shown(owner);
+		const choice = owner.getByRole('combobox', { name: label });
+		await middle(choice);
+		await expect(choice.getByRole('option', { selected: true })).toHaveText('Granlidens scoutkår');
+		await say(owner, 'Kim är ägare och kan välja en annan: föreningen som Kim företräder.');
+		await choice.focus();
+		await choice.selectOption({ label: `${ORGANISATION} (utanför Scoutnet)` });
+		await pause(owner, 900);
+		await tap(owner, owner.getByRole('button', { name: 'Spara grundinfo' }), 500);
+		await expect(owner.getByRole('status')).toHaveText('Sparat');
+		await hush(owner);
+		await pause(owner, 600);
+		const row = owner.locator('#logg').getByTestId('audit-row').first();
+		await middle(row);
+		await expect(row).toContainText(`Kim Påhittad · Bytte arrangerande organisation: Granlidens scoutkår → ${ORGANISATION} (utanför Scoutnet)`);
+		await say(owner, 'Bytet står i händelseloggen, med organisationen före och efter.', 400);
+		await hush(owner);
+		await owner.goto(`/personuppgifter?t=${FIRST.slug}`);
+		await expect(owner.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
+		await say(owner, 'Nu är det föreningen som ansvarar för deltagarnas personuppgifter.', 500);
+		await hush(owner);
+		await owner.context().close();
+
+		const { page: admin } = await actor(browser, 'demo-13-admin', DESK5);
+		await signIn(admin, 'Bengt');
+		await sql`update app_user set name = 'Robin Testsson' where id = ${me.id}`;
+		await sql`insert into site_admin (user_id, granted_by, reason) values (${me.id}, 'cli:demo', 'Inspelad demo')`;
+		await admin.goto(`/site-admin/c/${SECOND.slug}`);
+		await settled(admin);
+		await shown(admin);
+		const section = admin.getByTestId('owning-organisation');
+		await middle(section);
+		await say(admin, 'Kan ägaren inte göra det själv? Då kan en plattformsadmin byta åt ägaren.');
+		const list = section.getByRole('combobox', { name: 'Organisation' });
+		await expect(list.getByRole('option')).toHaveText([/^Granlidens scoutkår$/, `${ORGANISATION} (utanför Scoutnet)`]);
+		await list.focus();
+		await say(admin, 'Här finns bara det som någon av ägarna själv kan välja.');
+		await list.selectOption({ label: `${ORGANISATION} (utanför Scoutnet)` });
+		await pause(admin, 600);
+		await section.getByLabel(/^Anledning/).pressSequentially('Kim bad om hjälp med att byta', { delay: 55 });
+		await tap(admin, section.getByRole('button', { name: 'Byt organisation' }), 700);
+		await expect(section.getByRole('status')).toHaveText('Den arrangerande organisationen är bytt.');
+		await hush(admin);
+		const logged = admin.getByTestId('audit-row').first();
+		await middle(logged);
+		await expect(logged).toContainText(`Robin Testsson · Bytte arrangerande organisation: Granlidens scoutkår → ${ORGANISATION}`);
+		await expect(logged).toContainText('Anledning: Kim bad om hjälp med att byta');
+		const ownersView = await browser.newPage({ baseURL: BASE });
+		await signIn(ownersView, 'Kim');
+		await ownersView.goto(`/admin/${SECOND.slug}/settings`);
+		await expect(ownersView.locator('#logg').getByTestId('audit-row').first()).toContainText('Anledning: Kim bad om hjälp med att byta');
+		await ownersView.close();
+		await say(admin, 'Ägarna ser bytet och anledningen i sin händelselogg.', 700);
+		await hush(admin);
+		await pause(admin, 600);
+	} finally {
+		await sql`update app_user set name = ${me.name} where id = ${me.id}`;
+		await forgetEarlierRecordings();
 	}
 });

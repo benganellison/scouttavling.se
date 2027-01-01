@@ -323,92 +323,91 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 
 	describe('the settings', () => {
 		const basics = (owner: string, more: Fields = {}): Fields => ({ name: 'Påhittstävlingen', date: '2099-05-16', owner, ...more });
-		/** A competition owned by EK, with an organiser who only belongs to ALM. */
-		async function competition() {
-			const [owner, organiser] = [await person(EK), await person(ALM)];
+		async function ekCompetitionWithSecondOwnerInAlm() {
+			const [owner, second] = [await person(EK), await person(ALM)];
 			const slug = freeSlug();
 			expect(await create(owner, slug, 'kar:901')).toBe('ok');
 			const comp = await compAt(slug);
-			await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: organiser, role: 'organiser' });
-			return { slug, id: comp.id, owner, organiser };
+			await db.insert(schema.competitionMember).values({ competitionId: comp.id, userId: second, role: 'owner' });
+			return { slug, id: comp.id, owner, second };
 		}
 
 		it('offer the present one and the person’s own, and save either', async () => {
-			const c = await competition();
-			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.organiser }))).toMatchObject({
+			const c = await ekCompetitionWithSecondOwnerInAlm();
+			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.second }))).toMatchObject({
 				owners: [
 					{ key: 'kar:901', name: 'Påhittsby scoutkår' },
 					{ key: 'kar:902', name: 'Hittepå scoutkår' }
 				],
 				owner: 'kar:901'
 			});
-			expect(await press(settings.actions.basics, c.slug, c.organiser, basics('kar:901', { location: 'Skogen' }))).toBe('ok');
+			expect(await press(settings.actions.basics, c.slug, c.second, basics('kar:901', { location: 'Skogen' }))).toBe('ok');
 			expect(await compAt(c.slug)).toMatchObject({ location: 'Skogen', ownerGroupKind: 'kar', ownerGroupNo: '901', ownerGroupName: 'Påhittsby scoutkår' });
-			expect(await press(settings.actions.basics, c.slug, c.organiser, basics('kar:902'))).toBe('ok');
+			expect(await press(settings.actions.basics, c.slug, c.second, basics('kar:902'))).toBe('ok');
 			expect(ownerOf(await compAt(c.slug))).toEqual(['kar', '902', 'Hittepå scoutkår']);
 		});
 
 		it('keep the present one that an older version saved, and give it its kind', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			await db.update(schema.competition).set({ ownerGroupKind: null }).where(eq(schema.competition.id, c.id));
-			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.organiser }))).toMatchObject({ owner: 'kar:901' });
-			expect(await press(settings.actions.basics, c.slug, c.organiser, basics('kar:901'))).toBe('ok');
+			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.second }))).toMatchObject({ owner: 'kar:901' });
+			expect(await press(settings.actions.basics, c.slug, c.second, basics('kar:901'))).toBe('ok');
 			expect(ownerOf(await compAt(c.slug))).toEqual(['kar', '901', 'Påhittsby scoutkår']);
 		});
 
 		it('refuse one that the person can’t choose, together with the other mistakes, and save nothing', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			for (const sent of ['kar:903', '902', ''])
-				expect(await press(settings.actions.basics, c.slug, c.organiser, basics(sent, { location: 'Skogen' }))).toMatchObject({
+				expect(await press(settings.actions.basics, c.slug, c.second, basics(sent, { location: 'Skogen' }))).toMatchObject({
 					status: 400,
 					data: { section: 'basics', errors: { owner: expect.any(String) } }
 				});
-			expect(await press(settings.actions.basics, c.slug, c.organiser, basics('kar:903', { name: '', date: 'x' }))).toMatchObject({
+			expect(await press(settings.actions.basics, c.slug, c.second, basics('kar:903', { name: '', date: 'x' }))).toMatchObject({
 				data: { errors: { owner: expect.any(String), name: expect.any(String), date: expect.any(String) } }
 			});
 			expect(await compAt(c.slug)).toMatchObject({ location: null, ownerGroupNo: '901' });
 		});
 
 		it('check the choice when they save: what was taken away while it waited is refused', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const [saved] = await inTurn(
 				holding(c.id),
-				() => press(settings.actions.basics, c.slug, c.organiser, basics('kar:902')),
-				() => db.update(schema.appUser).set({ groups: [] }).where(eq(schema.appUser.id, c.organiser))
+				() => press(settings.actions.basics, c.slug, c.second, basics('kar:902')),
+				() => db.update(schema.appUser).set({ groups: [] }).where(eq(schema.appUser.id, c.second))
 			);
 			expect(saved).toMatchObject({ value: { status: 400, data: { errors: { owner: expect.any(String) } } } });
 			expect(ownerOf(await compAt(c.slug))).toEqual(['kar', '901', 'Påhittsby scoutkår']);
 		});
 
-		it('let an organiser who represents an organisation choose it, and nobody else', async () => {
-			const c = await competition();
-			const o = await organisation('Hittepåföreningen', c.organiser);
+		it('let an owner who represents an organisation choose it, and nobody else', async () => {
+			const c = await ekCompetitionWithSecondOwnerInAlm();
+			const o = await organisation('Hittepåföreningen', c.second);
 			expect(await press(settings.actions.basics, c.slug, c.owner, basics(o.key, { location: 'Skogen' }))).toMatchObject({
 				status: 400,
 				data: { errors: { owner: expect.any(String) } }
 			});
 			expect(await compAt(c.slug)).toMatchObject({ location: null, ownerGroupNo: '901' });
-			expect(await press(settings.actions.basics, c.slug, c.organiser, basics(o.key))).toBe('ok');
+			expect(await press(settings.actions.basics, c.slug, c.second, basics(o.key))).toBe('ok');
 			expect(ownerOf(await compAt(c.slug))).toEqual(o.stored);
 		});
 
 		it('refuse an organisation that was taken from the person while the save waited', async () => {
-			const c = await competition();
-			const o = await organisation('Hittepåföreningen', c.organiser);
-			const [saved] = await inTurn(removing(o.id), () => press(settings.actions.basics, c.slug, c.organiser, basics(o.key)));
+			const c = await ekCompetitionWithSecondOwnerInAlm();
+			const o = await organisation('Hittepåföreningen', c.second);
+			const [saved] = await inTurn(removing(o.id), () => press(settings.actions.basics, c.slug, c.second, basics(o.key)));
 			expect(saved).toMatchObject({ value: { status: 400, data: { errors: { owner: expect.any(String) } } } });
 			expect(ownerOf(await compAt(c.slug))).toEqual(['kar', '901', 'Påhittsby scoutkår']);
 		});
 
 		it('say that many are saving when the organisation can’t be had in time, as a new competition does', async () => {
-			const c = await competition();
-			const o = await organisation('Hittepåföreningen', c.organiser);
+			const c = await ekCompetitionWithSecondOwnerInAlm();
+			const o = await organisation('Hittepåföreningen', c.second);
 			const slug = freeSlug();
 			await db.transaction(async (tx) => {
 				await tx.select().from(schema.organisation).where(eq(schema.organisation.id, o.id)).for('update');
 				const ends = await Promise.allSettled([
-					press(settings.actions.basics, c.slug, c.organiser, basics(o.key, { location: 'Skogen' })),
-					create(c.organiser, slug, o.key)
+					press(settings.actions.basics, c.slug, c.second, basics(o.key, { location: 'Skogen' })),
+					create(c.second, slug, o.key)
 				]);
 				const busy = { status: 'rejected', reason: { status: 503, body: { message: BUSY } } };
 				expect(ends).toMatchObject([busy, busy]);
@@ -418,14 +417,14 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		}, 20_000);
 
 		it('keep the organisation and its name when something else is saved, whoever saves and without waiting for it', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const o = await organisation('Gamla namnet', c.owner);
 			expect(await press(settings.actions.basics, c.slug, c.owner, basics(o.key))).toBe('ok');
 			await rename(o.id, 'Nya namnet');
 			await db.transaction(async (tx) => {
 				await tx.select().from(schema.organisation).where(eq(schema.organisation.id, o.id)).for('update');
 				for (const [who, location] of [
-					[c.organiser, 'Skogen'],
+					[c.second, 'Skogen'],
 					[c.owner, 'Ängen']
 				]) {
 					expect(await settings.load(pageEvent({ slug: c.slug, userId: who }))).toMatchObject({ owner: o.key });
@@ -436,28 +435,15 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 			});
 		});
 
-		it('offer a site admin with temporary access only what is the site admin’s own', async () => {
-			const c = await competition();
-			const o = await organisation('Hittepåföreningen', c.owner);
-			const admin = await person(ALM);
-			await db.insert(schema.siteAdmin).values({ userId: admin, grantedBy: 'cli:test', reason: 'Påhittad anledning' });
-			await db
-				.insert(schema.siteAdminAccess)
-				.values({ competitionId: c.id, userId: admin, reason: 'Påhittad anledning', expiresAt: new Date(Date.now() + 3_600_000) });
-			const loaded = await settings.load(pageEvent({ slug: c.slug, userId: admin, siteAdmin: true }));
-			expect(loaded.owners.map((x: { key: string }) => x.key)).toEqual(['kar:901', 'kar:902']);
-			expect(await settings.actions.basics(pageEvent({ slug: c.slug, userId: admin, siteAdmin: true, form: basics(o.key) }))).toMatchObject({ status: 400 });
-		});
-
 		it('are closed to somebody who only represents the organisation, and a role makes nobody a representative', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const representative = await person();
 			const o = await organisation('Hittepåföreningen', representative, c.owner);
 			expect(await press(settings.actions.basics, c.slug, c.owner, basics(o.key))).toBe('ok');
 			await expect(async () => settings.load(pageEvent({ slug: c.slug, userId: representative }))).rejects.toMatchObject({ status: 403 });
 			await expect(press(settings.actions.basics, c.slug, representative, basics(o.key))).rejects.toMatchObject({ status: 403 });
-			expect((await ownerChoices(db, c.organiser)).map((x) => x.key)).toEqual(['kar:902']);
-			expect(await create(c.organiser, freeSlug(), o.key)).toMatchObject({ status: 400 });
+			expect((await ownerChoices(db, c.second)).map((x) => x.key)).toEqual(['kar:902']);
+			expect(await create(c.second, freeSlug(), o.key)).toMatchObject({ status: 400 });
 		});
 	});
 

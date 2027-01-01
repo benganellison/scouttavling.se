@@ -6,7 +6,11 @@
  *    the notice) and reads the audit log;
  * 3. the site admin adds an organisation outside Scoutnet; its representative, without a kår, logs in for the
  *    first time and creates a competition and a series for it, and the public pages and the privacy notice name it;
- * 4. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
+ * 4. that representative adds another, who finds the organisation and removes the first; the site admin sees what it
+ *    owns, and that nobody can act for it when the only one left is suspended;
+ * 5. only owners change the owning organisation in the settings, an organiser sees it and whom to ask, and the site admin
+ *    changes it for the owners with a reason; the owners' log shows both changes;
+ * 6. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
  * Runs on throwaway competitions next to the demo data and cleans up (audit rows stay: append-only).
  * Run: (in apps/web) PORT=5205 scripts/dev-server.sh start && npx playwright test -c e2e/site-admin.config.ts
  */
@@ -29,6 +33,7 @@ const ERIK = '3000001';
 const ANNA = '3000002';
 /** Without a kår, and never logged in before test 3. */
 const KIM = '3000003';
+const NEVER_LOGGED_IN = '7200002';
 const OUTSIDE = 'e2e-utanfor';
 const OUTSIDE_SERIES = 'e2e-utanforserien';
 const ORGANISATION = 'Hittepåföreningen';
@@ -53,8 +58,8 @@ const cli = (...args: string[]) =>
 async function competition(slug: string, name: string, ownerNo: string) {
 	const [owner] = await sql`select id from app_user where member_no = ${ownerNo}`;
 	const [c] = await sql`
-		insert into competition (slug, name, start_date, end_date, patrol_code_key, status, owner_group_name, info_text)
-		values (${slug}, ${name}, '2027-09-18', '2027-09-18', 'e2e', 'live', 'Granlidens scoutkår', 'Påhittad tävling för test.') returning id`;
+		insert into competition (slug, name, start_date, end_date, patrol_code_key, status, owner_group_kind, owner_group_no, owner_group_name, info_text)
+		values (${slug}, ${name}, '2027-09-18', '2027-09-18', 'e2e', 'live', 'kar', '900', 'Granlidens scoutkår', 'Påhittad tävling för test.') returning id`;
 	await sql`insert into competition_member (competition_id, user_id, role) values (${c.id}, ${owner.id}, 'owner')`;
 }
 
@@ -286,19 +291,190 @@ test('3. an organisation outside Scoutnet is added, and its representative creat
 	await bengt.reload();
 	await expect(bengt.getByTestId('representatives')).toContainText('Kim Påhittad');
 	await bengt.context().close();
+	await kim.context().close();
+});
 
-	// No longer a representative: nothing to choose, without a new login, and it says why.
-	await sql`delete from organisation_representative where member_no = ${KIM}`;
+test('4. representatives add and remove each other, and the site admin sees whether anybody can act for it', async ({ browser }) => {
+	const shots = async (p: Page, name: string) => {
+		await shot(p, `${name}-desktop`);
+		await p.setViewportSize(PHONE);
+		expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+		await shot(p, `${name}-phone`);
+		await p.setViewportSize({ width: 1280, height: 900 });
+	};
+	const kim = await login(browser, 'Kim');
+	await open(kim, '/admin');
+	await shots(kim, 'my-organisations');
+	await kim.getByTestId('my-organisations').getByRole('link', { name: ORGANISATION }).click();
+	await expect(kim.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
+	const address = new URL(kim.url()).pathname;
+	await kim.waitForLoadState('networkidle');
+	const person = (p: Page, no: string) => p.getByTestId(`representative-${no}`);
+	const add = async (no: string) => {
+		await kim.getByLabel('Lägg till med medlemsnummer').fill(no);
+		await kim.getByRole('button', { name: 'Lägg till företrädare' }).click();
+	};
+	await expect(person(kim, KIM).getByRole('button', { name: 'Ta bort mig' })).toBeDisabled();
+	await expect(person(kim, KIM)).toContainText('Du är den enda som kan logga in');
+
+	await add(NEVER_LOGGED_IN);
+	await expect(person(kim, NEVER_LOGGED_IN)).toContainText('Ingen har loggat in med numret');
+	await expect(person(kim, KIM).getByRole('button', { name: 'Ta bort mig' })).toBeDisabled();
+	await add(NEVER_LOGGED_IN);
+	await expect(kim.getByRole('alert')).toHaveText('Någon med det numret företräder redan organisationen.');
+	await person(kim, NEVER_LOGGED_IN)
+		.getByRole('button', { name: /^Ta bort/ })
+		.click();
+	await shots(kim, 'representatives');
+	await kim.getByRole('button', { name: 'Ja, ta bort' }).click();
+	await expect(person(kim, NEVER_LOGGED_IN)).toHaveCount(0);
+
+	await add(ANNA);
+	await expect(kim.getByRole('status')).toHaveText('Anna Berg företräder nu organisationen.');
+	await expect(person(kim, ANNA)).toContainText('Tillagd av Kim Påhittad');
+	await expect(person(kim, KIM).getByRole('button', { name: 'Ta bort mig' })).toBeEnabled();
+
+	const anna = await login(browser, 'Anna');
+	await open(anna, '/admin/new');
+	await expect(anna.getByLabel('Arrangerande organisation').getByRole('option', { name: ORGANISATION })).toHaveCount(1);
+	await open(anna, '/admin');
+	await anna.getByTestId('my-organisations').getByRole('link', { name: ORGANISATION }).click();
+	await expect(anna).toHaveURL(address);
+	await anna.waitForLoadState('networkidle');
+	await person(anna, KIM)
+		.getByRole('button', { name: /^Ta bort/ })
+		.click();
+	await anna.getByRole('button', { name: 'Ja, ta bort' }).click();
+	await expect(anna.getByRole('status')).toHaveText('Kim Påhittad företräder inte längre organisationen.');
+
+	expect((await open(kim, address))?.status()).toBe(404);
 	await open(kim, '/admin/new');
 	await expect(kim.getByTestId('no-owner')).toContainText('Ditt konto är inte kopplat till någon kår i Scoutnet');
 	await shot(kim, 'no-owner-desktop');
 	await kim.setViewportSize(PHONE);
 	expect(await kim.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	await shot(kim, 'no-owner-phone');
+	await open(kim, '/admin');
+	await expect(kim.getByTestId('my-organisations')).toHaveCount(0);
+	await expect(kim.getByRole('link', { name: /E2E Utanför/ }).first()).toBeVisible();
 	await kim.context().close();
+
+	const bengt = await login(browser, 'Bengt');
+	await open(bengt, '/site-admin/o');
+	await expect(bengt.getByTestId('organisations')).not.toContainText('Ingen kan företräda den');
+	await bengt.getByRole('link', { name: ORGANISATION }).click();
+	await expect(bengt.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
+	await bengt.waitForLoadState('networkidle');
+	await expect(bengt.getByTestId('nobody')).toHaveCount(0);
+	const owned = bengt.getByTestId('owned').getByRole('link');
+	await expect(owned).toHaveText(['E2E Utanförserien', /^E2E Utanför/]);
+	await expect(owned.nth(0)).toHaveAttribute('href', `/site-admin/s/${OUTSIDE_SERIES}`);
+	await expect(owned.nth(1)).toHaveAttribute('href', `/site-admin/c/${OUTSIDE}`);
+	const rows = bengt.getByTestId('audit-row');
+	await expect(rows).toHaveCount(5);
+	await expect(rows.nth(0)).toContainText('Anna Berg · Tog bort en företrädare: Kim Påhittad');
+	await expect(rows.nth(2)).toContainText('Kim Påhittad · Tog bort en företrädare: någon som aldrig hade loggat in');
+	await expect(bengt.getByRole('list', { name: 'Händelselogg' })).not.toContainText(/\d{7}/);
+
+	await expect(person(bengt, ANNA).getByRole('button', { name: /^Ta bort/ })).toBeDisabled();
+	await bengt.getByLabel('Lägg till med medlemsnummer').fill(NEVER_LOGGED_IN);
+	await bengt.getByRole('button', { name: 'Lägg till företrädare' }).click();
+	await expect(bengt.getByRole('alert')).toHaveText(/minst 10 tecken/);
+	await bengt.getByLabel(/^Anledning/).fill('Föreningen mejlade och bad om det');
+	await bengt.getByRole('button', { name: 'Lägg till företrädare' }).click();
+	await expect(person(bengt, NEVER_LOGGED_IN)).toContainText('Tillagd av Bengt Ellison');
+	await sql`update app_user set suspended_at = now() where member_no = ${ANNA}`;
+	try {
+		await open(bengt, new URL(bengt.url()).pathname);
+		await expect(bengt.getByTestId('nobody')).toContainText('Alla företrädare som har loggat in är avstängda.');
+		await expect(person(bengt, ANNA)).toContainText('Avstängd');
+		await shots(bengt, 'organisation');
+		await open(bengt, '/site-admin/o');
+		await expect(bengt.getByTestId('organisations')).toContainText('Ingen kan företräda den');
+		await shots(bengt, 'organisations');
+	} finally {
+		await sql`update app_user set suspended_at = null where member_no = ${ANNA}`;
+	}
+	await bengt.context().close();
 });
 
-test('4. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
+test('5. only owners change the owning organisation, and the site admin does it for them', async ({ browser }) => {
+	const label = 'Arrangerande organisation';
+	const bengt = await login(browser, 'Bengt');
+	await open(bengt, `/admin/${OWNERS}/settings`);
+	const fixed = bengt.getByTestId('owning-organisation');
+	await expect(fixed).toContainText('Granlidens scoutkår');
+	await expect(fixed).toContainText('Fråga Anna Berg.');
+	await expect(bengt.getByRole('combobox', { name: label })).toHaveCount(0);
+	await bengt.getByLabel('Plats').fill('Påhittsskogen');
+	await bengt.getByRole('button', { name: 'Spara grundinfo' }).click();
+	await expect(bengt.getByRole('status')).toHaveText('Sparat');
+	await shot(bengt, 'owning-organiser-desktop');
+	await bengt.setViewportSize(PHONE);
+	expect(await bengt.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await shot(bengt, 'owning-organiser-phone');
+	await bengt.setViewportSize({ width: 1280, height: 900 });
+
+	const anna = await login(browser, 'Anna');
+	await open(anna, `/admin/${OWNERS}/settings`);
+	const choice = anna.getByRole('combobox', { name: label });
+	await expect(choice.getByRole('option', { selected: true })).toHaveText('Granlidens scoutkår');
+	await choice.selectOption({ label: 'Gökskogens scoutdistrikt' });
+	await anna.getByRole('button', { name: 'Spara grundinfo' }).click();
+	await expect(anna.getByRole('status')).toHaveText('Sparat');
+	await expect(anna.locator('#logg').getByTestId('audit-row').first()).toContainText(
+		'Anna Berg · Bytte arrangerande organisation: Granlidens scoutkår → Gökskogens scoutdistrikt'
+	);
+
+	await open(bengt, `/site-admin/c/${OWNERS}`);
+	const section = bengt.locator('section').filter({ has: bengt.getByRole('heading', { name: label }) });
+	await expect(section.getByRole('option', { selected: true })).toHaveText('Gökskogens scoutdistrikt');
+	await section.getByLabel('Organisation', { exact: true }).selectOption({ label: 'Granlidens scoutkår' });
+	await section.getByRole('button', { name: 'Byt organisation' }).click();
+	await expect(section.getByRole('alert')).toHaveText(/minst 10 tecken/);
+	await section.getByLabel(/^Anledning/).fill(`Medlem ${ANNA} bad om hjälp`);
+	await section.getByRole('button', { name: 'Byt organisation' }).click();
+	await expect(section.getByRole('alert')).toHaveText(/Anledningen innehåller ett medlemsnummer/);
+	await expect(section.getByRole('option', { selected: true })).toHaveText('Granlidens scoutkår');
+	await shot(bengt, 'owning-site-admin-refused-desktop');
+	await bengt.setViewportSize(PHONE);
+	await shot(bengt, 'owning-site-admin-refused-phone');
+	await bengt.setViewportSize({ width: 1280, height: 900 });
+	await section.getByLabel(/^Anledning/).fill('Ägaren bad om hjälp med att byta');
+	await section.getByRole('button', { name: 'Byt organisation' }).click();
+	await expect(section.getByRole('status')).toHaveText('Den arrangerande organisationen är bytt.');
+	await expect(section.getByRole('option', { selected: true })).toHaveText('Granlidens scoutkår');
+	await shot(bengt, 'owning-site-admin-desktop');
+	await bengt.setViewportSize(PHONE);
+	expect(await bengt.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await shot(bengt, 'owning-site-admin-phone');
+
+	await open(anna, `/admin/${OWNERS}/settings`);
+	await expect(choice.getByRole('option', { selected: true })).toHaveText('Granlidens scoutkår');
+	const row = anna.locator('#logg').getByTestId('audit-row').first();
+	await expect(row).toContainText('Bytte arrangerande organisation: Gökskogens scoutdistrikt → Granlidens scoutkår');
+	await expect(row).toContainText('Anledning: Ägaren bad om hjälp med att byta');
+
+	const changedByAnotherOwner = { no: '901', name: 'Påhittsby scoutkår' };
+	await sql`update competition set owner_group_no = ${changedByAnotherOwner.no}, owner_group_name = ${changedByAnotherOwner.name} where slug = ${OWNERS}`;
+	await anna.getByLabel('Plats').fill('Hittepåängen');
+	await anna.getByRole('button', { name: 'Spara grundinfo' }).click();
+	await expect(anna.getByRole('status')).toHaveText('Sparat');
+	expect(await sql`select owner_group_no as no, owner_group_name as name, location from competition where slug = ${OWNERS}`).toMatchObject([
+		{ ...changedByAnotherOwner, location: 'Hittepåängen' }
+	]);
+	await expect(choice.getByRole('option', { selected: true })).toHaveText(changedByAnotherOwner.name);
+	await shot(anna, 'owning-owner-desktop');
+	await anna.setViewportSize(PHONE);
+	expect(await anna.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await shot(anna, 'owning-owner-phone');
+	await anna.context().close();
+	await open(bengt, `/site-admin/audit?slug=${OWNERS}`);
+	await shot(bengt, 'owning-audit-phone');
+	await bengt.context().close();
+});
+
+test('6. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
 	const anna = await login(browser, 'Anna');
 	await expect(anna.getByRole('link', { name: 'Plattformsadmin' })).toHaveCount(0);
 	for (const path of ['/site-admin', '/site-admin/audit', '/site-admin/o', `/site-admin/c/${GONE}`]) {

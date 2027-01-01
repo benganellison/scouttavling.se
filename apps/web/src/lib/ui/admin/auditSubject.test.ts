@@ -15,6 +15,11 @@ describe('what a row of the audit log is about', () => {
 		expect(about({ patrolId: 'x', memberId: 'y' })).toBe('');
 	});
 
+	it('names the owning organisation before and after', () => {
+		const owningOrganisation = { from: 'ingen', to: 'Påhittsby scoutkår' };
+		expect(auditSubject({ subjectName: null, owningOrganisation, details: { from: null, to: {} } })).toBe('ingen → Påhittsby scoutkår');
+	});
+
 	it('names people by their role', () => {
 		expect(about({ from: 'organiser', to: 'owner' }, 'Kim Testsson')).toBe('Kim Testsson: arrangör → ägare');
 		expect(about({ hours: 4 })).toBe('4 h som arrangör');

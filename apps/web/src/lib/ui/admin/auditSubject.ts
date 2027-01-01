@@ -8,9 +8,15 @@ function amount(n: unknown, one: string, many: string, ifAny = false): string | 
 	return counted(n, one, many);
 }
 
-/** What a row of the audit log is about, after its action: a person, or how much. */
-export function auditSubject(r: { subjectName: string | null; replacedName?: string | null; details: Record<string, unknown> }): string {
+/** What a row of the audit log is about, after its action: a person, two organisations, or how much. */
+export function auditSubject(r: {
+	subjectName: string | null;
+	replacedName?: string | null;
+	owningOrganisation?: { from: string; to: string } | null;
+	details: Record<string, unknown>;
+}): string {
 	const d = r.details;
+	if (r.owningOrganisation) return `${r.owningOrganisation.from} → ${r.owningOrganisation.to}`;
 	const from = roleWord(d.from);
 	const to = roleWord(d.to);
 	if (r.replacedName && r.subjectName) return `${r.replacedName} → ${r.subjectName}`;
