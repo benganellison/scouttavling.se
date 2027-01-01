@@ -402,6 +402,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		const PATROLLESS: Record<string, string> = {
 			'[slug]': 'goes on to /t',
 			'admin/new': 'a competition that isn’t there yet',
+			'admin/o/[id]': 'an organisation and who represents it',
 			'admin/[slug]/anonymise': 'counts removed ones on purpose (anonymisePage.db.test.ts)',
 			'admin/[slug]/invites': 'phones and codes',
 			'admin/[slug]/live/paper': 'asks for a number (removed.db.test.ts)',

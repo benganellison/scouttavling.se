@@ -14,7 +14,7 @@ An association that isn't in Scoutnet, such as a cooperation between a few kåre
 
 https://github.com/user-attachments/assets/3bcce1ec-ab67-4878-a702-2a78199c7b02
 
-The association is shown as arranger on the competition's pages, and as responsible for the participants' personal data in the privacy notice. Only those who represent it can choose it.
+The association is shown as arranger on the competition's pages, and as responsible for the participants' personal data in the privacy notice. Only those who represent it can choose it. They reach a page for it from their list of competitions, where they add and remove each other by member number, also people who haven't logged in yet. Nobody can leave it without somebody who can log in. A site admin sees which organisations nobody can act for, and can help.
 
 ### Byta arrangerande organisation
 

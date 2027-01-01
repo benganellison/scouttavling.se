@@ -863,11 +863,11 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 	const [ORGANISATION, NAME, AT] = ['Hittepåföreningen', 'Påhittsträffen 2027', 'pahittstraffen-2027'];
 	const BENGT = '3000001';
 	const KIM = '3000003';
-	/** Takes away what an earlier recording made, so that Kim logs in for the first time. */
-	const clear = async () => {
+	const ANNA = '3000002';
+	const forgetEarlierRecordings = async () => {
 		await sql`delete from competition where slug = ${AT}`;
 		await sql`delete from organisation where name = ${ORGANISATION}`;
-		await sql`delete from app_user where member_no = ${KIM}`;
+		await sql`delete from app_user where member_no in (${KIM}, ${ANNA})`;
 		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
 	};
 	const signIn = async (p: Page, who: string) => {
@@ -877,7 +877,7 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 	};
 	const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 	const type = (l: ReturnType<Page['getByRole']>, text: string) => l.pressSequentially(text, { delay: 55 });
-	await clear();
+	await forgetEarlierRecordings();
 
 	const { page: admin } = await actor(browser, 'demo-12-admin', DESK5);
 	await signIn(admin, 'Bengt');
@@ -941,11 +941,43 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 		await kim.goto(`/personuppgifter?t=${AT}`);
 		await expect(kim.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
 		await say(kim, '…och den ansvarar för deltagarnas personuppgifter.', 700);
+
 		await hush(kim);
-		await pause(kim, 600);
+		await kim.goto('/admin');
+		const mine = kim.getByTestId('my-organisations').getByRole('link', { name: ORGANISATION });
+		await middle(mine);
+		await say(kim, 'Under sina tävlingar hittar Kim föreningen…');
+		await tap(kim, mine, 700);
+		await expect(kim.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
+		await kim.waitForLoadState('networkidle').catch(() => undefined);
+		await expect(kim.getByRole('button', { name: 'Ta bort mig' })).toBeDisabled();
+		await say(kim, '…och kan lägga till fler som får skapa tävlingar åt den.');
+		await type(kim.getByLabel('Lägg till med medlemsnummer'), ANNA);
+		await pause(kim, 300);
+		await tap(kim, kim.getByRole('button', { name: 'Lägg till företrädare' }), 500);
+		await expect(kim.getByRole('status')).toContainText('Personen är tillagd.');
+		await expect(kim.getByTestId(`representative-${ANNA}`)).toContainText('Ingen har loggat in med numret');
+		await middle(kim.getByTestId(`representative-${KIM}`));
+		await say(kim, 'Anna har aldrig loggat in, men kan läggas till ändå.', 300);
+		await say(kim, 'Alla företrädare har samma rätt, och någon som kan logga in måste alltid vara kvar.', 500);
+		await hush(kim);
+		await kim.context().close();
+
+		const { page: anna } = await actor(browser, 'demo-12-ny', DESK5);
+		await signIn(anna, 'Anna');
+		await anna.waitForLoadState('networkidle').catch(() => undefined);
+		await middle(anna.getByTestId('my-organisations'));
+		await shown(anna);
+		await say(anna, 'Anna loggar in för första gången, och föreningen finns där direkt.');
+		await tap(anna, anna.getByTestId('my-organisations').getByRole('link', { name: ORGANISATION }), 700);
+		await expect(anna.getByTestId(`representative-${ANNA}`)).toContainText('Tillagd av Kim Påhittad');
+		await expect(anna.getByTestId(`representative-${KIM}`).getByRole('button')).toBeEnabled();
+		await say(anna, 'Här syns vilka som företräder föreningen, och vem som lade till dem.', 700);
+		await hush(anna);
+		await pause(anna, 600);
 	} finally {
 		await sql`update app_user set name = ${me.name} where id = ${me.id}`;
-		await clear();
+		await forgetEarlierRecordings();
 	}
 });
 

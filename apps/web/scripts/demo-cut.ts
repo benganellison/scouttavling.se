@@ -291,7 +291,7 @@ for (const [name, clip] of [
 
 // 5: event branding. Desktop (settings + public page), phone (public pages), desktop (scorecards).
 // 11: station signs. Desktop (printing), phone (joining).
-// 12: an organisation outside Scoutnet. Desktop (the site admin), desktop (the representative).
+// 12: an organisation outside Scoutnet. Desktop (the site admin), and desktop (two representatives).
 // Each on the same 1280×810 canvas with captions below, played one after the other.
 const band = 90;
 const canvas = (name: string, scale: string, x: string) =>
@@ -323,8 +323,8 @@ if (wanted(11))
 
 if (wanted(12))
 	encode(
-		[rawVideo('demo-12-admin'), rawVideo('demo-12-foretradare')],
-		`[0:v]${desk('demo-12-admin')}[a];[1:v]${desk('demo-12-foretradare')}[b];[a][b]concat=n=2:v=1:a=0[body]`,
+		[rawVideo('demo-12-admin'), rawVideo('demo-12-foretradare'), rawVideo('demo-12-ny')],
+		`[0:v]${desk('demo-12-admin')}[a];[1:v]${desk('demo-12-foretradare')}[b];[2:v]${desk('demo-12-ny')}[c];[a][b][c]concat=n=3:v=1:a=0[body]`,
 		clips[11].out,
 		clips[11].budget
 	);

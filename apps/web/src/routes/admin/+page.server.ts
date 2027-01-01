@@ -1,6 +1,7 @@
 import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireUser } from '#lib/server/auth.ts';
+import { representedBy } from '#lib/server/organisations.ts';
 
 export async function load(event) {
 	const user = requireUser(event);
@@ -42,5 +43,5 @@ export async function load(event) {
 		else groups.push({ series: c.series, competitions: [c] });
 	}
 	groups.sort((a, b) => (a.series === null ? 1 : b.series === null ? -1 : 0));
-	return { user: { name: user.name, siteAdmin: user.siteAdmin }, competitions, groups };
+	return { user: { name: user.name, siteAdmin: user.siteAdmin }, competitions, groups, organisations: await representedBy(user.id) };
 }
