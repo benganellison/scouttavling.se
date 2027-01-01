@@ -182,6 +182,13 @@ Revealing the results for an audience.
 
 ### On paper
 
+**Station sign** (*kontrollskylt*):
+The sign that hangs at a station, with its number and name.
+
+**Code sheet** (*koder för funktionärer*, *koder för kontrollansvariga*):
+A station's paper with an invite's QR code, given to those who will staff the station or to its station leads. It is not put up.
+_Avoid_: Sign
+
 **Backup mode** (*reservläge*):
 When competition management has told all volunteers to score on paper.
 

@@ -2,13 +2,15 @@ import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { recordChange } from './changes.ts';
 import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
+import { publicOrigin } from './origin.ts';
+import { qrSvg } from './qr.ts';
 import { seal, unseal } from './sealed.ts';
 
 /**
  * Invite secrets (contract: /j/<secret>, 128-bit base64url, sha256 stored).
  *
  * The field agent only ever needs the hash. Organisers, however, must be able
- * to re-display the QR (invite panel, printed station signs) long after the
+ * to re-display the QR (invite panel, printed code sheets) long after the
  * invite was created, so the secret is additionally stored encrypted in
  * `invite.secret_enc`: AES-256-GCM, random 96-bit IV, key from a server secret
  * that is not in the database (#lib/server/sealed.ts). A database dump alone
@@ -83,6 +85,28 @@ export async function activeInvites(competitionId: string, { lead = false }: { l
 		if (!out.has(k)) out.set(k, r);
 	}
 	return out;
+}
+
+/**
+ * The printed code sheets: the volunteers' codes, or with `lead` the station leads'. `?s=` in the address:
+ * only that station's. `missing`: stations without a code, or whose code can no longer be shown.
+ */
+export async function codeSheets(
+	comp: { id: string; patrolCodeKey: string },
+	stations: { id: string; code: string; name: string }[],
+	url: URL,
+	{ lead = false }: { lead?: boolean } = {}
+) {
+	const invites = await activeInvites(comp.id, { lead });
+	const only = url.searchParams.get('s');
+	const wanted = only ? stations.filter((s) => s.id === only) : stations;
+	const sheets: { id: string; code: string; name: string; qr: string }[] = [];
+	for (const s of wanted) {
+		const inv = invites.get(s.id);
+		const secret = inv && (await decryptSecret(comp.patrolCodeKey, inv.secretEnc));
+		if (secret) sheets.push({ id: s.id, code: s.code, name: s.name, qr: await qrSvg(inviteUrl(publicOrigin(url), secret), { margin: 0 }) });
+	}
+	return { sheets, missing: only ? 0 : wanted.length - sheets.length };
 }
 
 /** Creates leads' codes for the stations that have none, or whose code can no longer be shown. */

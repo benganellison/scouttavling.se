@@ -4,10 +4,11 @@
 |---|---|---|
 | `poang-pa-kontroll.gif` | Score entry on a phone (~5 s loop, 300 px wide) | Committed here |
 | `startsida-dator.png`, `startsida-mobil.png` | The home page with the gokapp credit: desktop (1280 px viewport, cropped to 1000×610) and phone (390 px at 2×) | Committed here. Re-take after changes to the home page: Playwright against the dev server, `page.screenshot({ clip })`, then `optipng -o2` |
-| `01-funktionar-offline.mp4` … `05-tavlingssida-varumarke.mp4` | Captioned demo clips (27–84 s, ≤ 559 KB each), each opening with a 1.5 s title card | **Not in git.** Uploaded as GitHub user-attachments (2026-10-26, Scouterna profile, demo organiser Bengt) and linked from the root README |
+| `01-funktionar-offline.mp4` … `05-tavlingssida-varumarke.mp4` | Captioned demo clips (27–84 s, ≤ 559 KB each), each opening with a 1.5 s title card | **Not in git.** Uploaded as GitHub user-attachments (2026-10-26, Scouterna profile, demo organiser Bengt) and linked from the root README. 01 and 03 were recorded again 2027-01-01. |
 | `06-olika-rapporter.mp4` … `08-rollen-och-larmet.mp4` | Conflicts and station leads, same style | **Not in git.** Uploaded the same way (2026-12-30) and linked from `docs/FEATURES.md` |
 | `09-patrulledare.mp4` | The patrol leader, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
 | `10-ta-bort-och-aterstall.mp4` | Removing and restoring a patrol, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
+| `11-skyltar-och-koder.mp4` | Station signs and code sheets, same style | **Not in git.** Uploaded the same way (2027-01-01) and linked from `docs/FEATURES.md` |
 | `features/*.png` | Pictures in `docs/FEATURES.md`: the top of screenshots from the e2e suites (`apps/web/e2e/screenshots/`), 390 px wide for phones and 1100 px for desktop, 128 colours | Committed here |
 
 All data shown is invented (seed data and UAT fixtures).
@@ -34,7 +35,7 @@ The README clips come from a dedicated **demo** spec, not the UAT. It runs at hu
    - each recording is trimmed to its first painted frame (`e2e/demo-results/ready.json`), so there is no blank start. One clip can be re-recorded alone with `--grep 05`; the JSON files are merged;
    - **size guard:** each clip is re-encoded with stronger compression until it is no larger than its byte budget in `scripts/demo-cut.ts` (the sizes of the clips currently in the README), so the videos never grow. Raise a budget deliberately if a clip really needs it.
 
-   Clip 6 shows two phones side by side, and clips 7, 9 and 10 HQ and a phone. `ONLY=06,07 node scripts/demo-cut.ts` cuts only those clips.
+   Clip 6 shows two phones side by side, and clips 7, 9 and 10 HQ and a phone. Clip 11 plays the organiser's screen and then the phone, like clip 5. `ONLY=06,07 node scripts/demo-cut.ts` cuts only those clips.
 
    To change what is shown or said, edit the `say(…)` captions and steps in `e2e/demo.e2e.ts`. Each caption stays up for ≈ 1.2 s + 55 ms per character.
 

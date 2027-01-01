@@ -173,6 +173,7 @@ test('import, distribute, invite and print', async ({ page }) => {
 		[`/admin/gokopen-2027/distribution`, 'distribution-open'],
 		[`/admin/${SLUG}/print`, 'print'],
 		[`/admin/${SLUG}/print/signs`, 'signs'],
+		[`/admin/${SLUG}/print/volunteers`, 'volunteer-codes'],
 		[`/admin/gokopen-2027/print/protocol`, 'protocol'],
 		[`/admin/gokopen-2027/print/scorecards?names=1`, 'scorecards-open'],
 		[`/admin/${SLUG}/print/startlists`, 'startlists'],

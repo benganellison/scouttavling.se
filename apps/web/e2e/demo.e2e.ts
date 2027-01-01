@@ -121,7 +121,7 @@ async function tap(page: Page, locator: ReturnType<Page['getByRole']>, after = 9
 async function join(p: Page, secret: string, name: string) {
 	await p.goto(`/j/${secret}`);
 	await shown(p);
-	await say(p, 'Funktionären skannar QR-koden på kontrollskylten. Inget konto, inget lösenord.');
+	await say(p, 'Funktionären skannar kontrollens QR-kod. Inget konto, inget lösenord.');
 	await p.getByLabel('Vad heter du?').pressSequentially(name, { delay: 140 });
 	await pause(p, 700);
 	await tap(p, p.getByRole('button', { name: 'Öppna min kontroll' }), 600);
@@ -794,4 +794,63 @@ test('10 ta bort och återställ', async ({ browser }) => {
 	await hush(ph);
 	await pause(hq, 900);
 	await sql`update app_user set name = ${me.name} where id = ${me.id}`;
+});
+
+// ---------- station signs and code sheets ----------
+
+test('11 skyltar och koder', async ({ browser }) => {
+	await noConflicts([128, 136]);
+	const { page: hq } = await actor(browser, 'demo-11-hq', DESK5);
+	const card = (name: string) => hq.getByRole('listitem').filter({ has: hq.getByRole('heading', { name, exact: true }) });
+	const see = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+	const sign = hq.getByRole('region', { name: new RegExp(`^Skylt K\\d+ ${CONFLICT_STATION}$`) });
+	const sheet = hq.getByRole('region', { name: new RegExp(`^Kod för funktionärer K\\d+ ${CONFLICT_STATION}$`) });
+
+	await loginHq(hq, 'print');
+	await shown(hq);
+	await expect(card('Kontrollskyltar')).toContainText('att sätta upp på kontrollen');
+	await expect(card('Koder för funktionärer')).toContainText('Ett eget papper per kontroll');
+	await say(hq, 'Skyltarna och koderna för funktionärer skrivs ut var för sig.');
+	await tap(hq, hq.getByRole('link', { name: 'Öppna kontrollskyltar' }), 900);
+	await see(sign);
+	await expect(sign.locator('.code')).toHaveText(/^K\d+$/);
+	await expect(sign.locator('.qr')).toHaveCount(0);
+	await say(hq, 'Skylten sätts upp på kontrollen: nummer och namn, stort och tydligt.', 600);
+	await tap(hq, hq.getByRole('link', { name: '← Utskrifter' }), 700);
+	await tap(hq, hq.getByRole('link', { name: 'Öppna koderna för funktionärer' }), 900);
+	await expect(hq.getByText(/kontroller har ingen kod för funktionärer/)).toBeVisible();
+	await say(hq, 'Koderna finns på egna papper. De som saknas skapas med ett tryck.');
+	await tap(hq, hq.getByRole('button', { name: /^Skapa koder för/ }), 900);
+	await see(sheet);
+	await expect(sheet).toContainText('Sätt inte upp på kontrollen');
+	await expect(sheet.locator('.qr svg')).toBeVisible();
+	await say(hq, 'Papperet ges till dem som ska bemanna kontrollen, och ska inte sättas upp.', 600);
+	await tap(hq, hq.getByRole('link', { name: '← Utskrifter' }), 700);
+	const old = hq.getByTestId('old-signs');
+	await old.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	await expect(old).toContainText('Då slutar den gamla koden fungera');
+	await say(hq, 'Finns det redan utskrivna skyltar med kod? Sidan berättar hur man byter dem.', 1000);
+	await hush(hq);
+	await pause(hq, 600);
+
+	// The code on the sheet is the link on the invites page (checked by the ordinary tests).
+	const [st] = await sql`select id from station where competition_id = ${await compId()} and name = ${CONFLICT_STATION}`;
+	await hq.context().close();
+	const other = await (await browser.newContext({ baseURL: BASE, locale: 'sv-SE' })).newPage();
+	await loginHq(other, `invites?s=${st.id}`);
+	const link = await other.locator('#invlink').inputValue();
+	await other.context().close();
+	const { page: ph } = await actor(browser, 'demo-11-phone', PHONE, true);
+	await ph.goto(link);
+	await expect(ph.getByText(CONFLICT_STATION).first()).toBeVisible();
+	await shown(ph);
+	await say(ph, 'Anna är funktionär och skannar koden på sitt papper.');
+	await ph.getByLabel('Vad heter du?').pressSequentially('Anna', { delay: 140 });
+	await pause(ph, 500);
+	await tap(ph, ph.getByRole('button', { name: 'Öppna min kontroll' }), 600);
+	await expect(ph.getByRole('heading', { name: new RegExp(`· ${CONFLICT_STATION}$`) })).toBeVisible({ timeout: 20_000 });
+	await expect(ph.getByTestId('sync-pill')).toContainText('Synkad', { timeout: 20_000 });
+	await say(ph, 'Rätt kontroll öppnas direkt, utan konto.', 800);
+	await hush(ph);
+	await pause(ph, 600);
 });

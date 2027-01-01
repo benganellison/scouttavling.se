@@ -51,7 +51,8 @@ const clips = [
 	{ out: '08-rollen-och-larmet.mp4', budget: 700_000 },
 	// Longer than the others: registration, manage link and import in one story.
 	{ out: '09-patrulledare.mp4', budget: 1_250_000 },
-	{ out: '10-ta-bort-och-aterstall.mp4', budget: 1_250_000 }
+	{ out: '10-ta-bort-och-aterstall.mp4', budget: 1_250_000 },
+	{ out: '11-skyltar-och-koder.mp4', budget: 700_000 }
 ];
 const ONLY = process.env.ONLY?.split(',');
 const wanted = (n: number) => !ONLY || ONLY.includes(clips[n - 1].out.slice(0, 2));
@@ -67,7 +68,8 @@ const titles = [
 	['Kontrollansvarig avgör', 'Konflikten löses på plats, och ledningen ser det'],
 	['Rollen och larmet', 'Ledningen larmas bara när det behövs'],
 	['Patrulledaren', 'Väljs bland scouterna, och kan vara kontaktperson'],
-	['Ta bort och återställ', 'Ett misstag går att rätta, och poängen finns kvar']
+	['Ta bort och återställ', 'Ett misstag går att rätta, och poängen finns kvar'],
+	['Skyltar och koder', 'Skylten sätts upp, och koden ges till funktionärerna']
 ];
 const CARD_SECONDS = 1.5;
 
@@ -120,7 +122,8 @@ const sizes: [number, number][] = [
 	[1350 + 390, PHONE_H],
 	[1280, 810],
 	[1350 + 390, PHONE_H],
-	[1350 + 390, PHONE_H]
+	[1350 + 390, PHONE_H],
+	[1280, 810]
 ];
 {
 	const browser = await chromium.launch();
@@ -280,22 +283,36 @@ for (const [name, clip] of [
 	encode([rawVideo(name)], `[0:v]${f}[body]`, clip.out, clip.budget);
 }
 
-// 5: event branding. Desktop (settings + public page), phone (public pages), desktop (scorecards),
-// each on the same 1280×810 canvas with captions below, played one after the other.
-if (wanted(5)) {
-	const band = 90;
-	const caps = (name: string) => captionFilters(name, { y0: 720, band, size: 26, maxChars: 80 });
-	const desk = (name: string) =>
-		[trim(name), `fps=15`, `scale=1152:720`, `pad=1280:${720 + band}:64:0:color=${BG}`, ...caps(name), 'setsar=1', 'format=yuv420p'].join(',');
-	const phone = (name: string) =>
-		[trim(name), `fps=15`, `scale=-2:720`, `pad=1280:${720 + band}:(ow-iw)/2:0:color=${BG}`, ...caps(name), 'setsar=1', 'format=yuv420p'].join(',');
+// 5: event branding. Desktop (settings + public page), phone (public pages), desktop (scorecards).
+// 11: station signs. Desktop (printing), phone (joining).
+// Each on the same 1280×810 canvas with captions below, played one after the other.
+const band = 90;
+const canvas = (name: string, scale: string, x: string) =>
+	[
+		trim(name),
+		`fps=15`,
+		`scale=${scale}`,
+		`pad=1280:${720 + band}:${x}:0:color=${BG}`,
+		...captionFilters(name, { y0: 720, band, size: 26, maxChars: 80 }),
+		'setsar=1',
+		'format=yuv420p'
+	].join(',');
+const desk = (name: string) => canvas(name, '1152:720', '64');
+const phone = (name: string) => canvas(name, '-2:720', '(ow-iw)/2');
+if (wanted(5))
 	encode(
 		[rawVideo('demo-05-utseende'), rawVideo('demo-05-telefon'), rawVideo('demo-05-utskrift')],
 		`[0:v]${desk('demo-05-utseende')}[a];[1:v]${phone('demo-05-telefon')}[b];[2:v]${desk('demo-05-utskrift')}[c];[a][b][c]concat=n=3:v=1:a=0[body]`,
 		clips[4].out,
 		clips[4].budget
 	);
-}
+if (wanted(11))
+	encode(
+		[rawVideo('demo-11-hq'), rawVideo('demo-11-phone')],
+		`[0:v]${desk('demo-11-hq')}[a];[1:v]${phone('demo-11-phone')}[b];[a][b]concat=n=2:v=1:a=0[body]`,
+		clips[10].out,
+		clips[10].budget
+	);
 
 // 6: two phones side by side, each with its own caption band
 if (wanted(6)) {

@@ -297,9 +297,9 @@ Implementation:
 | A4 reserve protocol per station (circle numbers, QR to photo upload) | A4 portrait | HTML print; QR links to `/upload/{stationToken}` |
 | Patrol scorecards (custom paper codes per day, optional names) | A4 / A5, N per sheet | HTML print, per-day code columns from station grouping |
 | QR stickers | Configurable label grid (mm, cols/rows, margins) | HTML print; settings per organisation (server), not just localStorage |
-| Station signs (control flag + number + name) | A4 landscape | HTML print |
-| Volunteer invite QR sheets | A4, one per station | HTML print. Tokens are minted at print time, and the sheet is marked "Hemlig – ger åtkomst" |
-| Station leads' QR sheets | A4, one per station | HTML print, a page of its own (`/print/leads`) marked "Kontrollansvarig – sätt inte upp på kontrollen". Never on the station signs |
+| Station signs (number + name) | A4 portrait, one per station | HTML print (`/print/signs`), to put up at the station |
+| Volunteer invite QR sheets | A4, one per station | HTML print, a page of its own (`/print/volunteers`) marked "Funktionär – sätt inte upp på kontrollen". Codes that are missing can be created there |
+| Station leads' QR sheets | A4, one per station | HTML print, a page of its own (`/print/leads`) marked "Kontrollansvarig – sätt inte upp på kontrollen" |
 | Start lists / distribution | A4 | HTML print |
 | Results / diplomas archive | PDF | Browser "Save as PDF" in v1. Later, optionally, the separate `pdf-renderer` container renders the same print route with headless Chromium for email (02 §8). |
 
