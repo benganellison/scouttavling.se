@@ -32,6 +32,7 @@ describe.skipIf(!ok)('writers of the organisers’ pages (database)', async () =
 	const invites = await import('../../routes/admin/[slug]/invites/+page.server.ts');
 	const stations = await import('../../routes/admin/[slug]/stations/+page.server.ts');
 	const volunteerCodes = await import('../../routes/admin/[slug]/print/volunteers/+page.server.ts');
+	const adminPage = await import('../../routes/site-admin/c/[slug]/+page.server.ts');
 	const leadCodes = await import('../../routes/admin/[slug]/print/leads/+page.server.ts');
 
 	const picture = () => new File([Buffer.from(encodePng(64, 64, () => [0, 54, 96, 255]))], 'bild.png', { type: 'image/png' });
@@ -74,6 +75,17 @@ describe.skipIf(!ok)('writers of the organisers’ pages (database)', async () =
 			'a message': { act: page(messages.actions.send, (w) => ({ title: w.mark, body: `Ring ${w.mark}`, audience: 'all' })) },
 			'settings: the basics': {
 				act: page(settings.actions.basics, (w) => ({ name: 'Skrivtest', location: 'Skogen', hqPhone: w.mark, owner: 'kar:1', publicResults: 'on' }))
+			},
+			'the owning organisation, by a site admin': {
+				act: async (w, beforeForm) => {
+					await db
+						.update(schema.appUser)
+						.set({ groups: [{ groupNo: '2', name: 'Annan påhittad kår' }] })
+						.where(eq(schema.appUser.id, w.owner));
+					return adminPage.actions.owningOrganisation(
+						pageEvent({ slug: w.comp.slug, userId: w.other, siteAdmin: true, form: { owner: 'kar:2', reason: 'Ägaren har bett om det' }, beforeForm })
+					);
+				}
 			},
 			'settings: registration': {
 				act: page(settings.actions.registration, (w) => ({ registrationOpen: 'on', infoText: `Ring ${w.mark}`, confirmationText: `Hälsar ${w.mark}` })),

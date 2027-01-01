@@ -45,7 +45,7 @@ A person with full rights to a competition or series, including removing persona
 _Avoid_: Tävlingsledare
 
 **Organiser** (*arrangör*):
-A person who may set up and run a competition but not change its owners or remove personal data.
+A person who may set up and run a competition but not change its owners or its owning organisation, or remove personal data.
 
 **Representative** (*företrädare*):
 A person who may choose an organisation outside Scoutnet as owning organisation. Known by member number, also before they have logged in. It gives no role in the organisation's competitions.

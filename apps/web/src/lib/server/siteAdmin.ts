@@ -32,7 +32,7 @@ export function adminActor(user: SessionUser, reason: string): Actor {
 
 export class SiteAdminError extends Error {}
 
-function needReason(reason: string) {
+export function needReason(reason: string) {
 	const e = reasonError(reason);
 	if (e) throw new SiteAdminError(e);
 }

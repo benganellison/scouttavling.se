@@ -9,6 +9,7 @@
 	import { parseHex, trackColors } from '#lib/brand/colors.ts';
 	import MembersPanel from '#lib/ui/admin/MembersPanel.svelte';
 	import AuditList from '#lib/ui/admin/AuditList.svelte';
+	import { listed } from '#lib/words.ts';
 
 	let { data, form } = $props();
 
@@ -26,6 +27,8 @@
 	const eR = $derived(errs('registration'));
 	const canEdit = $derived(data.roles.includes('owner') || data.roles.includes('organiser'));
 	const eA = $derived(errs('appearance'));
+	const isOwner = $derived(data.roles.includes('owner'));
+	const ownersToAsk = $derived(listed(data.members.filter((m) => m.role === 'owner' && !m.suspended).map((m) => m.name)));
 
 	/** What "Standard" would give each class (its own colour ignored, the others kept). */
 	const trackDefault = (id: string) =>
@@ -83,10 +86,36 @@
 				{#if eB.hqPhone}<span class="error-text" id="err-hqPhone">{eB.hqPhone}</span>{/if}
 			</div>
 			<div class="field wide">
-				<label for="owner">Arrangerande organisation</label>
-				<select id="owner" name="owner" value={data.owner} aria-invalid={eB.owner ? 'true' : undefined} aria-describedby={eB.owner ? 'err-owner' : undefined}>
-					{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
-				</select>
+				{#if isOwner && data.owners.length}
+					<label for="owner">Arrangerande organisation</label>
+					<select
+						id="owner"
+						name="owner"
+						value={data.owner}
+						aria-invalid={eB.owner ? 'true' : undefined}
+						aria-describedby={eB.owner ? 'help-owner err-owner' : 'help-owner'}
+					>
+						{#if !data.owner}<option value="">Välj organisation</option>{/if}
+						{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
+					</select>
+					<span class="muted small" id="help-owner">
+						Den ansvarar för deltagarnas personuppgifter. Bara ägare kan byta den, och bytet syns i händelseloggen.
+					</span>
+				{:else}
+					<div data-testid="owning-organisation">
+						<span class="label">Arrangerande organisation</span>
+						<p class="fixed">{data.ownerName ?? 'Ingen vald'}</p>
+						<p class="muted small fixed">
+							{#if isOwner}
+								Du har ingen organisation att välja. Ditt konto är inte kopplat till någon kår i Scoutnet, och du företräder ingen organisation utanför
+								Scoutnet.
+							{:else}
+								Den ansvarar för deltagarnas personuppgifter, och bara ägare kan byta den. Är den fel?
+								{ownersToAsk ? `Fråga ${ownersToAsk}.` : 'Fråga en plattformsadmin.'}
+							{/if}
+						</p>
+					</div>
+				{/if}
 				{#if eB.owner}<span class="error-text" id="err-owner">{eB.owner}</span>{/if}
 			</div>
 		</div>
@@ -364,7 +393,7 @@
 		meId={data.user.id}
 		power={data.roles.includes('owner') ? 'owner' : canEdit ? 'organiser' : null}
 		{form}
-		lead="Ägare kan ändra allt, även vilka som är ägare. Arrangörer kan ändra allt utom ägarna. Tävlingen har alltid minst en ägare. Alla loggar in med ScoutID."
+		lead="Ägare kan ändra allt, även vilka som är ägare. Arrangörer kan ändra allt utom ägarna och den arrangerande organisationen. Tävlingen har alltid minst en ägare. Alla loggar in med ScoutID."
 	/>
 </section>
 
@@ -372,8 +401,8 @@
 	<section class="card sec" id="logg" aria-labelledby="h-audit">
 		<h2 id="h-audit">Händelselogg</h2>
 		<p class="muted lead">
-			Ändringar av ägare, arrangörer och kontrollansvariga, borttagning av personuppgifter och allt plattformsadministratören gör med tävlingen. Loggen kan inte
-			ändras.
+			Ändringar av ägare, arrangörer, kontrollansvariga och arrangerande organisation, borttagning av personuppgifter och allt plattformsadministratören gör med
+			tävlingen. Loggen kan inte ändras.
 		</p>
 		{#if data.notices.length}
 			<div class="notices" data-testid="access-notices">
@@ -400,6 +429,10 @@
 	/* Room for the name of an organisation. */
 	.wide {
 		grid-column: 1 / -1;
+	}
+	.fixed {
+		margin: 0;
+		overflow-wrap: anywhere;
 	}
 	.head {
 		display: flex;
