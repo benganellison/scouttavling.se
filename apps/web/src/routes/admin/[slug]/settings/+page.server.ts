@@ -2,7 +2,7 @@ import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { inCompetition, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import { inCompetition, inTime, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { ASSET_KINDS, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { parseHex } from '#lib/brand/colors.ts';
@@ -13,6 +13,7 @@ import { memberAction, type MemberAction } from '#lib/server/memberActions.ts';
 import { listAudit } from '#lib/server/audit.ts';
 import { accessNotices } from '#lib/server/siteAdmin.ts';
 import { tracksOf } from '#lib/server/queries.ts';
+import { CHOOSE_OWNER, chooseOwner, ownerChoices, ownerKey } from '#lib/server/owningOrganisation.ts';
 import * as v from 'valibot';
 import { checkbox, checkField, formInput, isoDate, optionalInt, optionalIsoDate, parseForm, requiredText, text } from '#lib/server/forms.ts';
 
@@ -22,7 +23,6 @@ const BasicsSchema = v.object({
 	name: requiredText(2, 80, 'Namnet ska vara 2–80 tecken.'),
 	location: text(120),
 	hqPhone: text(30, 'Telefonnumret är för långt.'),
-	owner: text(20),
 	date: text(10),
 	styleEnabled: checkbox,
 	publicResults: checkbox,
@@ -99,8 +99,9 @@ const daysOf = (c: HeldCompetition) => c.tx.select().from(schema.day).where(eq(s
 export async function load(event) {
 	const { comp, user, roles } = await requireCompetition(event, event.params.slug);
 	const isOwner = roles.includes('owner');
-	const [members, trackUse, dayUse, audit, notices] = await Promise.all([
+	const [members, owners, trackUse, dayUse, audit, notices] = await Promise.all([
 		listMembers({ kind: 'competition', id: comp.id }),
+		ownerChoices(db, user.id, comp),
 		db
 			.select({ trackId: schema.patrol.trackId, n: sql<number>`count(*)::int` })
 			.from(schema.patrol)
@@ -118,7 +119,8 @@ export async function load(event) {
 	return {
 		audit,
 		notices,
-		groups: user.groups,
+		owners,
+		owner: ownerKey(comp),
 		members,
 		trackPatrols: Object.fromEntries(trackUse.filter((t) => t.trackId).map((t) => [t.trackId!, t.n])) as Record<string, number>,
 		dayStations: Object.fromEntries(dayUse.filter((d) => d.dayId).map((d) => [d.dayId!, d.n])) as Record<string, number>
@@ -131,28 +133,23 @@ export const actions = {
 		const input = formInput(await event.request.formData());
 		const r = parseForm(BasicsSchema, input);
 		const errors: Errors = r.ok ? {} : r.errors;
-		const d = r.ok ? r.data : null;
-		// Checked even when another field is wrong, so every error shows at once.
-		const ownerNo = String(input.owner ?? '').trim();
 		if (!comp.multiDay) {
 			const bad = checkField(isoDate(), input.date);
 			if (bad) errors.date = bad;
 		}
-		// The current owner stays selectable even if the user is not a member of it.
-		const group =
-			user.groups.find((g) => g.groupNo === ownerNo) ??
-			(ownerNo === comp.ownerGroupNo ? { groupNo: comp.ownerGroupNo, name: comp.ownerGroupName ?? '' } : null);
-		if (!group) errors.owner = 'Välj en kår eller ett distrikt du tillhör.';
-		if (!d || Object.keys(errors).length) return fail(400, { section: 'basics', errors });
 		return saveSection(comp.id, 'basics', async (c) => {
+			// Checked even when another field is wrong, so every error shows at once.
+			const owner = await inTime(chooseOwner(c.tx, user.id, String(input.owner ?? '').trim(), c.comp));
+			if (!owner) errors.owner = CHOOSE_OWNER;
+			if (!r.ok || !owner || Object.keys(errors).length) return errors;
+			const d = r.data;
 			await c.tx
 				.update(schema.competition)
 				.set({
 					name: d.name,
 					location: d.location || null,
 					hqPhone: d.hqPhone || null,
-					ownerGroupNo: group!.groupNo,
-					ownerGroupName: group!.name,
+					...owner,
 					styleEnabled: d.styleEnabled,
 					publicResults: d.publicResults,
 					stationResultsLive: d.stationResultsLive,

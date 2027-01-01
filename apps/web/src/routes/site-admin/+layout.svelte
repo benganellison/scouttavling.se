@@ -11,6 +11,7 @@
 	<nav class="tabs" aria-label="Plattformsadmin">
 		<span class="kicker">Plattformsadmin</span>
 		<a href="/site-admin" aria-current={here('/site-admin') ? 'page' : undefined}>Sök</a>
+		<a href="/site-admin/o" aria-current={here('/site-admin/o') ? 'page' : undefined}>Organisationer</a>
 		<a href="/site-admin/audit" aria-current={here('/site-admin/audit') ? 'page' : undefined}>Händelselogg</a>
 		<a href="/admin">Mina tävlingar</a>
 	</nav>

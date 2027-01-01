@@ -5,7 +5,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test';
 export const launchOptions = process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {};
 
 /** Signs in through the dev login (DEV_LOGIN=1) and waits for the admin area. */
-export async function login(page: Page, who: 'Bengt' | 'Anna' = 'Bengt') {
+export async function login(page: Page, who: 'Bengt' | 'Anna' | 'Kim' = 'Bengt') {
 	await page.goto('/login');
 	await page.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
 	await page.waitForURL(/\/admin/);

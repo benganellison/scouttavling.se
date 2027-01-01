@@ -249,6 +249,15 @@ That version also loses the patrol leader when it saves a patrol's members. When
 
 The older version deletes a patrol at once when somebody removes it, and doesn't know which numbers are retired, so it may give one to a new patrol. What is left as removed in spite of this is hidden again when the newer version is back, together with what was done to it meanwhile.
 
+**Back to a version without organisations outside Scoutnet** (before `0007_owning_organisation_kind`): nothing has to be done in the database, before or after. That version still shows the name of such an organisation as arranger, but knows nothing about kinds or representatives:
+
+- Nobody can choose the organisation for a new competition.
+- The audit log shows that an organisation was added as `organisation.add`, without its name.
+- **"Grundinfo" in the settings of its competitions can't be saved** without choosing one of the person's own kårer, which makes that kår responsible for the personal data. Tell the organisers to wait with it.
+- A competition that is given a kår there keeps the kind `organisation`, and a copy of one that the organisation owns, such as next year's, gets no kind.
+
+When the newer version is back it reads both of these right, since only an organisation has a UUID as its number (`kindOf` in `owningOrganisation.ts`). The kind is corrected the next time "Grundinfo" is saved. Until then, don't trust `owner_group_kind` alone in a query of your own.
+
 **Option B: restore the pre-migrate dump.** Only when the migration damaged data. **Everything written after the dump is lost**, so use this before an event starts, or reconcile with paper protocols afterwards.
 
 ```sh

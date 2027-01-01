@@ -20,11 +20,6 @@
 		() =>
 		async ({ update }: { update: (o?: { reset?: boolean }) => Promise<void> }) =>
 			update({ reset: false });
-	const ownerOptions = $derived(
-		data.groups.some((g) => g.groupNo === c.ownerGroupNo) || !c.ownerGroupNo
-			? data.groups
-			: [{ groupNo: c.ownerGroupNo, name: c.ownerGroupName ?? c.ownerGroupNo }, ...data.groups]
-	);
 	const eB = $derived(errs('basics'));
 	const eD = $derived(errs('days'));
 	const eT = $derived(errs('tracks'));
@@ -87,16 +82,10 @@
 				/>
 				{#if eB.hqPhone}<span class="error-text" id="err-hqPhone">{eB.hqPhone}</span>{/if}
 			</div>
-			<div class="field">
-				<label for="owner">Arrangör</label>
-				<select
-					id="owner"
-					name="owner"
-					value={c.ownerGroupNo ?? ''}
-					aria-invalid={eB.owner ? 'true' : undefined}
-					aria-describedby={eB.owner ? 'err-owner' : undefined}
-				>
-					{#each ownerOptions as g (g.groupNo)}<option value={g.groupNo}>{g.name}</option>{/each}
+			<div class="field wide">
+				<label for="owner">Arrangerande organisation</label>
+				<select id="owner" name="owner" value={data.owner} aria-invalid={eB.owner ? 'true' : undefined} aria-describedby={eB.owner ? 'err-owner' : undefined}>
+					{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
 				</select>
 				{#if eB.owner}<span class="error-text" id="err-owner">{eB.owner}</span>{/if}
 			</div>
@@ -408,6 +397,10 @@
 {/if}
 
 <style>
+	/* Room for the name of an organisation. */
+	.wide {
+		grid-column: 1 / -1;
+	}
 	.head {
 		display: flex;
 		align-items: baseline;

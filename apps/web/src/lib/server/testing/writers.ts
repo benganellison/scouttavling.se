@@ -52,6 +52,7 @@ export async function newWorld(): Promise<World> {
 			status: 'live',
 			registrationOpen: true,
 			patrolCodeKey: 'k',
+			ownerGroupKind: 'kar',
 			ownerGroupNo: '1',
 			ownerGroupName: 'Påhittade kåren'
 		})

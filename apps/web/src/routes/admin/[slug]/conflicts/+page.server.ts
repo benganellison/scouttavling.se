@@ -7,6 +7,7 @@ import { decideConflict, decideParked, listConflicts, listParked, type Choice, t
 import { loadStations } from '#lib/server/queries.ts';
 import { formatTime } from '#lib/time.ts';
 import { conflictWaitState, liveKey, nextCheck } from '#lib/live.ts';
+import { UUID } from '#lib/uuid.ts';
 
 export async function load(event) {
 	const { comp } = await requireCompetition(event, event.params.slug);
@@ -69,7 +70,6 @@ const save = (compId: string, decision: (c: HeldCompetition) => Promise<DecideRe
 		},
 		(message) => fail(409, { message })
 	);
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 async function decide(event: Event, choiceOf: (get: (k: string) => string) => Choice) {
 	const f = await read(event);

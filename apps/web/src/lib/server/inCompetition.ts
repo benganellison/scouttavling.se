@@ -8,8 +8,8 @@
  *         recordChange(c, 'station', id);
  *     }, { lock: 'edit' });
  *
- * Lock order: the competition, its patrols in id order (`lockPatrols`), their members and other rows, and last
- * the change counter, which the entry takes itself when it writes what `recordChange` noted. A function that is
+ * Lock order: the competition, the organisation that is chosen as its owner (owningOrganisation.ts), its patrols in
+ * id order (`lockPatrols`), their members and other rows, and last the change counter, which the entry takes itself when it writes what `recordChange` noted. A function that is
  * called with a handle passes it on, and never opens a second entry: that would wait for the first one.
  */
 import { error, isHttpError } from '@sveltejs/kit';
@@ -121,8 +121,8 @@ async function transaction<T>(fn: (tx: Tx, held: Held<Lock>[]) => Promise<T>): P
 /** The competitions of each transaction that is running. */
 const opened = new WeakMap<Tx, Held<Lock>[]>();
 
-/** Runs a query that takes the lock. Answers 503 (`BUSY`) when PostgreSQL gives up waiting for it. */
-async function inTime<T>(locking: PromiseLike<T>): Promise<T> {
+/** Runs something that waits for a lock, here or in a writer. Answers 503 (`BUSY`) when PostgreSQL gives up waiting for it. */
+export async function inTime<T>(locking: PromiseLike<T>): Promise<T> {
 	try {
 		return await locking;
 	} catch (e) {

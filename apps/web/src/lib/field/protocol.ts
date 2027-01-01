@@ -9,6 +9,7 @@
 import { PATROL_STATUSES, type DecidedBy, type PatrolStatusValue, type ScoreItemDef, type ScoreValue } from '@scouttavling/domain';
 import type { Branding } from '#lib/brand/branding.ts';
 import * as v from 'valibot';
+import { UUID } from '#lib/uuid.ts';
 
 export const CMD_TYP = 'st-cmd+jwt';
 export const LEAD_TYP = 'st-lead+jwt';
@@ -19,7 +20,7 @@ export const NOTE_MAX = 500;
 
 export type PatrolStatus = PatrolStatusValue;
 
-const uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i));
+const uuid = v.pipe(v.string(), v.regex(UUID));
 const int = v.pipe(v.number(), v.integer());
 
 const SetScore = v.object({

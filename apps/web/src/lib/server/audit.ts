@@ -47,6 +47,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'competition.anonymise': 'Tog bort personuppgifter',
 	'competition.export_personal_data': 'Exporterade personuppgifter',
 	'competition.import_gokapp': 'Importerade år från gokapp',
+	'organisation.add': 'Lade till en organisation med företrädare',
 	'user.suspend': 'Stängde av användaren',
 	'user.unsuspend': 'Öppnade användaren igen',
 	'access.grant': 'Tog tillfällig åtkomst',
@@ -84,6 +85,7 @@ export interface AuditFilter {
 	seriesId?: string;
 	/** Rows about a competition or the series it belongs to. */
 	competitionOrSeries?: { competitionId: string; seriesId: string | null };
+	organisationId?: string;
 	actorUserId?: string;
 	action?: string;
 	/** Site-admin/cli rows only. */
@@ -104,9 +106,10 @@ export interface AuditRow {
 	targetName: string | null;
 	competition: { slug: string; name: string } | null;
 	series: { slug: string; name: string } | null;
+	organisation: { id: string; name: string } | null;
 	reason: string | null;
 	details: Record<string, unknown>;
-	/** details.userId / role, or details.deviceId (a volunteer's phone), resolved to a name. */
+	/** details.userId / role, details.representativeId or details.deviceId (a volunteer's phone), resolved to a name. */
 	subjectName: string | null;
 	/** details.replaced (the previous owner in owner.replace), resolved to a name. */
 	replacedName: string | null;
@@ -126,6 +129,7 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 				: eq(a.competitionId, c.competitionId)
 		);
 	}
+	if (f.organisationId) where.push(eq(a.targetType, 'organisation'), eq(a.targetId, f.organisationId));
 	if (f.actorUserId) where.push(eq(a.actorUserId, f.actorUserId));
 	if (f.action) where.push(f.action.endsWith('.') ? sql`${a.action} like ${f.action + '%'}` : eq(a.action, f.action));
 	if (f.siteAdminOnly) where.push(inArray(a.actorKind, ['site_admin', 'cli']));
@@ -142,15 +146,19 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 	const compIds = new Set<string>();
 	const seriesIds = new Set<string>();
 	const deviceIds = new Set<string>();
+	const organisationIds = new Set<string>();
+	const representativeIds = new Set<string>();
 	for (const r of rows) {
 		if (r.actorUserId) userIds.add(r.actorUserId);
 		if ((r.targetType === 'user' || r.targetType === 'site_admin') && r.targetId) userIds.add(r.targetId);
 		for (const k of ['userId', 'replaced']) if (typeof r.details?.[k] === 'string') userIds.add(r.details[k] as string);
 		if (typeof r.details?.deviceId === 'string') deviceIds.add(r.details.deviceId);
+		if (typeof r.details?.representativeId === 'string') representativeIds.add(r.details.representativeId);
+		if (r.targetType === 'organisation' && r.targetId) organisationIds.add(r.targetId);
 		if (r.competitionId) compIds.add(r.competitionId);
 		if (r.seriesId) seriesIds.add(r.seriesId);
 	}
-	const [users, comps, sers, devices] = await Promise.all([
+	const [users, comps, sers, devices, organisations, representatives] = await Promise.all([
 		userIds.size
 			? db
 					.select({ id: schema.appUser.id, name: schema.appUser.name })
@@ -174,22 +182,40 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 					.select({ id: schema.device.id, name: schema.device.displayName })
 					.from(schema.device)
 					.where(inArray(schema.device.id, [...deviceIds]))
+			: [],
+		organisationIds.size
+			? db
+					.select({ id: schema.organisation.id, name: schema.organisation.name })
+					.from(schema.organisation)
+					.where(inArray(schema.organisation.id, [...organisationIds]))
+			: [],
+		representativeIds.size
+			? db
+					.select({ id: schema.organisationRepresentative.id, name: schema.appUser.name })
+					.from(schema.organisationRepresentative)
+					.leftJoin(schema.appUser, eq(schema.appUser.memberNo, schema.organisationRepresentative.memberNo))
+					.where(inArray(schema.organisationRepresentative.id, [...representativeIds]))
 			: []
 	]);
 	const uName = new Map(users.map((u) => [u.id, u.name]));
 	const cMap = new Map(comps.map((c) => [c.id, c]));
 	const sMap = new Map(sers.map((s) => [s.id, s]));
 	const dName = new Map(devices.map((d) => [d.id, d.name]));
+	const oMap = new Map(organisations.map((o) => [o.id, o]));
+	const rName = new Map(representatives.map((r) => [r.id, r.name ?? 'någon som inte har loggat in']));
 	const gone = 'Borttagen användare';
 	return rows.map((r) => {
 		const comp = r.competitionId ? cMap.get(r.competitionId) : undefined;
 		const ser = r.seriesId ? sMap.get(r.seriesId) : undefined;
+		const org = r.targetType === 'organisation' && r.targetId ? oMap.get(r.targetId) : undefined;
 		const sub =
 			typeof r.details?.userId === 'string'
 				? (uName.get(r.details.userId as string) ?? gone)
-				: typeof r.details?.deviceId === 'string'
-					? (dName.get(r.details.deviceId) ?? 'Borttagen funktionär')
-					: null;
+				: typeof r.details?.representativeId === 'string'
+					? (rName.get(r.details.representativeId) ?? 'Borttagen företrädare')
+					: typeof r.details?.deviceId === 'string'
+						? (dName.get(r.details.deviceId) ?? 'Borttagen funktionär')
+						: null;
 		const actorName =
 			r.actorKind === 'cli'
 				? `Kommandoraden${typeof r.details?.by === 'string' ? ` (${r.details.by})` : ''}`
@@ -203,7 +229,9 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 					: null
 				: r.targetType === 'competition'
 					? (comp?.name ?? (r.competitionId ? 'Borttagen tävling' : null))
-					: (ser?.name ?? (r.seriesId ? 'Borttagen serie' : null));
+					: r.targetType === 'organisation'
+						? (org?.name ?? 'Borttagen organisation')
+						: (ser?.name ?? (r.seriesId ? 'Borttagen serie' : null));
 		return {
 			id: r.id,
 			at: r.at,
@@ -215,6 +243,7 @@ export async function listAudit(f: AuditFilter = {}): Promise<AuditRow[]> {
 			targetName,
 			competition: comp ? { slug: comp.slug, name: comp.name } : null,
 			series: ser ? { slug: ser.slug, name: ser.name } : null,
+			organisation: org ?? null,
 			reason: r.reason,
 			details: r.details ?? {},
 			subjectName: sub,

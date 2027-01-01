@@ -45,7 +45,6 @@ export interface SessionUser {
 	id: string;
 	memberNo: string;
 	name: string;
-	groups: { groupNo: string; name: string }[];
 	csrf: string;
 	/** Platform operator (site_admin row). Granted only from the command line. */
 	siteAdmin: boolean;
@@ -86,7 +85,7 @@ export async function readSession(cookies: Cookies, url: URL): Promise<SessionUs
 		.limit(1);
 	const row = rows[0];
 	if (!row) return null;
-	return { id: row.u.id, memberNo: row.u.memberNo, name: row.u.name, groups: row.u.groups, csrf: row.s.csrf, siteAdmin: !!row.admin };
+	return { id: row.u.id, memberNo: row.u.memberNo, name: row.u.name, csrf: row.s.csrf, siteAdmin: !!row.admin };
 }
 
 export async function destroySession(cookies: Cookies, url: URL) {

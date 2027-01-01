@@ -67,8 +67,8 @@
 		{
 			kind: 'organiser_logo',
 			part: 'organiserLogo',
-			title: 'Arrangörens logga',
-			help: 'Kårens eller distriktets logga. Visas i sidfoten bredvid Scouternas logga.'
+			title: 'Den arrangerande organisationens logga',
+			help: 'Visas i sidfoten bredvid Scouternas logga.'
 		},
 		{ kind: 'cover', part: 'cover', title: 'Omslagsbild', help: 'Stor bild överst på tävlingssidan. Ingen text läggs ovanpå bilden.' }
 	];

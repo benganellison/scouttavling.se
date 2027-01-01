@@ -33,8 +33,12 @@ The three states of a competition: being prepared, open to the public, and finis
 ### People and roles
 
 **Kår**:
-A local scout group. It owns competitions and is where patrols come from. The Swedish word is used in English text too.
+A local scout group. It can own competitions, and is where patrols come from. The Swedish word is used in English text too.
 _Avoid_: Troop (legacy name in the code; in Scoutnet a troop is an *avdelning*, a section of a kår), group
+
+**Owning organisation** (*arrangerande organisation*):
+The organisation a competition or series belongs to, shown as its arranger and responsible for the participants' personal data. It is a kår or district in Scoutnet, or an organisation outside it that a site admin has added.
+_Avoid_: Owner (that is a person), organiser (also a person)
 
 **Owner** (*ägare*):
 A person with full rights to a competition or series, including removing personal data. There is always at least one.
@@ -42,6 +46,10 @@ _Avoid_: Tävlingsledare
 
 **Organiser** (*arrangör*):
 A person who may set up and run a competition but not change its owners or remove personal data.
+
+**Representative** (*företrädare*):
+A person who may choose an organisation outside Scoutnet as owning organisation. Known by member number, also before they have logged in. It gives no role in the organisation's competitions.
+_Avoid_: Owner, organiser, contact
 
 **Competition management** (*tävlingsledningen*):
 The people running the competition on the day; who volunteers call.

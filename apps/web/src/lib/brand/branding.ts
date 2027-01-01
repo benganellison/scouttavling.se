@@ -10,7 +10,7 @@ export interface BrandImage {
 
 export interface Branding {
 	eventName: string;
-	/** The owning kår/district, shown as "Arrangeras av …". */
+	/** The owning organisation, shown as "Arrangeras av …". */
 	organiserName: string | null;
 	/** Effective accent (#rrggbb); Scoutblå when none is set. */
 	accent: string;

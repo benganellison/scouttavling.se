@@ -31,6 +31,7 @@ import {
 import * as schema from './db/schema.ts';
 import { isReservedSlug, slugify } from '../routing/slugs.ts';
 import { insertCompetition, slugTaken } from './competitions.ts';
+import { inheritedOwner } from './owningOrganisation.ts';
 
 /**
  * What the importer may read, per table: field → the column names it has had across gokapp
@@ -415,8 +416,7 @@ export async function writeImport(sqlClient: postgres.Sql, data: GokappData, opt
 			{
 				slug: p.slug,
 				name: p.name,
-				ownerGroupNo: series.ownerGroupNo,
-				ownerGroupName: series.ownerGroupName,
+				...inheritedOwner(series),
 				startDate: p.days[0],
 				endDate: p.days.at(-1)!,
 				multiDay: p.days.length > 1,

@@ -6,7 +6,7 @@ Status: built in v0.1 (2026-10-25). Decided with the product owner. Code: `apps/
 
 | Table / column | Meaning |
 |---|---|
-| `series` | One competition series, e.g. GökOpen (`slug` = `gokopen`). `name`, `owner_group_no/name`, `created_by`, `created_at`. Owns the shared **branding**: `accent_color`, `cover_fit`, images (`asset.series_id`) and the **class colour template** `class_colors` (class name → `#rrggbb`). |
+| `series` | One competition series, e.g. GökOpen (`slug` = `gokopen`). `name`, `owner_group_kind/no/name` (the [owning organisation](../../GLOSSARY.md#people-and-roles), 04 §2.4), `created_by`, `created_at`. Owns the shared **branding**: `accent_color`, `cover_fit`, images (`asset.series_id`) and the **class colour template** `class_colors` (class name → `#rrggbb`). |
 | `competition.series_id` | The series of this edition. Nullable: a competition made with "Ny tävling" → "Fristående tävling" is a one-off until someone creates its next year. |
 | `competition.edition_year` | 2027 for "GökOpen 2027". |
 | `competition.archive_public` | Listed under "Tidigare år" on the public series page (default true). |
@@ -121,6 +121,7 @@ No list of deleted names is kept, so a new registration or an old import file ca
 | `competition.created_by`, `series.created_by` | Kept (the owner). |
 | `series_member` | Kept: the series lives on with its owners and organisers. |
 | `retired_link` | Kept: hash → edition only. |
+| `organisation`, `organisation_representative` | Kept: they belong to no competition. Who represents an organisation outside Scoutnet, by member number, until that person is removed as representative. |
 | `audit_log`, `site_admin_access`, `site_admin` | Kept: who operated the platform, and why. Ids and a reason that must not name participants (04 §10.3). |
 
 ## 5. Public archive

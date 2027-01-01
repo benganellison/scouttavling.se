@@ -1,16 +1,18 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { CHECKPOINT_ITEM, daysBetween, DEFAULT_ITEM } from '@scouttavling/domain';
+import { OPERATOR_EMAIL } from '$app/env/private';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { requireUser } from '#lib/server/auth.ts';
 import { insertCompetition } from '#lib/server/competitions.ts';
-import { inNewCompetition, recordChange } from '#lib/server/inCompetition.ts';
+import { inNewCompetition, inTime, recordChange, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import * as v from 'valibot';
 import { slugify } from '#lib/routing/slugs.ts';
 import { checkbox, checkField, formInput, isoDate, optionalInt, parseForm, text } from '#lib/server/forms.ts';
 import { loadSeriesBranding } from '#lib/server/assets.ts';
 import { editionYearOf, editionsOf, organisedSeries, organisesEdition, slugTaken } from '#lib/server/series.ts';
 import { isReservedSlug } from '#lib/routing/slugs.ts';
+import { CHOOSE_OWNER, chooseOwner, mayChooseOwner, ownerChoices } from '#lib/server/owningOrganisation.ts';
 import { editionSlug } from '#lib/series/names.ts';
 import { publicHost } from '#lib/server/origin.ts';
 
@@ -77,10 +79,15 @@ async function seriesOptions(userId: string): Promise<SeriesOption[]> {
 
 export async function load(event) {
 	const user = requireUser(event);
-	return { groups: user.groups, presets: PRESET_TRACKS, series: await seriesOptions(user.id) };
+	const [owners, series] = await Promise.all([ownerChoices(db, user.id), seriesOptions(user.id)]);
+	// The operator can add an organisation, for somebody who has nothing to choose.
+	return { owners, presets: PRESET_TRACKS, series, operatorEmail: OPERATOR_EMAIL ?? null };
 }
 
 type Errors = Record<string, string>;
+
+/** The choice was taken from the person after the form was checked. Nothing is created. */
+class OwnerRefused extends Error {}
 
 export const actions = {
 	default: async (event) => {
@@ -104,7 +111,7 @@ export const actions = {
 		const endDate = multiDay ? str('endDate') : startDate;
 		const location = str('location');
 		const hqPhone = str('hqPhone');
-		const ownerNo = str('owner');
+		const ownerSent = str('owner');
 		const styleEnabled = parsed.ok && parsed.data.styleEnabled;
 		const publicResults = parsed.ok && parsed.data.publicResults;
 		const registrationOpen = parsed.ok && parsed.data.registrationOpen;
@@ -132,7 +139,7 @@ export const actions = {
 			endDate,
 			location,
 			hqPhone,
-			owner: ownerNo,
+			owner: ownerSent,
 			styleEnabled,
 			publicResults,
 			registrationOpen,
@@ -172,8 +179,8 @@ export const actions = {
 			else if (startOk && daysBetween(startDate, endDate).at(-1)?.date !== endDate) errors.endDate = 'En tävling kan vara högst 14 dagar.';
 		}
 
-		const group = user.groups.find((g) => g.groupNo === ownerNo);
-		if (!group) errors.owner = 'Välj vilken kår eller vilket distrikt som äger tävlingen.';
+		// So that every error shows at once. What counts is the check when it is saved, below.
+		if (!(await mayChooseOwner(db, user.id, ownerSent))) errors.owner = CHOOSE_OWNER;
 		if (tracks.length === 0) errors.tracks ??= 'Välj minst en klass.';
 
 		// Days + prefixes (multi-day only).
@@ -219,11 +226,13 @@ export const actions = {
 		}
 
 		const create = async (tx: Tx) => {
+			const owner = await inTime(chooseOwner(tx, user.id, ownerSent));
+			if (!owner) throw new OwnerRefused();
 			const [series] =
 				seriesMode === 'new'
 					? await tx
 							.insert(schema.series)
-							.values({ slug: seriesSlug, name: seriesName, ownerGroupNo: group!.groupNo, ownerGroupName: group!.name, createdBy: user.id })
+							.values({ slug: seriesSlug, name: seriesName, ...owner, createdBy: user.id })
 							.returning({ id: schema.series.id })
 					: [];
 			const comp = await insertCompetition(
@@ -231,8 +240,7 @@ export const actions = {
 				{
 					slug: finalSlug,
 					name,
-					ownerGroupNo: group!.groupNo,
-					ownerGroupName: group!.name,
+					...owner,
 					multiDay,
 					startDate,
 					endDate,
@@ -249,7 +257,7 @@ export const actions = {
 			);
 			return comp.id;
 		};
-		await inNewCompetition(create, async (c) => {
+		const setUp = async (c: HeldCompetition<'alone'>) => {
 			const { tx, comp } = c;
 			const dayRows = multiDay
 				? await tx
@@ -288,7 +296,13 @@ export const actions = {
 					);
 			}
 			recordChange(c, 'competition', c.id);
-		});
+		};
+		try {
+			await inNewCompetition(create, setUp);
+		} catch (e) {
+			if (e instanceof OwnerRefused) return fail(400, { errors: { owner: CHOOSE_OWNER } as Errors, values });
+			throw e;
+		}
 
 		redirect(303, `/admin/${finalSlug}`);
 	}

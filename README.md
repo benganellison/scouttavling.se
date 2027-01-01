@@ -103,7 +103,7 @@ docker compose --env-file .env.prod -f compose.yaml -f compose.prod.yaml exec -e
   app npm run site-admin:grant -- <memberNo> --reason "…"
 ```
 
-Site admins get `/site-admin` (search, owners, suspension, personal-data removal, temporary access, audit log). Details: [docs/architecture/04 §10](docs/architecture/04-security-and-operations.md).
+Site admins get `/site-admin` (search, owners, organisations outside Scoutnet, suspension, personal-data removal, temporary access, audit log). Details: [docs/architecture/04 §10](docs/architecture/04-security-and-operations.md).
 
 ### Old years from gokapp
 

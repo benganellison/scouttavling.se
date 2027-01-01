@@ -133,6 +133,7 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		// `createdBy` is the owner. The texts are the organisers' own; registration stores no other free text.
 		keeps: [
 			'id',
+			'ownerGroupKind',
 			'ownerGroupNo',
 			'multiDay',
 			'startDate',
@@ -415,7 +416,7 @@ const KEPT_TABLES = [
 	keep(s.appUser, 'id', 'memberNo', 'name', 'email', 'phone', 'groups', 'suspendedAt', 'lastLoginAt', 'createdAt'),
 	keep(s.session, 'idHash', 'userId', 'csrf', 'expiresAt', 'createdAt'),
 	// The series lives on with its owners.
-	keep(s.series, 'id', 'slug', 'name', 'ownerGroupNo', 'ownerGroupName', 'accentColor', 'coverFit', 'classColors', 'createdBy', 'createdAt'),
+	keep(s.series, 'id', 'slug', 'name', 'ownerGroupKind', 'ownerGroupNo', 'ownerGroupName', 'accentColor', 'coverFit', 'classColors', 'createdBy', 'createdAt'),
 	keep(s.seriesMember, 'seriesId', 'userId', 'role'),
 	// The setup of the competition: nothing about people.
 	keep(s.day, 'id', 'competitionId', 'date', 'name', 'prefix', 'sort'),
@@ -443,6 +444,9 @@ const KEPT_TABLES = [
 	// What is left of a patrol link: enough to say that the competition is archived.
 	keep(s.retiredLink, 'tokenHash', 'competitionId', 'kind', 'createdAt'),
 	keep(s.retiredPatrolNumber, 'competitionId', 'number'),
+	// Organisations outside Scoutnet, and the member numbers of those who represent them: they belong to no competition.
+	keep(s.organisation, 'id', 'name', 'orgNo', 'createdAt'),
+	keep(s.organisationRepresentative, 'id', 'organisationId', 'memberNo', 'addedBy', 'addedAt'),
 	// Operating the platform. The audit log holds ids only, and must outlive what it is about.
 	keep(s.siteAdmin, 'userId', 'grantedAt', 'grantedBy', 'reason'),
 	keep(s.siteAdminAccess, 'id', 'userId', 'competitionId', 'role', 'reason', 'grantedAt', 'expiresAt', 'endedAt'),

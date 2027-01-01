@@ -105,18 +105,20 @@ async function main() {
 		);
 	}
 
+	// Invented, as in the developer login (routes/login).
+	const groups = [
+		{ groupNo: '900', name: 'Granlidens scoutkår' },
+		{ groupNo: '90', name: 'Gökskogens scoutdistrikt' }
+	];
 	const [bengt] = await db
 		.insert(s.appUser)
 		.values({
 			memberNo: '3000001',
 			name: 'Bengt Ellison',
 			email: 'bengt@example.org',
-			groups: [
-				{ groupNo: '900', name: 'Granlidens scoutkår' },
-				{ groupNo: '90', name: 'Göteborgs scoutdistrikt' }
-			]
+			groups
 		})
-		.onConflictDoUpdate({ target: s.appUser.memberNo, set: { name: 'Bengt Ellison' } })
+		.onConflictDoUpdate({ target: s.appUser.memberNo, set: { name: 'Bengt Ellison', groups } })
 		.returning();
 
 	// ---------- Series GökOpen: shared branding and class colours ----------
@@ -125,6 +127,7 @@ async function main() {
 		.values({
 			slug: 'gokopen',
 			name: 'GökOpen',
+			ownerGroupKind: 'kar',
 			ownerGroupNo: '900',
 			ownerGroupName: 'Granlidens scoutkår',
 			createdBy: bengt.id,
@@ -142,6 +145,7 @@ async function main() {
 		.values({
 			slug: 'gokopen-2027',
 			name: 'GökOpen 2027',
+			ownerGroupKind: 'kar',
 			ownerGroupNo: '900',
 			ownerGroupName: 'Granlidens scoutkår',
 			startDate: '2027-05-15',
@@ -343,6 +347,7 @@ async function main() {
 		.values({
 			slug: 'gokopen-2026',
 			name: 'GökOpen 2026',
+			ownerGroupKind: 'kar',
 			ownerGroupNo: '900',
 			ownerGroupName: 'Granlidens scoutkår',
 			startDate: '2026-05-16',
@@ -481,15 +486,16 @@ async function main() {
 	// ---------- GökHajk 2027: three days (a one-edition series) ----------
 	const [gokhajk] = await db
 		.insert(s.series)
-		.values({ slug: 'gokhajk', name: 'GökHajk', ownerGroupNo: '90', ownerGroupName: 'Göteborgs scoutdistrikt', createdBy: bengt.id })
+		.values({ slug: 'gokhajk', name: 'GökHajk', ownerGroupKind: 'kar', ownerGroupNo: '90', ownerGroupName: 'Gökskogens scoutdistrikt', createdBy: bengt.id })
 		.returning();
 	const [hajk] = await db
 		.insert(s.competition)
 		.values({
 			slug: 'gokhajk-2027',
 			name: 'GökHajk 2027',
+			ownerGroupKind: 'kar',
 			ownerGroupNo: '90',
-			ownerGroupName: 'Göteborgs scoutdistrikt',
+			ownerGroupName: 'Gökskogens scoutdistrikt',
 			multiDay: true,
 			startDate: '2027-05-14',
 			endDate: '2027-05-16',

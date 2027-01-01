@@ -33,6 +33,7 @@
 				<div class="row">
 					<button class="btn" name="who" value="bengt">Logga in som Bengt (tävlingsledare)</button>
 					<button class="btn" name="who" value="anna">Logga in som Anna</button>
+					<button class="btn" name="who" value="kim">Logga in som Kim (utan kår)</button>
 				</div>
 			</form>
 		{/if}

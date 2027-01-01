@@ -1,0 +1,130 @@
+/**
+ * Owning organisations (GLOSSARY.md): the one place that knows what a person can choose, whether a choice is allowed,
+ * and how it is stored. Pages show `ownerChoices`, and the form sends back a choice's `key`. What is saved comes from
+ * `chooseOwner`, inside the transaction that saves it, or from `inheritedOwner` when it is copied.
+ *
+ * A kår is the person's from the latest login. An organisation outside Scoutnet is theirs as long as they represent it
+ * (organisations.ts), which is read each time.
+ *
+ * Lock order: the competition (inCompetition.ts), and then the organisation. `chooseOwner` holds the organisation's row
+ * `for share` until the choice is saved. Whatever stops or renames an organisation, or removes somebody who represents
+ * it, must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
+ * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
+ * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
+ *
+ * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
+ */
+import { asc, eq } from 'drizzle-orm';
+import * as schema from './db/schema.ts';
+import type { CompRow, Queryable, Tx } from './db/index.ts';
+import { UUID } from '#lib/uuid.ts';
+
+/** What to say when a choice is missing or refused. The same for an organisation that doesn't exist. */
+export const CHOOSE_OWNER = 'Välj en arrangerande organisation i listan.';
+
+/** How a competition and a series store their owning organisation. */
+export type OwnerColumns = Pick<CompRow, 'ownerGroupKind' | 'ownerGroupNo' | 'ownerGroupName'>;
+
+export interface OwnerChoice {
+	/** Kind and number together: what a form sends. */
+	key: string;
+	/** As the list shows it. */
+	name: string;
+}
+
+/** An organisation that there is: it has a kind and a number. */
+interface Organisation {
+	kind: NonNullable<OwnerColumns['ownerGroupKind']>;
+	no: string;
+	name: string | null;
+}
+
+const keyOf = (o: Organisation) => `${o.kind}:${o.no}`;
+const toColumns = (o: Organisation): OwnerColumns => ({ ownerGroupKind: o.kind, ownerGroupNo: o.no, ownerGroupName: o.name });
+
+/** The number of an organisation outside Scoutnet is its `organisation.id`. A kår's, from Scoutnet, never looks like one. */
+const isId = (no: string) => UUID.test(no);
+
+/**
+ * A version before migration 0007 writes the number and the name, and leaves the kind as it was (docs/dev/MIGRATIONS.md
+ * §11). So the number decides when there is no kind, or when the kind says organisation and the number can't be one's.
+ */
+function kindOf(kind: OwnerColumns['ownerGroupKind'], no: string): Organisation['kind'] {
+	if (kind === null) return isId(no) ? 'organisation' : 'kar';
+	return kind === 'organisation' && !isId(no) ? 'kar' : kind;
+}
+const fromColumns = (c: OwnerColumns): Organisation | null =>
+	c.ownerGroupNo ? { kind: kindOf(c.ownerGroupKind, c.ownerGroupNo), no: c.ownerGroupNo, name: c.ownerGroupName } : null;
+
+/** What the person can choose now: their kårer in the order of the login, and then the organisations they represent. */
+async function ownOrganisations(q: Queryable, userId: string): Promise<Organisation[]> {
+	const { appUser: u, organisation: o, organisationRepresentative: r } = schema;
+	const [user] = await q.select({ groups: u.groups, memberNo: u.memberNo }).from(u).where(eq(u.id, userId)).limit(1);
+	if (!user) return [];
+	const represented = await q
+		.select({ no: o.id, name: o.name })
+		.from(r)
+		.innerJoin(o, eq(o.id, r.organisationId))
+		.where(eq(r.memberNo, user.memberNo))
+		.orderBy(asc(o.name), asc(o.id));
+	return [
+		...user.groups.map((g) => ({ kind: 'kar' as const, no: g.groupNo, name: g.name })),
+		...represented.map((g) => ({ kind: 'organisation' as const, ...g }))
+	];
+}
+
+/**
+ * The person's own, and the present one, which can always be kept: first, when it isn't among them. A present
+ * organisation outside Scoutnet keeps the name it was saved with, and a kår gets the one from the login.
+ */
+async function available(q: Queryable, userId: string, present?: OwnerColumns): Promise<Organisation[]> {
+	const own = await ownOrganisations(q, userId);
+	const kept = present && fromColumns(present);
+	if (!kept) return own;
+	const i = own.findIndex((o) => keyOf(o) === keyOf(kept));
+	if (i < 0) return [kept, ...own];
+	return kept.kind === 'organisation' ? own.with(i, kept) : own;
+}
+
+/** Holds the organisation that is being chosen, unless it is a kår or the present one. See the lock order above. */
+async function holdChosen(tx: Tx, sent: string, present?: OwnerColumns): Promise<void> {
+	const id = sent.startsWith('organisation:') ? sent.slice('organisation:'.length) : '';
+	if (!isId(id) || (present && ownerKey(present) === sent)) return;
+	await tx.select({ id: schema.organisation.id }).from(schema.organisation).where(eq(schema.organisation.id, id)).for('share');
+}
+
+/** The choices for a form. `present`: the competition whose owning organisation is being changed. */
+export async function ownerChoices(q: Queryable, userId: string, present?: OwnerColumns): Promise<OwnerChoice[]> {
+	return (await available(q, userId, present)).map((o) => {
+		const name = o.name ?? o.no;
+		return { key: keyOf(o), name: o.kind === 'organisation' ? `${name} (utanför Scoutnet)` : name };
+	});
+}
+
+/** The key of the present owning organisation, or '' when there is none. */
+export function ownerKey(present: OwnerColumns): string {
+	const o = fromColumns(present);
+	return o ? keyOf(o) : '';
+}
+
+/** Whether `chooseOwner` would accept what a form sent, for a form that shows all its errors before anything is saved. */
+export async function mayChooseOwner(q: Queryable, userId: string, sent: string): Promise<boolean> {
+	return (await available(q, userId)).some((o) => keyOf(o) === sent);
+}
+
+/**
+ * What to save for the choice that a form sent, or null when the person can't make it. Takes the transaction that
+ * saves it, so that what was taken from the person a moment ago counts. Locks: see the top of this file.
+ */
+export async function chooseOwner(tx: Tx, userId: string, sent: string, present?: OwnerColumns): Promise<OwnerColumns | null> {
+	// Before reading: whatever it had to wait for is then seen.
+	await holdChosen(tx, sent, present);
+	const chosen = (await available(tx, userId, present)).find((o) => keyOf(o) === sent);
+	return chosen ? toColumns(chosen) : null;
+}
+
+/** What a copy gets: next year's competition, a series made from a competition, and an imported year in a series. */
+export function inheritedOwner(from: OwnerColumns): OwnerColumns {
+	const o = fromColumns(from);
+	return o ? toColumns(o) : { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName };
+}

@@ -2,11 +2,19 @@
 
 What scouttavling.se does, feature by feature, with videos and pictures. All data is invented. The names of the features are in Swedish, as in the app. Terms: [GLOSSARY.md](../GLOSSARY.md).
 
-- **Före tävlingen:** [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Ta bort och återställ](#ta-bort-och-återställ) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
+- **Före tävlingen:** [Organisation utanför Scoutnet](#organisation-utanför-scoutnet) · [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Ta bort och återställ](#ta-bort-och-återställ) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
 - **Tävlingsdagen:** [Poäng på kontrollen](#poäng-på-kontrollen-även-utan-täckning) · [Mål](#mål-med-flera-delar) · [Olika rapporter](#när-två-rapporter-skiljer-sig) · [Kontrollansvarig](#kontrollansvarig) · [Ledningscentralen](#ledningscentralen-live) · [Följ patrullen](#följ-patrullen-och-liveresultat)
 - **Efter tävlingen:** [Prisutdelning](#prisutdelning-på-storbild) · [Statistik](#statistik) · [Skapa nästa år](#skapa-nästa-år) · [Ta bort personuppgifter](#ta-bort-personuppgifter)
 
 ## Före tävlingen
+
+### Organisation utanför Scoutnet
+
+An association that isn't in Scoutnet, such as a cooperation between a few kårer, can arrange competitions too. A site admin adds it and names the first person who represents it. That person finds it in the list when creating a competition, also at their first login and without belonging to a kår.
+
+https://github.com/user-attachments/assets/3bcce1ec-ab67-4878-a702-2a78199c7b02
+
+The association is shown as arranger on the competition's pages, and as responsible for the participants' personal data in the privacy notice. Only those who represent it can choose it.
 
 ### Anmälan
 

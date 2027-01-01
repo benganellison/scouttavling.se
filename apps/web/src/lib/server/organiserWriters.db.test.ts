@@ -73,7 +73,7 @@ describe.skipIf(!ok)('writers of the organisers’ pages (database)', async () =
 		{
 			'a message': { act: page(messages.actions.send, (w) => ({ title: w.mark, body: `Ring ${w.mark}`, audience: 'all' })) },
 			'settings: the basics': {
-				act: page(settings.actions.basics, (w) => ({ name: 'Skrivtest', location: 'Skogen', hqPhone: w.mark, owner: '1', publicResults: 'on' }))
+				act: page(settings.actions.basics, (w) => ({ name: 'Skrivtest', location: 'Skogen', hqPhone: w.mark, owner: 'kar:1', publicResults: 'on' }))
 			},
 			'settings: registration': {
 				act: page(settings.actions.registration, (w) => ({ registrationOpen: 'on', infoText: `Ring ${w.mark}`, confirmationText: `Hälsar ${w.mark}` })),

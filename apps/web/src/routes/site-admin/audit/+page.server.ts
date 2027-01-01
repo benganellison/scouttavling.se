@@ -10,6 +10,7 @@ const GROUPS: Record<string, string> = {
 	'owner.': 'Ägarbyten (överlåtet, ersatt)',
 	'lead.': 'Kontrollansvariga (roll given eller borttagen)',
 	'competition.': 'Tävlingar (avstängning, personuppgifter)',
+	'organisation.': 'Organisationer utanför Scoutnet',
 	'user.': 'Användare (avstängning)',
 	'access.': 'Tillfällig åtkomst',
 	'site_admin.': 'Plattformsadmin (kommandoraden)'
