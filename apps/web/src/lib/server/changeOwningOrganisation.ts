@@ -17,9 +17,10 @@ function ownersWhoCanLogIn(q: Queryable, competitionId: string) {
 }
 const idsOf = (rows: { id: string }[]) => rows.map((r) => r.id);
 
-async function holdChosenAndOwners(c: HeldCompetition<'edit'>, sent: string): Promise<string[]> {
-	await holdChosen(c.tx, sent, c.comp);
-	return idsOf(await ownersWhoCanLogIn(c.tx, c.id).orderBy(schema.appUser.id).for('share', { of: schema.appUser }));
+async function holdChosenAndOwners(c: HeldCompetition<'edit'>, sent: string) {
+	const chosen = await holdChosen(c.tx, sent, c.comp);
+	const owners = idsOf(await ownersWhoCanLogIn(c.tx, c.id).orderBy(schema.appUser.id).for('share', { of: schema.appUser }));
+	return { chosen, owners };
 }
 
 /**
@@ -35,8 +36,9 @@ export async function ownerFromSettings(
 ): Promise<{ owner: OwnerColumns | null } | { error: string }> {
 	const present = ownerKey(c.comp);
 	const untouchedOnAnOldPage = sent !== undefined && sent === whenLoaded && sent !== present;
-	if (untouchedOnAnOldPage) return { owner: null };
-	const owners = await inTime(holdChosenAndOwners(c, sent ?? ''));
+	const pageHadNoChoice = sent === undefined && !!present;
+	if (untouchedOnAnOldPage || pageHadNoChoice) return { owner: null };
+	const { owners } = await inTime(holdChosenAndOwners(c, sent ?? ''));
 	if (!owners.includes(userId))
 		return sent === undefined || sent === present ? { owner: null } : { error: 'Bara tävlingens ägare kan byta arrangerande organisation.' };
 	const owner = await chooseOwner(c.tx, userId, sent ?? '', c.comp);
@@ -78,9 +80,9 @@ export async function changeOwnerOnBehalf(admin: SessionUser, competitionId: str
 	await inCompetition(
 		competitionId,
 		async (c) => {
-			const owners = await inTime(holdChosenAndOwners(c, sent));
+			const { chosen, owners } = await inTime(holdChosenAndOwners(c, sent));
 			if (!(await inTime(isSiteAdmin(c.tx, admin.id)))) notFound();
-			const wrong = wrongReason(reason, { memberNos: await memberNosIn(c) });
+			const wrong = wrongReason(reason, { memberNos: await memberNosIn(c), orgNo: chosen?.orgNo });
 			if (wrong) throw new SiteAdminError(wrong);
 			if (sent && sent === ownerKey(c.comp)) throw new SiteAdminError('Tävlingen har redan den organisationen. Välj en annan.');
 			const owner = await chooseOwner(c.tx, owners, sent, c.comp);

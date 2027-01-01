@@ -19,7 +19,7 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 	const { changeMembers } = await import('./ownership.ts');
 	const { ARCHIVED, inCompetition } = await import('./inCompetition.ts');
 	const { ownerFromSettings } = await import('./changeOwningOrganisation.ts');
-	const { setUserSuspended } = await import('./siteAdmin.ts');
+	const { isSiteAdmin, setUserSuspended } = await import('./siteAdmin.ts');
 	const { auditSubject } = await import('#lib/ui/admin/auditSubject.ts');
 	const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
 	const adminPage = await import('../../routes/site-admin/c/[slug]/+page.server.ts');
@@ -53,7 +53,7 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 			const [{ memberNo }] = await db.select().from(schema.appUser).where(eq(schema.appUser.id, id));
 			await db.insert(schema.organisationRepresentative).values({ organisationId: o.id, memberNo });
 		}
-		return { id: o.id, key: `organisation:${o.id}` };
+		return { id: o.id, key: `organisation:${o.id}`, orgNo: o.orgNo };
 	}
 	const KAR = { ownerGroupKind: 'kar', ownerGroupNo: PRESENT.groupNo, ownerGroupName: PRESENT.name } as const;
 	const NONE = { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: null };
@@ -207,6 +207,15 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 			expect(await saveBasics(c, c.owner, 'kar:902')).toMatchObject(OK);
 			expect(await saveBasics(c, second, 'kar:903', { ownerWhenLoaded })).toMatchObject(OK);
 			expect(await ownerNo(c)).toBe('903');
+		});
+
+		it('from before an organiser became an owner has no choice, and saves the rest', async () => {
+			const c = await competition();
+			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.organiser }))).toMatchObject({ owners: [] });
+			await db.update(schema.competitionMember).set({ role: 'owner' }).where(eq(schema.competitionMember.userId, c.organiser));
+			expect(await saveBasics(c, c.organiser)).toMatchObject(OK);
+			expect(await saved(c)).toMatchObject({ ...KAR, location: 'Skogen' });
+			expect(await rows(c)).toEqual([]);
 		});
 
 		it('must still choose in a competition without one', async () => {
@@ -391,6 +400,24 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 				expect(await onBehalf(c, admin, 'kar:902', reason)).toMatchObject({ status: 400, data: { section: 'owner', error: expect.stringContaining(says) } });
 			expect(await ownerNo(c)).toBe('901');
 			expect(await rows(c)).toEqual([]);
+		});
+
+		it('can write the number of the organisation that is chosen in the reason, but no other', async () => {
+			const c = await competition();
+			const admin = await siteAdmin();
+			const [chosen, another] = [await organisation('Hittepåföreningen', c.owner), await organisation('Annans förening')];
+			const reasonWith = (orgNo: string) => `Föreningen ${orgNo.slice(0, 6)}-${orgNo.slice(6)} arrangerar`;
+			expect(await onBehalf(c, admin, chosen.key, reasonWith(another.orgNo))).toMatchObject({ status: 400, data: { section: 'owner' } });
+			expect(await onBehalf(c, admin, chosen.key, reasonWith(chosen.orgNo))).toMatchObject(OK);
+			expect(await rows(c)).toMatchObject([{ reason: reasonWith(chosen.orgNo) }]);
+		});
+
+		it('can’t be suspended between the check of their right and the saving', async () => {
+			const admin = await siteAdmin();
+			await db.transaction(async (tx) => {
+				expect(await isSiteAdmin(tx, admin)).toBe(true);
+				await expect(db.select().from(schema.appUser).where(eq(schema.appUser.id, admin)).for('update', { noWait: true })).rejects.toThrow();
+			});
 		});
 
 		it('whose right is taken away while the save waits finds nothing there, and nothing is saved', async () => {

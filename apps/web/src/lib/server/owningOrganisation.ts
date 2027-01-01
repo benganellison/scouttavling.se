@@ -96,10 +96,12 @@ async function available(q: Queryable, who: OneOrMoreUsers, present?: OwnerColum
 }
 
 /** Holds the organisation that is being chosen, unless it is a kår or the present one. See the lock order above. */
-export async function holdChosen(tx: Tx, sent: string, present?: OwnerColumns): Promise<void> {
+export async function holdChosen(tx: Tx, sent: string, present?: OwnerColumns): Promise<{ orgNo: string } | null> {
 	const id = sent.startsWith('organisation:') ? sent.slice('organisation:'.length) : '';
-	if (!isId(id) || (present && ownerKey(present) === sent)) return;
-	await tx.select({ id: schema.organisation.id }).from(schema.organisation).where(eq(schema.organisation.id, id)).for('share');
+	if (!isId(id) || (present && ownerKey(present) === sent)) return null;
+	const o = schema.organisation;
+	const [held] = await tx.select({ orgNo: o.orgNo }).from(o).where(eq(o.id, id)).for('share');
+	return held ?? null;
 }
 
 /** The choices for a form, for several people what any of them can choose. `present`: the competition whose owning organisation is being changed. */
