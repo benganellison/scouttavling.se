@@ -2,7 +2,7 @@
 
 What scouttavling.se does, feature by feature, with videos and pictures. All data is invented. The names of the features are in Swedish, as in the app. Terms: [GLOSSARY.md](../GLOSSARY.md).
 
-- **Före tävlingen:** [Organisation utanför Scoutnet](#organisation-utanför-scoutnet) · [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Ta bort och återställ](#ta-bort-och-återställ) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
+- **Före tävlingen:** [Organisation utanför Scoutnet](#organisation-utanför-scoutnet) · [Byta arrangerande organisation](#byta-arrangerande-organisation) · [Anmälan](#anmälan) · [Patrulledare](#patrulledare) · [Importera patruller](#importera-patruller) · [Ta bort och återställ](#ta-bort-och-återställ) · [Fördela start](#fördela-start) · [Utskrifter](#utskrifter) · [Eget utseende](#tävlingens-eget-utseende)
 - **Tävlingsdagen:** [Poäng på kontrollen](#poäng-på-kontrollen-även-utan-täckning) · [Mål](#mål-med-flera-delar) · [Olika rapporter](#när-två-rapporter-skiljer-sig) · [Kontrollansvarig](#kontrollansvarig) · [Ledningscentralen](#ledningscentralen-live) · [Följ patrullen](#följ-patrullen-och-liveresultat)
 - **Efter tävlingen:** [Prisutdelning](#prisutdelning-på-storbild) · [Statistik](#statistik) · [Skapa nästa år](#skapa-nästa-år) · [Ta bort personuppgifter](#ta-bort-personuppgifter)
 
@@ -15,6 +15,10 @@ An association that isn't in Scoutnet, such as a cooperation between a few kåre
 https://github.com/user-attachments/assets/3bcce1ec-ab67-4878-a702-2a78199c7b02
 
 The association is shown as arranger on the competition's pages, and as responsible for the participants' personal data in the privacy notice. Only those who represent it can choose it.
+
+### Byta arrangerande organisation
+
+If the wrong organisation is shown as arranger, an owner of the competition changes it in the settings, to one of their own kårer or an organisation they represent. Organisers see which it is and whom to ask, and can still save the other settings. If the owners can't do it themselves, a site admin can do it for them, with a reason. The audit log shows every change, with the organisation before and after.
 
 ### Anmälan
 
