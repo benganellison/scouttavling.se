@@ -253,3 +253,13 @@ export async function unlessArchived<T, R>(change: () => Promise<T>, refused: (t
 		throw e;
 	}
 }
+
+/** The same for the pages that change a competition `byLink` (right.ts), which are also refused when it is suspended. */
+export async function unlessClosedToLinks<T, R>(change: () => Promise<T>, refused: (status: 409 | 423, text: string) => R): Promise<T | R> {
+	try {
+		return await unlessArchived(change, (text) => refused(409, text));
+	} catch (e) {
+		if (isHttpError(e, 423)) return refused(423, e.body.message);
+		throw e;
+	}
+}

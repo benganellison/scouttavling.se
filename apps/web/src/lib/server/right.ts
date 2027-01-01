@@ -9,6 +9,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { accountLockKey } from './locks.ts';
 import type { CompetitionRole, SessionUser } from './auth.ts';
 import { schema, type CompRow, type Tx } from './db/index.ts';
+import { refuseIfSuspended } from './suspended.ts';
 
 export const NOT_YOUR_COMPETITION = 'Du har inte behörighet till den här tävlingen';
 export const NOT_YOUR_SERIES = 'Du har inte behörighet till den här serien';
@@ -26,7 +27,7 @@ interface Member {
 	accessId: string | null;
 }
 type Account = ({ as: 'member' } & Member) | { as: 'site admin'; userId: string };
-type Who = Account | { as: 'no account' };
+type Who = Account | { as: 'link' } | { as: 'no account' };
 
 class CompetitionRight {
 	#who: Who;
@@ -66,7 +67,10 @@ export const asMember = (competitionId: string, member: Member): Right => new Co
 export const asSiteAdmin = (competitionId: string, { id: userId }: Pick<SessionUser, 'id'>): Right =>
 	new CompetitionRight(competitionId, { as: 'site admin', userId });
 
-/** For phones and links, which have their own rules. */
+/** For those who register a patrol, or have its manage link. The writer checks the rest, such as whether registration is open. */
+export const byLink = (competitionId: string): Right => new CompetitionRight(competitionId, { as: 'link' });
+
+/** For phones, which have their own rules. */
 export const withoutAccount = (competitionId: string): Right => new CompetitionRight(competitionId, { as: 'no account' });
 
 export const asSeriesOrganiser = (seriesId: string, { id: userId }: Pick<SessionUser, 'id'>): SeriesRight =>
@@ -153,6 +157,7 @@ async function organisesSeriesOrEdition(tx: Tx, seriesId: string, userId: string
 export async function checkRight(tx: Tx, right: Right, comp: CompRow): Promise<void> {
 	const who = CompetitionRight.who(right);
 	if (who.as === 'no account') return;
+	if (who.as === 'link') return refuseIfSuspended(comp);
 	if (who.as === 'site admin') {
 		if (!(await isSiteAdmin(tx, who.userId))) notFound();
 		return;

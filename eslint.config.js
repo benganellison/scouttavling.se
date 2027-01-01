@@ -142,7 +142,7 @@ export default ts.config(
 					patterns: [
 						{
 							regex: '(^|/)right\\.ts$',
-							importNames: ['withoutAccount'],
+							importNames: ['withoutAccount', 'byLink'],
 							message: 'Pass on the `right` from requireCompetition, or make one that says who asks (lib/server/right.ts).'
 						}
 					]

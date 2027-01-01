@@ -658,7 +658,8 @@ Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-throug
   |---|---|---|---|
   | `asMember` | an organiser, or a site admin with temporary access | the account isn't suspended, and has one of the roles or the same access; the competition isn't suspended | 403, 423 |
   | `asSiteAdmin` | what is done from `/site-admin` | the person is a site admin and isn't suspended | 404 |
-  | `withoutAccount` | phones, registration and the manage link, which have their own rules | nothing | – |
+  | `byLink` | registration and the manage link | the competition isn't suspended. The form keeps what was typed (`unlessClosedToLinks`) | 423 |
+  | `withoutAccount` | phones, which have their own rules | nothing | – |
 
 - **Three locks.** A writer asks for what it needs at once; it is never raised later. The handle's type says which one it has, so a function that needs `edit` can't be called with `share`.
 
@@ -679,4 +680,4 @@ Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-throug
 - **After the personal-data removal** a change is answered with 409 and the reason (`ARCHIVED`). A form that keeps what was typed shows it there (`unlessArchived`). A phone gets the answer it would get to its next request (`asPhone`, `field/device.ts`), also when it went with its station. `archived: 'allow'` is for the few changes meant for an archived competition.
 - **Several competitions:** `inEditions` takes all editions of a series in id order, for what they share, and then the series. It asks for a `SeriesRight`, which `requireSeries` returns. `changeLook` (`assets.ts`) uses it for the look of a series, and the ordinary entry for an edition's own. A competition made in the same transaction gets its handle from `inNewCompetition`, which checks the account of whoever creates it, or `newCompetition`.
 - **The distribution** locks all patrols before it reads what it calculates from, and is one change without an id. Phones then fetch their pack, which has every patrol's start.
-- **Checked by** the types, lint rules that list the files that write outside the entry and those that use `withoutAccount`, tests that run each writer before, during and after the removal, and a test that runs every action of the organisers' and site admins' pages with and without the right (CONTRIBUTING "Shared code").
+- **Checked by** the types, lint rules that list the files that write outside the entry and those that use `withoutAccount` or `byLink`, tests that run each writer before, during and after the removal, and a test that runs every action of the organisers' and site admins' pages with and without the right (CONTRIBUTING "Shared code").
