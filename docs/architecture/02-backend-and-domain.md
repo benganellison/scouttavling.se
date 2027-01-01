@@ -663,7 +663,7 @@ Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-throug
 - **From `edit` to `alone`:** a writer that finds out under the lock that it needs `alone` ends its transaction without saving, and starts again with `alone`. Saving a station does so when a score item goes or is counted in another way.
 - **When many save:** whoever can't get the competition within the database's time limits (§11) is answered 503 with the text `BUSY`, and nothing is saved. A phone gets the same status as when a sync is busy, keeps its reports and tries again.
 
-- **Lock order:** the competition, its patrols in id order (`lockPatrols`), their members and other rows, and last the change counter (`change_seq`).
+- **Lock order:** the competition, the organisation that is chosen as its owner (`owningOrganisation.ts`), its patrols in id order (`lockPatrols`), their members and other rows, and last the change counter (`change_seq`).
 - **The change feed:** `recordChange(c, kind, id)` notes a change. The entry saves what was noted last in the transaction, each change once.
 - **After the personal-data removal** a change is answered with 409 and the reason (`ARCHIVED`). A form that keeps what was typed shows it there (`unlessArchived`). A phone gets the answer it would get to its next request (`asPhone`, `field/device.ts`), also when it went with its station. `archived: 'allow'` is for the few changes meant for an archived competition.
 - **Several competitions:** `inEditions` takes all editions of a series in id order, for what they share. `changeLook` (`assets.ts`) uses it for the look of a series, and the ordinary entry for an edition's own. A competition made in the same transaction gets its handle from `inNewCompetition` or `newCompetition`.

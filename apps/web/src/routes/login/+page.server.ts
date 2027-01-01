@@ -22,18 +22,19 @@ export const actions = {
 		if (!devLogin()) error(404);
 		const form = await request.formData();
 		const who = String(form.get('who') ?? 'bengt');
-		const people: Record<string, { memberNo: string; name: string }> = {
-			bengt: { memberNo: '3000001', name: 'Bengt Ellison' },
-			anna: { memberNo: '3000002', name: 'Anna Berg' }
+		const groups = [
+			{ groupNo: '900', name: 'Granlidens scoutkår' },
+			{ groupNo: '90', name: 'Gökskogens scoutdistrikt' }
+		];
+		const people: Record<string, { memberNo: string; name: string; groups: typeof groups }> = {
+			bengt: { memberNo: '3000001', name: 'Bengt Ellison', groups },
+			anna: { memberNo: '3000002', name: 'Anna Berg', groups },
+			kim: { memberNo: '3000003', name: 'Kim Påhittad', groups: [] }
 		};
 		const p = people[who] ?? people.bengt;
 		const user = await upsertUser({
 			...p,
-			email: `${who}@example.org`,
-			groups: [
-				{ groupNo: '900', name: 'Granlidens scoutkår' },
-				{ groupNo: '90', name: 'Gökskogens scoutdistrikt' }
-			]
+			email: `${who}@example.org`
 		});
 		await createSession(cookies, url, user.id);
 		redirect(303, safeNext(String(form.get('next') ?? '')));

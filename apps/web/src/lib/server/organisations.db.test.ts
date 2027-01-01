@@ -115,11 +115,11 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 			expect((await page(id)).representatives[0]).toMatchObject({ memberNo, name: 'Noll Påhittad' });
 		});
 
-		it('gives nothing to choose for a competition yet', async () => {
+		it('can be chosen by its representative', async () => {
 			const memberNo = newMemberNo();
 			const u = await logIn(memberNo, 'Robin Påhittad');
-			await add(filled({ memberNo }));
-			expect(await ownerChoices(db, u.id)).toEqual([]);
+			const id = await add(filled({ memberNo }));
+			expect((await ownerChoices(db, u.id)).map((c) => c.key)).toEqual([`organisation:${id}`]);
 		});
 	});
 

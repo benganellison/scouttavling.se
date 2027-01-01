@@ -13,7 +13,7 @@ import { memberAction, type MemberAction } from '#lib/server/memberActions.ts';
 import { listAudit } from '#lib/server/audit.ts';
 import { accessNotices } from '#lib/server/siteAdmin.ts';
 import { tracksOf } from '#lib/server/queries.ts';
-import { chooseOwner, ownerChoices, ownerKey } from '#lib/server/owningOrganisation.ts';
+import { CHOOSE_OWNER, chooseOwner, ownerChoices, ownerKey } from '#lib/server/owningOrganisation.ts';
 import * as v from 'valibot';
 import { checkbox, checkField, formInput, isoDate, optionalInt, optionalIsoDate, parseForm, requiredText, text } from '#lib/server/forms.ts';
 
@@ -140,7 +140,7 @@ export const actions = {
 		return saveSection(comp.id, 'basics', async (c) => {
 			// Checked even when another field is wrong, so every error shows at once.
 			const owner = await chooseOwner(c.tx, user.id, String(input.owner ?? '').trim(), c.comp);
-			if (!owner) errors.owner = 'Välj en kår eller ett distrikt du tillhör.';
+			if (!owner) errors.owner = CHOOSE_OWNER;
 			if (!r.ok || !owner || Object.keys(errors).length) return errors;
 			const d = r.data;
 			await c.tx

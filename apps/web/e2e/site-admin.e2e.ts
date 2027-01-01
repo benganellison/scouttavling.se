@@ -4,7 +4,9 @@
  * 2. the CLI makes Bengt site admin, who replaces the owner of a competition whose owner is gone,
  *    suspends and reopens it (the public page says so), takes temporary access (the owner sees
  *    the notice) and reads the audit log;
- * 3. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
+ * 3. the site admin adds an organisation outside Scoutnet; its representative, without a kår, logs in for the
+ *    first time and creates a competition for it, and the public page and the privacy notice name it;
+ * 4. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
  * Runs on throwaway competitions next to the demo data and cleans up (audit rows stay: append-only).
  * Run: (in apps/web) PORT=5205 scripts/dev-server.sh start && npx playwright test -c e2e/site-admin.config.ts
  */
@@ -13,6 +15,7 @@ import { login as devLogin } from './support.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sql } from './field-db.ts';
+import { inventedOrgNo } from '../src/lib/server/testing/inventedOrgNo.ts';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -24,8 +27,12 @@ const GONE = 'e2e-borta';
 const GONE_NO = '7200001';
 const ERIK = '3000001';
 const ANNA = '3000002';
+/** Without a kår, and never logged in before test 3. */
+const KIM = '3000003';
+const OUTSIDE = 'e2e-utanfor';
+const ORGANISATION = 'Hittepåföreningen';
 
-async function login(browser: Browser, who: 'Bengt' | 'Anna', viewport = { width: 1280, height: 900 }) {
+async function login(browser: Browser, who: 'Bengt' | 'Anna' | 'Kim', viewport = { width: 1280, height: 900 }) {
 	const ctx = await browser.newContext({ viewport });
 	const page = await ctx.newPage();
 	await devLogin(page, who);
@@ -51,8 +58,9 @@ async function competition(slug: string, name: string, ownerNo: string) {
 }
 
 async function cleanup() {
-	await sql`delete from competition where slug in (${OWNERS}, ${GONE})`;
-	await sql`delete from app_user where member_no = ${GONE_NO}`;
+	await sql`delete from competition where slug in (${OWNERS}, ${GONE}, ${OUTSIDE})`;
+	await sql`delete from organisation where name = ${ORGANISATION}`;
+	await sql`delete from app_user where member_no in (${GONE_NO}, ${KIM})`;
 	await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${ERIK})`;
 }
 
@@ -217,7 +225,68 @@ test('2. the CLI makes Bengt site admin, who replaces a gone owner, suspends, ta
 	await bengt.context().close();
 });
 
-test('3. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
+test('3. an organisation outside Scoutnet is added, and its representative creates a competition for it', async ({ browser }) => {
+	const bengt = await login(browser, 'Bengt');
+	await open(bengt, '/site-admin/o');
+	await bengt.getByLabel('Organisationens namn').fill(ORGANISATION);
+	await bengt.getByLabel('Organisationsnummer').fill(inventedOrgNo());
+	await bengt.getByLabel('Första företrädarens medlemsnummer').fill(KIM);
+	await bengt.getByLabel(/^Anledning/).fill('Arrangerar en egen tävling');
+	await bengt.getByRole('button', { name: 'Lägg till organisationen' }).click();
+	await expect(bengt.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
+	await expect(bengt.getByTestId('representatives')).toContainText('Ingen har loggat in med numret');
+
+	// The first login of somebody without a kår.
+	expect(await sql`select id from app_user where member_no = ${KIM}`).toHaveLength(0);
+	const kim = await login(browser, 'Kim');
+	await open(kim, '/admin/new');
+	const owner = kim.getByLabel('Arrangerande organisation');
+	await expect(owner.getByRole('option')).toHaveText([`${ORGANISATION} (utanför Scoutnet)`]);
+	await kim.getByLabel('Namn', { exact: true }).fill('E2E Utanför');
+	await kim.getByLabel('Datum').fill('2027-09-18');
+	await shot(kim, 'representative-new-desktop');
+	await kim.setViewportSize(PHONE);
+	expect(await kim.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await shot(kim, 'representative-new-phone');
+	await kim.getByRole('button', { name: /^Skapa E2E Utanför/ }).click();
+	await kim.waitForURL(`/admin/${OUTSIDE}`);
+	await open(kim, `/admin/${OUTSIDE}/settings`);
+	await expect(kim.getByLabel('Arrangerande organisation').getByRole('option', { selected: true })).toHaveText(`${ORGANISATION} (utanför Scoutnet)`);
+	await shot(kim, 'representative-settings-phone');
+	await kim.setViewportSize({ width: 1280, height: 900 });
+	await shot(kim, 'representative-settings-desktop');
+	await open(kim, `/admin/${OUTSIDE}`);
+	await kim.getByRole('button', { name: 'Gör tävlingen live' }).click();
+	await expect(kim.getByRole('button', { name: 'Gör tävlingen live' })).toHaveCount(0);
+
+	// What everybody sees.
+	const anyone = await browser.newPage();
+	await anyone.goto(`/t/${OUTSIDE}`);
+	await expect(anyone.getByText(`${ORGANISATION} bjuder in till`)).toBeVisible();
+	await shot(anyone, 'outside-public');
+	await anyone.goto(`/personuppgifter?t=${OUTSIDE}`);
+	await expect(anyone.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
+	await shot(anyone, 'outside-privacy');
+	await anyone.close();
+
+	// Representing it is no role in anybody else's competitions, and the site admin now sees who it is.
+	expect((await kim.request.get(`/admin/${GONE}`)).status()).toBe(403);
+	await bengt.reload();
+	await expect(bengt.getByTestId('representatives')).toContainText('Kim Påhittad');
+	await bengt.context().close();
+
+	// No longer a representative: nothing to choose, without a new login, and it says why.
+	await sql`delete from organisation_representative where member_no = ${KIM}`;
+	await open(kim, '/admin/new');
+	await expect(kim.getByTestId('no-owner')).toContainText('Ditt konto är inte kopplat till någon kår i Scoutnet');
+	await shot(kim, 'no-owner-desktop');
+	await kim.setViewportSize(PHONE);
+	expect(await kim.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await shot(kim, 'no-owner-phone');
+	await kim.context().close();
+});
+
+test('4. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
 	const anna = await login(browser, 'Anna');
 	await expect(anna.getByRole('link', { name: 'Plattformsadmin' })).toHaveCount(0);
 	for (const path of ['/site-admin', '/site-admin/audit', '/site-admin/o', `/site-admin/c/${GONE}`]) {

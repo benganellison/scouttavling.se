@@ -166,8 +166,8 @@ Every version below was verified against the npm registry, nodejs.org, postgresq
 **Answered by the organisers (2026-10-15):**
 - **Exact ties share the place** (1, 2, 2, 4); no further tiebreak.
 - **Birth year is not needed.** No birth data is stored; the import strips birth years in the browser, including inside free-text member lists.
-- **Operator / GDPR processor:** normally the **scout district**; Scouterna or an association are also acceptable. The owning kår (or district) remains controller.
-- **Who may create competitions:** **any logged-in ScoutID user.** No role-key check; the owning kår/district is picked from their memberships (04 §2.4).
+- **Operator / GDPR processor:** normally the **scout district**; Scouterna or an association are also acceptable. The [owning organisation](../../GLOSSARY.md#people-and-roles) remains controller.
+- **Who may create competitions:** **any logged-in ScoutID user.** No role-key check; the owning organisation is picked from their memberships and the organisations they represent (04 §2.4).
 - **ScoutID production:** live since autumn 2026 at `https://id.scouterna.se/realms/scoutid` (wiki checked 2026-11-02). Build against dev (`https://dev1.id.scouterna.se/realms/scoutid`); request both clients in one email: dev comes first, prod once ScoutID has verified the client type (draft email in 04 §2.7).
 - **Backend language (product owner, 2026-10-15):** TypeScript end-to-end, one codebase.
 

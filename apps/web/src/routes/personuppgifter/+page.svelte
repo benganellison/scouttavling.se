@@ -2,7 +2,7 @@
 	import PublicShell from '#lib/ui/public/PublicShell.svelte';
 
 	let { data } = $props();
-	const org = $derived(data.competition?.organiser ?? 'kåren eller distriktet som arrangerar tävlingen');
+	const org = $derived(data.competition?.organiser ?? 'organisationen som arrangerar tävlingen');
 	const op = $derived(data.operator.name ?? 'driftansvarig för scouttavling.se');
 </script>
 

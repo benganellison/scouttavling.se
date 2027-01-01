@@ -4,8 +4,8 @@ import { db, schema } from '#lib/server/db/index.ts';
 import { loadBranding } from '#lib/server/assets.ts';
 
 /**
- * Privacy notice (GDPR art. 13/14). `?t=<slug>` names the competition and the kår that is
- * responsible for it (controller); the operator (processor) comes from OPERATOR_NAME/OPERATOR_EMAIL.
+ * Privacy notice (GDPR art. 13/14). `?t=<slug>` names the competition and the organisation that
+ * is responsible for it (controller); the operator (processor) comes from OPERATOR_NAME/OPERATOR_EMAIL.
  */
 export async function load({ url, setHeaders }) {
 	setHeaders({ 'cache-control': 'public, max-age=300' });

@@ -8,8 +8,8 @@
  *         recordChange(c, 'station', id);
  *     }, { lock: 'edit' });
  *
- * Lock order: the competition, its patrols in id order (`lockPatrols`), their members and other rows, and last
- * the change counter, which the entry takes itself when it writes what `recordChange` noted. A function that is
+ * Lock order: the competition, the organisation that is chosen as its owner (owningOrganisation.ts), its patrols in
+ * id order (`lockPatrols`), their members and other rows, and last the change counter, which the entry takes itself when it writes what `recordChange` noted. A function that is
  * called with a handle passes it on, and never opens a second entry: that would wait for the first one.
  */
 import { error, isHttpError } from '@sveltejs/kit';

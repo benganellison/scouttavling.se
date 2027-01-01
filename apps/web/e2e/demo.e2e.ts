@@ -19,6 +19,8 @@ import { test, expect, type Browser, type BrowserContext, type Page } from '@pla
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { SLUG, clearScores, compId, createInvite, scoresFor, setStatus, sql } from './field-db.ts';
+import { showOrgNo } from '../src/lib/identityNumbers.ts';
+import { inventedOrgNo } from '../src/lib/server/testing/inventedOrgNo.ts';
 
 const BASE = 'http://localhost:5210';
 const OUT = 'e2e/demo-results';
@@ -853,4 +855,96 @@ test('11 skyltar och koder', async ({ browser }) => {
 	await say(ph, 'Rätt kontroll öppnas direkt, utan konto.', 800);
 	await hush(ph);
 	await pause(ph, 600);
+});
+
+// ---------- an organisation outside Scoutnet ----------
+
+test('12 organisation utanför Scoutnet', async ({ browser }) => {
+	const [ORGANISATION, NAME, AT] = ['Hittepåföreningen', 'Påhittsträffen 2027', 'pahittstraffen-2027'];
+	const BENGT = '3000001';
+	const KIM = '3000003';
+	/** Takes away what an earlier recording made, so that Kim logs in for the first time. */
+	const clear = async () => {
+		await sql`delete from competition where slug = ${AT}`;
+		await sql`delete from organisation where name = ${ORGANISATION}`;
+		await sql`delete from app_user where member_no = ${KIM}`;
+		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
+	};
+	const signIn = async (p: Page, who: string) => {
+		await p.goto('/login');
+		await p.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
+		await p.waitForURL(/\/admin$/);
+	};
+	const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	const type = (l: ReturnType<Page['getByRole']>, text: string) => l.pressSequentially(text, { delay: 55 });
+	await clear();
+
+	const { page: admin } = await actor(browser, 'demo-12-admin', DESK5);
+	await signIn(admin, 'Bengt');
+	// The page says who added the representative: an invented name.
+	const [me] = await sql`select id, name from app_user where member_no = ${BENGT}`;
+	await sql`update app_user set name = 'Robin Testsson' where id = ${me.id}`;
+	await sql`insert into site_admin (user_id, granted_by, reason) values (${me.id}, 'cli:demo', 'Inspelad demo')`;
+	try {
+		await admin.goto('/site-admin/o');
+		await admin.waitForLoadState('networkidle').catch(() => undefined);
+		await shown(admin);
+		await expect(admin.getByRole('heading', { level: 1 })).toHaveText('Organisationer utanför Scoutnet');
+		await say(admin, 'En förening som inte finns i Scoutnet kan också arrangera tävlingar.');
+		await middle(admin.getByLabel('Första företrädarens medlemsnummer'));
+		await say(admin, 'En plattformsadmin lägger till den, och någon som företräder den.', -1800);
+		await type(admin.getByLabel('Organisationens namn'), ORGANISATION);
+		await type(admin.getByLabel('Organisationsnummer'), showOrgNo(inventedOrgNo()));
+		await type(admin.getByLabel('Första företrädarens medlemsnummer'), KIM);
+		await type(admin.getByLabel(/^Anledning/), 'Arrangerar en egen tävling');
+		await pause(admin, 400);
+		await tap(admin, admin.getByRole('button', { name: 'Lägg till organisationen' }), 700);
+		await expect(admin.getByRole('heading', { level: 1 })).toHaveText(ORGANISATION);
+		await expect(admin.getByTestId('representatives')).toContainText('Ingen har loggat in med numret');
+		await say(admin, 'Företrädaren behöver inte ha loggat in än. Medlemsnumret räcker.', 500);
+		await hush(admin);
+		// Ends the recording: the next one is played after it.
+		await admin.context().close();
+
+		expect(await sql`select id from app_user where member_no = ${KIM}`).toHaveLength(0);
+		const { page: kim } = await actor(browser, 'demo-12-foretradare', DESK5);
+		await signIn(kim, 'Kim');
+		expect((await sql`select groups from app_user where member_no = ${KIM}`)[0].groups).toEqual([]);
+		await kim.waitForLoadState('networkidle').catch(() => undefined);
+		await shown(kim);
+		await expect(kim.getByText('Hej Kim')).toBeVisible();
+		await say(kim, 'Kim är företrädaren, hör inte till någon kår och loggar in för första gången.');
+		await tap(kim, kim.getByRole('link', { name: 'Ny tävling' }), 700);
+		await kim.waitForLoadState('networkidle').catch(() => undefined);
+		await hush(kim);
+		await middle(kim.getByLabel('Namn', { exact: true }));
+		await type(kim.getByLabel('Namn', { exact: true }), NAME);
+		await kim.getByLabel('Datum').fill('2027-09-18');
+		const owner = kim.getByLabel('Arrangerande organisation');
+		await middle(owner);
+		await expect(owner.getByRole('option', { selected: true })).toHaveText(`${ORGANISATION} (utanför Scoutnet)`);
+		await owner.focus();
+		await say(kim, 'Föreningen finns att välja direkt. Bara de som företräder den ser den här.', 400);
+		await tap(kim, kim.getByRole('button', { name: `Skapa ${NAME}` }), 700);
+		await kim.waitForURL(`/admin/${AT}`);
+		const live = kim.getByRole('button', { name: 'Gör tävlingen live' });
+		await middle(live);
+		await say(kim, 'Tävlingen är skapad, och Kim är dess ägare.');
+		expect(await sql`select 1 from competition_member m join app_user u on u.id = m.user_id where u.member_no = ${KIM} and m.role = 'owner'`).toHaveLength(1);
+		await tap(kim, live, 700);
+		await expect(live).toHaveCount(0);
+
+		await hush(kim);
+		await kim.goto(`/t/${AT}`);
+		await expect(kim.getByText(`${ORGANISATION} bjuder in till`)).toBeVisible();
+		await say(kim, 'På tävlingens sida står föreningen som arrangör…');
+		await kim.goto(`/personuppgifter?t=${AT}`);
+		await expect(kim.getByTestId('privacy')).toContainText(`Personuppgiftsansvarig är ${ORGANISATION}.`);
+		await say(kim, '…och den ansvarar för deltagarnas personuppgifter.', 700);
+		await hush(kim);
+		await pause(kim, 600);
+	} finally {
+		await sql`update app_user set name = ${me.name} where id = ${me.id}`;
+		await clear();
+	}
 });

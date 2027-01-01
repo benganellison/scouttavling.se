@@ -108,11 +108,12 @@ export const session = pgTable('session', {
 // ---------- competition ----------
 
 /**
- * The owning organisation: kind and number identify it, the name is copied. Written and read through
- * #lib/server/owningOrganisation.ts. A number without a kind was written by an older version and is a kår.
+ * The owning organisation: kind and number identify it, the name is copied. The number is the kår's in Scoutnet, or
+ * `organisation.id`. Only #lib/server/owningOrganisation.ts writes and compares them: an older version may have left a
+ * kind that is missing or wrong.
  */
 const owningOrganisation = {
-	ownerGroupKind: text('owner_group_kind', { enum: ['kar'] }),
+	ownerGroupKind: text('owner_group_kind', { enum: ['kar', 'organisation'] }),
 	ownerGroupNo: text('owner_group_no'),
 	ownerGroupName: text('owner_group_name')
 };

@@ -434,16 +434,36 @@
 						<span id="hq-help" class="help">Visas för funktionärer och ledare som ”Ring tävlingsledningen”.</span>
 					</div>
 					<div class="field">
-						<label for="owner">Arrangör</label>
 						{#if data.owners.length}
-							<select id="owner" name="owner" bind:value={owner} aria-invalid={errors.owner ? 'true' : undefined} aria-describedby="owner-help">
+							<label for="owner">Arrangerande organisation</label>
+							<select
+								id="owner"
+								name="owner"
+								bind:value={owner}
+								aria-invalid={errors.owner ? 'true' : undefined}
+								aria-describedby={errors.owner ? 'err-owner owner-help' : 'owner-help'}
+							>
 								{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
 							</select>
-							<span id="owner-help" class="help">Kåren eller distriktet som står bakom tävlingen. Hämtas från ditt Scoutnet-medlemskap.</span>
+							{#if errors.owner}<span class="error-text" id="err-owner">{errors.owner}</span>{/if}
+							<span id="owner-help" class="help">
+								Den som står bakom tävlingen och ansvarar för deltagarnas personuppgifter: din kår eller ditt distrikt i Scoutnet, eller en organisation utanför
+								Scoutnet som du företräder.
+							</span>
 						{:else}
-							<p class="muted">Ditt konto är inte kopplat till någon kår i Scoutnet, så du kan inte välja arrangör.</p>
+							<strong>Arrangerande organisation</strong>
+							<div data-testid="no-owner">
+								<p class={errors.owner ? 'form-error' : 'muted'} role={errors.owner ? 'alert' : undefined}>
+									Du har ingen organisation att välja, så du kan inte skapa en tävling. Ditt konto är inte kopplat till någon kår i Scoutnet, och du företräder
+									ingen organisation utanför Scoutnet.
+								</p>
+								<p class="muted">
+									Har du nyss gått med i en kår? Logga ut och in igen. Ska en förening utanför Scoutnet arrangera tävlingen? Be {#if data.operatorEmail}<a
+											href="mailto:{data.operatorEmail}">{data.operatorEmail}</a
+										>{:else}den som driver tjänsten{/if} att lägga till den.
+								</p>
+							</div>
 						{/if}
-						{#if errors.owner}<span class="error-text" id="err-owner">{errors.owner}</span>{/if}
 					</div>
 				</section>
 

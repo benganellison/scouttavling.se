@@ -1,6 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { CHECKPOINT_ITEM, daysBetween, DEFAULT_ITEM } from '@scouttavling/domain';
+import { OPERATOR_EMAIL } from '$app/env/private';
 import { db, schema, type Tx } from '#lib/server/db/index.ts';
 import { requireUser } from '#lib/server/auth.ts';
 import { insertCompetition } from '#lib/server/competitions.ts';
@@ -11,7 +12,7 @@ import { checkbox, checkField, formInput, isoDate, optionalInt, parseForm, text 
 import { loadSeriesBranding } from '#lib/server/assets.ts';
 import { editionYearOf, editionsOf, organisedSeries, organisesEdition, slugTaken } from '#lib/server/series.ts';
 import { isReservedSlug } from '#lib/routing/slugs.ts';
-import { chooseOwner, mayChooseOwner, ownerChoices } from '#lib/server/owningOrganisation.ts';
+import { CHOOSE_OWNER, chooseOwner, mayChooseOwner, ownerChoices } from '#lib/server/owningOrganisation.ts';
 import { editionSlug } from '#lib/series/names.ts';
 import { publicHost } from '#lib/server/origin.ts';
 
@@ -79,12 +80,12 @@ async function seriesOptions(userId: string): Promise<SeriesOption[]> {
 export async function load(event) {
 	const user = requireUser(event);
 	const [owners, series] = await Promise.all([ownerChoices(db, user.id), seriesOptions(user.id)]);
-	return { owners, presets: PRESET_TRACKS, series };
+	// The operator can add an organisation, for somebody who has nothing to choose.
+	return { owners, presets: PRESET_TRACKS, series, operatorEmail: OPERATOR_EMAIL ?? null };
 }
 
 type Errors = Record<string, string>;
 
-const CHOOSE_OWNER = 'Välj vilken kår eller vilket distrikt som äger tävlingen.';
 /** The choice was taken from the person after the form was checked. Nothing is created. */
 class OwnerRefused extends Error {}
 

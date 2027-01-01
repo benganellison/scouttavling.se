@@ -83,7 +83,7 @@
 				{#if eB.hqPhone}<span class="error-text" id="err-hqPhone">{eB.hqPhone}</span>{/if}
 			</div>
 			<div class="field">
-				<label for="owner">Arrangör</label>
+				<label for="owner">Arrangerande organisation</label>
 				<select id="owner" name="owner" value={data.owner} aria-invalid={eB.owner ? 'true' : undefined} aria-describedby={eB.owner ? 'err-owner' : undefined}>
 					{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
 				</select>
