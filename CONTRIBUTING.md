@@ -23,7 +23,7 @@ npm run db:reset                               # migrate + demo data (backup fir
 npm run dev                                    # http://localhost:5173 → /login → "Logga in som Bengt"
 ```
 
-Demo data (`npm run db:seed` re-creates it): the series **GökOpen** with the closed, archived `gokopen-2026` and the current `gokopen-2027` (single day, 14 stations including a "Mål" with 4 items, 14 patrols, some scores, a tie between 112 and 137), and **GökHajk** with `gokhajk-2027` (3 days). Bengt owns both; Anna is a second, invented user.
+Demo data (`npm run db:seed` re-creates it): the series **GökOpen** with the closed, archived `gokopen-2026` and the current `gokopen-2027` (single day, 14 stations including a "Mål" with 4 items, 14 patrols, some scores, a tie between 112 and 137), and **GökHajk** with `gokhajk-2027` (3 days). Bengt owns both; Anna is a second, invented user. The login page also has Kim, who doesn't belong to a kår.
 
 Running several dev servers (e.g. one for e2e): `PORT=5204 scripts/dev-server.sh start|stop` in `apps/web`. Don't `pkill` vite.
 

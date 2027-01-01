@@ -252,6 +252,7 @@ The older version deletes a patrol at once when somebody removes it, and doesn't
 **Back to a version without organisations outside Scoutnet** (before `0007_owning_organisation_kind`): nothing has to be done in the database, before or after. That version still shows the name of such an organisation as arranger, but knows nothing about kinds or representatives:
 
 - Nobody can choose the organisation for a new competition.
+- The audit log shows that an organisation was added as `organisation.add`, without its name.
 - **"Grundinfo" in the settings of its competitions can't be saved** without choosing one of the person's own kårer, which makes that kår responsible for the personal data. Tell the organisers to wait with it.
 - A competition that is given a kår there keeps the kind `organisation`, and a copy of one that the organisation owns, such as next year's, gets no kind.
 
