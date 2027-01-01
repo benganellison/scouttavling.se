@@ -71,6 +71,20 @@ export default ts.config(
 		files: ['apps/web/e2e/**/*.ts'],
 		rules: { 'no-empty-pattern': 'off' }
 	},
+	// The server's log
+	{
+		files: ['apps/web/src/**/*.ts', 'packages/domain/src/**/*.ts'],
+		ignores: [
+			'apps/web/src/lib/server/errorLog.ts',
+			// Runs only on the phone.
+			'apps/web/src/lib/field/app.svelte.ts',
+			'**/*.test.ts'
+		],
+		rules: {
+			// The rule has no message of its own: log an error with logError (lib/server/errorLog.ts).
+			'no-console': 'error'
+		}
+	},
 	// Removed patrols and members
 	{
 		files: ['apps/web/src/**/*.{ts,svelte}'],

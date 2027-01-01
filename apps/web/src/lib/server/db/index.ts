@@ -14,6 +14,7 @@ const g = globalThis as unknown as { __pgClient?: ReturnType<typeof postgres>; _
 const client = (g.__pgClient ??= postgres(DATABASE_URL, {
 	max: 20,
 	idle_timeout: 60,
+	onnotice: () => {},
 	connection: { lock_timeout: 5000, statement_timeout: 30000 }
 }));
 
@@ -26,6 +27,7 @@ export const db = drizzle(client, { schema });
 export const healthSql = (g.__healthClient ??= postgres(DATABASE_URL, {
 	max: 1,
 	idle_timeout: 60,
+	onnotice: () => {},
 	connect_timeout: 3,
 	connection: { statement_timeout: 2000 }
 }));

@@ -550,7 +550,7 @@ Reviewed for long-term maintenance by volunteers. **Fixed:**
 - **Boundaries** are lint rules (01 §0); two breaks were fixed (lib/server importing a route folder and a UI module).
 - **One copy** each of: AES-GCM sealing (`lib/server/sealed.ts`), QR rendering (`qr.ts`), invite code (`invites.ts`, moved out of a route), `Tx`/`Queryable`/`CompRow` (`db/index.ts`), the patrol status list (`PATROL_STATUSES` in domain; the database enum is checked against it at compile time), the "finish report" rule (`isFinishReport`) and the undo rule (`statusAfterUndo`, now unit-tested). `STATUS_LABEL` is `PATROL_STATUS_LABEL` / `COMP_STATUS_LABEL`.
 - **Types:** `score_conflict.existing/incoming` are typed (`ConflictExisting`/`ConflictIncoming` in `schema.ts`), as is a stored command result.
-- **Errors:** `handleError` logs unexpected errors as one JSON line with an id, shown on the error page ("felkod …"). It logs the route pattern, never the URL, because some paths contain secrets.
+- **Errors:** `handleError` logs unexpected errors as one JSON line with an id, shown on the error page ("felkod …"). It logs the route pattern, never the URL, because some paths contain secrets. What a line holds: 04 §6.5.
 - **Docs:** 01 §0 "As built", status banners, `CONTRIBUTING.md`; dead code and the broken root Playwright config removed.
 
 **Done in a second round:**

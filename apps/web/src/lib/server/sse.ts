@@ -7,6 +7,7 @@ import postgres from 'postgres';
 import { DATABASE_URL } from '$app/env/private';
 import { db, schema } from './db/index.ts';
 import { latestSeq } from './changes.ts';
+import { logError } from './errorLog.ts';
 
 export interface ChangeRow {
 	seq: number;
@@ -57,7 +58,7 @@ class Hub {
 					// (Re)connected: catch up everyone from their cursor.
 					() => this.pumpAll()
 				)
-				.catch((e) => console.error('[live] LISTEN failed, relying on poll', e));
+				.catch((e) => logError('live: LISTEN failed, relying on poll', e));
 		}
 		if (!this.poll) this.poll = setInterval(() => this.pumpAll(), 3000);
 	}
@@ -113,7 +114,7 @@ class Hub {
 					if (rows.length === 500) this.again.add(competitionId);
 				} while (this.again.has(competitionId));
 			} catch (e) {
-				console.error('[live] pump failed', e);
+				logError('live: reading changes', e);
 			} finally {
 				this.pumping.delete(competitionId);
 			}
@@ -167,7 +168,7 @@ export function sseResponse(
 			const unsubscribe = hub.subscribe(competitionId, {
 				cursor,
 				deliver: (rows) => {
-					void Promise.resolve(onRows(rows, send)).catch((e) => console.error('[live] sse', e));
+					void Promise.resolve(onRows(rows, send)).catch((e) => logError('live: sending changes', e));
 				}
 			});
 			const beat = setInterval(() => send(`: hb ${Date.now()}\n\n`), HEARTBEAT_MS);
