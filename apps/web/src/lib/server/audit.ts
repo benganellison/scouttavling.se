@@ -4,10 +4,8 @@ import { shownName, type LoggedOwner } from './owningOrganisation.ts';
 
 /**
  * The append-only audit log (docs/architecture/04-security-and-operations.md §10). The only write
- * path is `writeAudit`; a DB trigger refuses UPDATE/DELETE. Rows hold ids only: names are looked up
- * when the log is read, so removing a user's or a competition's personal data never needs to touch it.
- * The exception is the name of a kår, which is in no table of ours.
- * The `reason` text is free text from an organiser or site admin and must never name patrol members.
+ * path is `writeAudit`; a DB trigger refuses UPDATE/DELETE. What rows hold, and what must never be in
+ * them: §10.3.
  */
 
 export type AuditActorKind = (typeof schema.auditLog.$inferInsert)['actorKind'];

@@ -87,7 +87,6 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 }
 
 interface Login {
-	/** null until somebody has logged in with the number. */
 	name: string | null;
 	suspended: boolean;
 }

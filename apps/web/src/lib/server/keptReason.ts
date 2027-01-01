@@ -22,9 +22,7 @@ export const reasonField = v.pipe(
 );
 
 interface KnownNumbers {
-	/** Also ones too short to be recognised by themselves. */
 	memberNos: readonly string[];
-	/** Of the organisation that it is about: allowed. */
 	orgNo?: string;
 }
 
