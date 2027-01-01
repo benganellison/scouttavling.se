@@ -89,10 +89,10 @@ describe('validateRegistration', () => {
 		expect(r.ok).toBe(true);
 		if (r.ok) expect(r.data.contactEmail).toBe('maria@example.org');
 	});
-	it('rejects an unknown class', () => {
+	it('rejects a class that isn’t there', () => {
 		const r = validateRegistration({ ...valid, trackId: '0190f3a0-0000-4000-8000-000000000999' }, [TRACK]);
 		expect(r.ok).toBe(false);
-		if (!r.ok) expect(r.errors.trackId).toBe('Välj en klass');
+		if (!r.ok) expect(r.errors.trackId).toBe('Välj en annan klass: den här finns inte längre.');
 	});
 	it('reports field errors with step-mapped keys', () => {
 		const r = validateRegistration(

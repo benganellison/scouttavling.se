@@ -3,6 +3,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { patrolColumns } from '#lib/server/contact.ts';
 import { db, schema } from '#lib/server/db/index.ts';
+import { inCompetition, unlessArchived } from '#lib/server/inCompetition.ts';
 import { itemDef } from '#lib/server/scores.ts';
 import { correctScore, decisionsAbout, leadDeed } from '#lib/server/reports.ts';
 import { PATROL_STATUS_LABEL } from '#lib/ui/patrols/labels.ts';
@@ -192,15 +193,12 @@ export const actions = {
 		if (r.data.value === null && isScorable(item.mode)) return fail(400, { itemId, message: 'Välj poäng' });
 		const { style, baseVersion, reason } = r.data;
 		const value = r.data.value ?? 0;
-		const res = await correctScore({
-			competitionId: comp.id,
-			patrolId: p.id,
-			itemId,
-			raw: { value, style },
-			baseVersion,
-			by: { kind: 'hq', userId: user.id },
-			reason: reason || null
-		});
+		const correction = { patrolId: p.id, itemId, raw: { value, style }, baseVersion, by: { kind: 'hq' as const, userId: user.id }, reason: reason || null };
+		const res = await unlessArchived(
+			() => inCompetition(comp.id, (c) => correctScore(c, correction)),
+			(message) => fail(409, { itemId, message })
+		);
+		if (!('result' in res)) return res;
 		if (res.result === 'rejected') return fail(400, { itemId, message: res.reason });
 		if (res.result === 'stale') return fail(409, { itemId, message: 'Poängen har ändrats, titta igen. Nu visas den senaste poängen.' });
 		if (res.result === 'duplicate') return { itemId, saved: false, message: 'Oförändrat — samma poäng var redan sparad.' };

@@ -8,7 +8,8 @@ import { forgetConflictAcks } from '#lib/server/alarmAcks.ts';
 import { requireCompetition, type CompetitionRole } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { checkField, formInput, parseForm } from '#lib/server/forms.ts';
-import { deleteMemberForever, deletePatrolForever, isRemoved, removedIn, restoreMember, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
+import { inCompetition, unlessArchived } from '#lib/server/inCompetition.ts';
+import { deleteMemberForever, deletePatrolForever, isRemoved, removedIn, restoreMembers, restorePatrol, type DeletedForever } from '#lib/server/patrols.ts';
 import { listed } from '#lib/words.ts';
 import type { RemovalAnswer, Undo } from '#lib/ui/patrols/removal.ts';
 
@@ -41,9 +42,18 @@ const MEMBER_GONE =
 /** Rolls the restore back until the organiser has said yes to one patrol more than the limit. */
 class Full extends Error {}
 
+/** The notice also says when the competition is archived, whichever action it is. */
+const orArchived =
+	<A>(action: (event: RequestEvent) => Promise<A>) =>
+	(event: RequestEvent) =>
+		unlessArchived(
+			() => action(event),
+			(text) => warn(text)
+		);
+
 /** Brings patrols and members back. For every page that offers it. */
 export const restoreActions = {
-	restorePatrol: async (event: RequestEvent) => {
+	restorePatrol: orArchived(async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug!, RESTORERS);
 		const form = parseForm(RestorePatrolSchema, formInput(await event.request.formData()));
 		if (!form.ok) return warn(PATROL_GONE);
@@ -51,11 +61,15 @@ export const restoreActions = {
 		const [which] = (await removedIn(comp.id, { patrolId: id })).patrols;
 		const name = which ? `${which.number} ${which.name}` : '';
 		try {
-			const { result, overFull } = await db.transaction(async (tx) => {
-				const res = await restorePatrol(tx, comp.id, id);
-				if (res.overFull && !anyway) throw new Full();
-				return res;
-			});
+			const { result, overFull } = await inCompetition(
+				comp.id,
+				async (c) => {
+					const res = await restorePatrol(c, id);
+					if (res.overFull && !anyway) throw new Full();
+					return res;
+				},
+				{ lock: 'edit' }
+			);
 			if (result === 'restored') forgetConflictAcks(comp.id);
 			if (result === 'gone') return warn(PATROL_GONE);
 			if (result === 'already') return ok('Patrullen är redan återställd.');
@@ -68,19 +82,15 @@ export const restoreActions = {
 			if (!(e instanceof Full)) throw e;
 			return warn(`Tävlingen är full (högst ${comp.maxPatrols} patruller). Vill du återställa patrull ${name} ändå?`, id);
 		}
-	},
+	}),
 	/** One or several `id`, all brought back or, where the patrol is full, said not to be. */
-	restoreMembers: async (event: RequestEvent) => {
+	restoreMembers: orArchived(async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug!, RESTORERS);
 		const form = parseForm(RestoreMembersSchema, formInput(await event.request.formData(), ['id']));
 		if (!form.ok) return warn(MEMBER_GONE);
 		const ids = form.data.id;
 		const removed = new Map((await removedIn(comp.id)).members.map((m) => [m.id, m]));
-		const results = await db.transaction(async (tx) => {
-			const out: { id: string; result: Awaited<ReturnType<typeof restoreMember>> }[] = [];
-			for (const id of ids) out.push({ id, result: await restoreMember(tx, comp.id, id) });
-			return out;
-		});
+		const results = await inCompetition(comp.id, (c) => restoreMembers(c, ids));
 		const names = (result: string) => results.filter((r) => r.result === result && removed.has(r.id)).map((r) => fullName(removed.get(r.id)!));
 		const [back, full] = [names('restored'), names('full')];
 		const patrol = removed.get(ids[0]);
@@ -92,23 +102,25 @@ export const restoreActions = {
 		if (full.length) return warn(text.join(' '));
 		if (text.length) return ok(text.join(' '));
 		return results.some((r) => r.result === 'already') ? ok('Medlemmen är redan återställd.') : warn(MEMBER_GONE);
-	}
+	})
 };
 
 /** "Radera permanent": only on Borttagna. */
 export const deleteActions = {
-	deletePatrol: async (event: RequestEvent) => {
+	deletePatrol: orArchived(async (event) => {
 		const { comp, user, id } = await toDelete(event);
-		const result: DeletedForever = id ? await db.transaction((tx) => deletePatrolForever(tx, comp.id, id, { kind: 'user', userId: user.id })) : 'gone';
+		const result: DeletedForever = id
+			? await inCompetition(comp.id, (c) => deletePatrolForever(c, id, { kind: 'user', userId: user.id }), { lock: 'edit' })
+			: 'gone';
 		if (result === 'deleted') return ok('Patrullen är raderad permanent.');
 		return warn(result === 'present' ? 'Patrullen är återställd av någon annan, och raderades inte.' : 'Patrullen är redan raderad permanent.');
-	},
-	deleteMember: async (event: RequestEvent) => {
+	}),
+	deleteMember: orArchived(async (event) => {
 		const { comp, user, id } = await toDelete(event);
-		const result: DeletedForever = id ? await db.transaction((tx) => deleteMemberForever(tx, comp.id, id, { kind: 'user', userId: user.id })) : 'gone';
+		const result: DeletedForever = id ? await inCompetition(comp.id, (c) => deleteMemberForever(c, id, { kind: 'user', userId: user.id })) : 'gone';
 		if (result === 'deleted') return ok('Medlemmen är raderad permanent.');
 		return warn(result === 'present' ? 'Medlemmen är återställd av någon annan, och raderades inte.' : 'Medlemmen är redan raderad permanent.');
-	}
+	})
 };
 
 async function toDelete(event: RequestEvent) {

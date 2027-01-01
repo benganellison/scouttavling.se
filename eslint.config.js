@@ -10,6 +10,7 @@ const restrict = (patterns) => ['error', { patterns }];
 const WITH_REMOVED = [
 	'apps/web/src/lib/server/db/schema.ts',
 	'apps/web/src/lib/server/contact.ts',
+	'apps/web/src/lib/server/inCompetition.ts',
 	'apps/web/src/lib/server/patrols.ts',
 	'apps/web/src/lib/server/patrolStatus.ts',
 	'apps/web/src/lib/server/scores.ts',
@@ -21,6 +22,24 @@ const WITH_REMOVED = [
 ];
 /** Personal data: here the removed ones must never be left out. */
 const ONLY_WITH_REMOVED = ['apps/web/src/lib/server/personalData.ts', 'apps/web/src/lib/server/personalDataExport.ts', 'apps/web/src/lib/server/anonymise.ts'];
+
+/** The files that write to the database without `inCompetition` (ADR-0017), each with its reason. */
+const OUTSIDE_THE_ENTRY = [
+	// The entry itself.
+	'apps/web/src/lib/server/inCompetition.ts',
+	// Sessions and accounts, which belong to no competition.
+	'apps/web/src/lib/server/auth.ts',
+	// A series' owners and organisers. Those of a competition go through the entry.
+	'apps/web/src/lib/server/ownership.ts',
+	// Shows or hides an edition under "Tidigare år", also an archived one. One statement, and no phone or live screen shows it.
+	'apps/web/src/routes/admin/series/[[]slug[]]/+page.server.ts',
+	// Suspends users, and gives site admins their own access. Suspending a competition goes through the entry.
+	'apps/web/src/lib/server/siteAdmin.ts',
+	// Reads everything as it was at one moment, also in an archived competition.
+	'apps/web/src/lib/server/personalDataExport.ts',
+	// Run by hand: makes a new competition, which nobody else sees until it is done.
+	'apps/web/src/lib/server/gokappImport.ts'
+];
 
 export default ts.config(
 	{
@@ -73,6 +92,21 @@ export default ts.config(
 					selector: 'MemberExpression[object.name=/^(s|schema)$/][property.name=/^(patrol|member)$/]',
 					message: 'Personal data includes removed patrols and members: use patrolWithRemoved and memberWithRemoved.'
 				}
+			]
+		}
+	},
+	// Changes in a competition
+	{
+		files: ['apps/web/src/lib/server/**/*.ts', 'apps/web/src/routes/**/*.ts', 'apps/web/src/*.ts'],
+		ignores: [...OUTSIDE_THE_ENTRY, '**/*.test.ts', 'apps/web/src/lib/server/testing/**'],
+		rules: {
+			'no-restricted-properties': [
+				'error',
+				...['transaction', 'insert', 'update', 'delete'].map((property) => ({
+					object: 'db',
+					property,
+					message: 'Change a competition through inCompetition (lib/server/inCompetition.ts) and write with c.tx. ADR-0017.'
+				}))
 			]
 		}
 	},

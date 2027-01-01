@@ -6,10 +6,11 @@ import { calculateJwkThumbprint, importJWK, SignJWT, type JWK } from 'jose';
 import { db, schema, type CompRow } from '#lib/server/db/index.ts';
 import { sha256 } from '#lib/server/auth.ts';
 import { itemDef } from '#lib/server/scores.ts';
-import { recordChange } from '#lib/server/changes.ts';
+import { recordChange, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { withoutLeadMark } from '#lib/names.ts';
 import { fromWallClock } from '@scouttavling/domain';
 import { GRANT_TYP, uuidv7, type JoinResponse } from '#lib/field/protocol.ts';
+import { inPhonesCompetition } from './device.ts';
 import { signingKey, GRANT_ISSUER } from './keys.ts';
 import { stationCodeMap } from '../queries.ts';
 
@@ -54,6 +55,8 @@ export async function inviteInfo(secret: string) {
 	};
 }
 
+const unknownInvite = (): never => error(404, 'Inbjudan finns inte eller har ersatts');
+
 /** Phones per invite (a station rarely has more than a handful of volunteers). */
 const MAX_DEVICES_PER_INVITE = 25;
 
@@ -82,14 +85,14 @@ export async function redeemInvite(input: { secret: unknown; displayName: unknow
 	} catch {
 		error(400, 'Ogiltig enhetsnyckel');
 	}
-	if (!/^[A-Za-z0-9_-]{16,64}$/.test(secret)) error(404, 'Inbjudan finns inte eller har ersatts');
+	if (!/^[A-Za-z0-9_-]{16,64}$/.test(secret)) unknownInvite();
 	const [row] = await db
 		.select({ invite: schema.invite, comp: schema.competition })
 		.from(schema.invite)
 		.innerJoin(schema.competition, eq(schema.competition.id, schema.invite.competitionId))
 		.where(eq(schema.invite.secretHash, await sha256(secret)))
 		.limit(1);
-	if (!row || row.invite.revokedAt) error(404, 'Inbjudan finns inte eller har ersatts');
+	if (!row || row.invite.revokedAt) unknownInvite();
 	const { invite, comp } = row;
 	if (comp.status === 'closed') error(410, 'Tävlingen är avslutad');
 	refuseIfSuspended(comp);
@@ -106,14 +109,22 @@ export async function redeemInvite(input: { secret: unknown; displayName: unknow
 				(s) => s.id
 			);
 	const jkt = await calculateJwkThumbprint(jwk);
-	const device = await db.transaction(async (tx) => {
-		const [d] = await tx
+	const add = async (c: HeldCompetition) => {
+		// Read again, and kept as it is until the phone is saved: a code that is replaced or gone is unknown.
+		const [current] = await c.tx
+			.select({ id: schema.invite.id })
+			.from(schema.invite)
+			.where(and(eq(schema.invite.id, invite.id), isNull(schema.invite.revokedAt)))
+			.for('share');
+		if (!current) unknownInvite();
+		const [d] = await c.tx
 			.insert(schema.device)
-			.values({ competitionId: comp.id, inviteId: invite.id, role: invite.role, stationIds, displayName, isLead: invite.lead, publicJwk: jwk as JsonWebKey })
+			.values({ competitionId: c.id, inviteId: invite.id, role: invite.role, stationIds, displayName, isLead: invite.lead, publicJwk: jwk as JsonWebKey })
 			.returning();
-		await recordChange(tx, comp.id, 'device', d.id);
+		recordChange(c, 'device', d.id);
 		return d;
-	});
+	};
+	const device = await inPhonesCompetition(comp.id, add, unknownInvite);
 	const key = await signingKey();
 	const exp = grantExpiry(comp);
 	const grant = await new SignJWT({ cid: comp.id, role: invite.role, stations: stationIds, gen: invite.generation, name: displayName, cnf: { jkt } })

@@ -2,7 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { anonymiseCompetition, patrolDataCounts } from '#lib/server/anonymise.ts';
+import { anonymiseCompetition, NotClosed, patrolDataCounts } from '#lib/server/anonymise.ts';
 
 const count = (rows: { n: number }[]) => rows[0]?.n ?? 0;
 
@@ -36,12 +36,18 @@ export async function load(event) {
 export const actions = {
 	default: async (event) => {
 		const { comp, user } = await requireCompetition(event, event.params.slug, [...REMOVERS]);
-		if (comp.status !== 'closed') return fail(409, { error: 'Avsluta tävlingen först.' });
+		const notClosed = () => fail(409, { error: 'Avsluta tävlingen först.' });
+		if (comp.status !== 'closed') return notClosed();
 		const typed = String((await event.request.formData()).get('confirm') ?? '').trim();
 		if (typed.toLocaleLowerCase('sv-SE') !== comp.name.trim().toLocaleLowerCase('sv-SE')) {
 			return fail(400, { error: `Skriv tävlingens namn exakt: ${comp.name}`, typed });
 		}
-		await anonymiseCompetition(comp.id, { kind: 'user', userId: user.id });
+		try {
+			await anonymiseCompetition(comp.id, { kind: 'user', userId: user.id });
+		} catch (e) {
+			if (e instanceof NotClosed) return notClosed();
+			throw e;
+		}
 		redirect(303, `/admin/${comp.slug}?arkiverad=1`);
 	}
 };

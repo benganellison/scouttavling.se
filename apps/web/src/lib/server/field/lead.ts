@@ -1,11 +1,12 @@
 /** A station lead's decisions and corrections (POST …/lead): verified, and carried out at once or not at all. */
 import { isDeepStrictEqual } from 'node:util';
 import { and, eq } from 'drizzle-orm';
-import { db, schema, type Tx } from '#lib/server/db/index.ts';
+import { db, schema } from '#lib/server/db/index.ts';
+import type { HeldCompetition } from '#lib/server/inCompetition.ts';
 import { correctScore, decideConflict, NOT_LEAD, type Decider } from '#lib/server/reports.ts';
 import type { LeadAnswer, LeadRequest } from '#lib/field/protocol.ts';
 import { CommandVerifyError, verifyLeadJws } from '#lib/field/verify.ts';
-import { noteContact, type DeviceContext } from './device.ts';
+import { asPhone, noteContact, type DeviceContext } from './device.ts';
 
 type Refused = Extract<LeadAnswer, { ok: false }>;
 
@@ -17,15 +18,15 @@ class Refusal extends Error {
 }
 const refused = (code: Refused['code'], message: string): Refused => ({ ok: false, code, message });
 
-async function carryOut(tx: Tx, ctx: DeviceContext, body: LeadRequest): Promise<LeadAnswer> {
+async function carryOut(c: HeldCompetition, ctx: DeviceContext, body: LeadRequest): Promise<LeadAnswer> {
 	const by: Decider = { kind: 'lead', deviceId: ctx.device.id, stationIds: ctx.claims.stations, commandId: body.requestId };
 	if (body.type === 'Decide') {
-		const r = await decideConflict(ctx.comp.id, body.conflictId, body.choice, body.seen, by, tx);
+		const r = await decideConflict(c, body.conflictId, body.choice, body.seen, by);
 		return r.ok ? r : refused(r.code, r.message);
 	}
 	const { patrolId, itemId, baseVersion, seen } = body;
 	const raw = body.type === 'Correct' ? { value: body.value, style: body.style } : null;
-	const r = await correctScore({ competitionId: ctx.comp.id, patrolId, itemId, raw, baseVersion, seen, by }, tx);
+	const r = await correctScore(c, { patrolId, itemId, raw, baseVersion, seen, by });
 	switch (r.result) {
 		case 'rejected':
 			return refused(r.code, r.reason);
@@ -93,7 +94,8 @@ async function answerRequest(ctx: DeviceContext, jws: string): Promise<LeadAnswe
 		if (!done) return refused('not_lead', NOT_LEAD);
 	}
 	try {
-		return await db.transaction(async (tx) => {
+		return await asPhone(ctx, async (c) => {
+			const { tx } = c;
 			// Reserves the id. A copy sent at the same time waits here until this one is done, then reads its answer.
 			const [fresh] = await tx
 				.insert(schema.command)
@@ -115,7 +117,7 @@ async function answerRequest(ctx: DeviceContext, jws: string): Promise<LeadAnswe
 					throw new Refusal(refused('invalid', 'Begäran finns redan.'));
 				return { ok: true as const, message };
 			}
-			const answer = await carryOut(tx, ctx, body);
+			const answer = await carryOut(c, ctx, body);
 			if (!answer.ok) throw new Refusal(answer);
 			await tx
 				.update(schema.command)

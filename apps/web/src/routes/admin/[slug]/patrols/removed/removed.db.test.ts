@@ -15,6 +15,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('pages for removed patrols and members (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
+	const { inCompetition } = await import('#lib/server/inCompetition.ts');
 	const p = await import('#lib/server/patrols.ts');
 	const { registerPatrol } = await import('#lib/server/registration.ts');
 	const { listAudit } = await import('#lib/server/audit.ts');
@@ -70,9 +71,9 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 	const scout = (firstName: string, isLeader = false) => ({ firstName, lastName: 'Påhittad', isLeader });
 	const by = () => ({ via: 'organiser' as const, userId: users.organiser });
 	const create = (name: string, members = [scout('Alva', true), scout('Bo')]) =>
-		db.transaction((tx) => p.createPatrol(tx, comp.id, { name, trackId, members }, by()));
-	const remove = (id: string) => db.transaction((tx) => p.removePatrol(tx, comp.id, id, by()));
-	const update = (id: string, values: Parameters<typeof p.updatePatrol>[3]) => db.transaction((tx) => p.updatePatrol(tx, comp.id, id, values, by()));
+		inCompetition(comp.id, (c) => p.createPatrol(c, { name, trackId, members }, by()), { lock: 'edit' });
+	const remove = (id: string) => inCompetition(comp.id, (c) => p.removePatrol(c, id, by()));
+	const update = (id: string, values: Parameters<typeof p.updatePatrol>[2]) => inCompetition(comp.id, (c) => p.updatePatrol(c, id, values, by()));
 	const state = async () => ({
 		patrols: await db
 			.select()
@@ -162,7 +163,7 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			await remove(id);
 			const wolves = (await state()).patrols.find((x) => x.name === 'Vargarna')!.id;
 			await update(wolves, { members: [scout('Cleo', true), scout('Eva')] });
-			await db.transaction((tx) => p.updatePatrol(tx, comp.id, wolves, { members: [scout('Cleo', true)] }, { via: 'manage_link', userId: null }));
+			await inCompetition(comp.id, (c) => p.updatePatrol(c, wolves, { members: [scout('Cleo', true)] }, { via: 'manage_link', userId: null }));
 
 			const page = await removed('organiser');
 			expect(page.patrols).toMatchObject([
@@ -436,8 +437,8 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			const { id, manageToken } = await register();
 			const params = { token: manageToken };
 			let saving!: Promise<unknown>;
-			await db.transaction(async (tx) => {
-				await p.removePatrol(tx, comp.id, id, by());
+			await inCompetition(comp.id, async (c) => {
+				await p.removePatrol(c, id, by());
 				// The page still finds the patrol, and then has to wait for the removal.
 				saving = answer(() => managePage.actions.save(event('nobody', { params, form })));
 				await new Promise((r) => setTimeout(r, 400));

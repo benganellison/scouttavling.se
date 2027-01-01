@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
 import { isFinishReport, nextPatrolStatus, sameScore, statusAfterUndo, type DecidedBy, type ScoreDecision, type ScoreItemDef } from '@scouttavling/domain';
-import { schema, type CompRow, type Tx } from './db/index.ts';
-import { recordChange } from './changes.ts';
+import { schema, type CompRow } from './db/index.ts';
+import { recordChange, type HeldCompetition } from './inCompetition.ts';
 import { setPatrolStatus } from './patrolStatus.ts';
 
 /**
@@ -51,7 +51,6 @@ export const deciderOf = (decision: ScoreDecision | null, by: Pick<Actor, 'lead'
 export const typedByLead = (s: Pick<ScoreRow, 'origin' | 'decidedBy'>) => s.origin === 'admin' && s.decidedBy === 'lead';
 
 export interface ScoreTarget {
-	competitionId: string;
 	patrolId: string;
 	item: ItemRow;
 }
@@ -77,13 +76,13 @@ export interface NewScore {
  * a later day brings a camp patrol back on the course. Lives here so phone, HQ
  * correction and paper entry behave the same. Resigned/finished are never touched.
  */
-async function applyStatusRules(tx: Tx, w: ScoreTarget, by: Actor) {
+async function applyStatusRules(c: HeldCompetition, w: ScoreTarget, by: Actor) {
+	const { tx } = c;
 	const { item } = w;
 	const [p] = await tx
 		.select({ id: schema.patrolWithRemoved.id, status: schema.patrolWithRemoved.status })
 		.from(schema.patrolWithRemoved)
 		.where(eq(schema.patrolWithRemoved.id, w.patrolId))
-		.for('update')
 		.limit(1);
 	if (!p || p.status === 'resigned' || p.status === 'finished') return;
 	const [st] = await tx
@@ -94,7 +93,7 @@ async function applyStatusRules(tx: Tx, w: ScoreTarget, by: Actor) {
 	const days = await tx
 		.select({ id: schema.day.id })
 		.from(schema.day)
-		.where(eq(schema.day.competitionId, w.competitionId))
+		.where(eq(schema.day.competitionId, c.id))
 		.orderBy(asc(schema.day.sort), asc(schema.day.date));
 	const dayIndex = (id: string | null | undefined) => {
 		const i = id ? days.findIndex((d) => d.id === id) : -1;
@@ -136,8 +135,7 @@ async function applyStatusRules(tx: Tx, w: ScoreTarget, by: Actor) {
 		latestDay
 	});
 	if (!next) return;
-	await setPatrolStatus(tx, {
-		competitionId: w.competitionId,
+	await setPatrolStatus(c, {
 		patrolId: p.id,
 		from: p.status,
 		to: next,
@@ -147,17 +145,9 @@ async function applyStatusRules(tx: Tx, w: ScoreTarget, by: Actor) {
 	});
 }
 
-/**
- * Lock order for every score write: the patrol row first, then the score, then change_seq (in
- * recordChange). Patrol edits, the start & finish desk and imports also take the patrol first,
- * so the two can never deadlock.
- */
-export async function lockPatrol(tx: Tx, patrolId: string) {
-	await tx.select({ id: schema.patrolWithRemoved.id }).from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, patrolId)).for('update').limit(1);
-}
-
 /** Applies statusAfterUndo (packages/domain) after a report is voided. */
-async function statusAfterVoid(tx: Tx, w: ScoreTarget, by: Actor) {
+async function statusAfterVoid(c: HeldCompetition, w: ScoreTarget, by: Actor) {
+	const { tx } = c;
 	const [p] = await tx
 		.select({ id: schema.patrolWithRemoved.id, status: schema.patrolWithRemoved.status })
 		.from(schema.patrolWithRemoved)
@@ -179,11 +169,11 @@ async function statusAfterVoid(tx: Tx, w: ScoreTarget, by: Actor) {
 		.where(and(eq(schema.score.patrolId, p.id), eq(schema.score.state, 'active')));
 	const next = statusAfterUndo({ current: p.status, undone: voided, remaining });
 	if (!next) return;
-	await setPatrolStatus(tx, { competitionId: w.competitionId, patrolId: p.id, from: p.status, to: next, deviceId: by.deviceId, userId: by.userId });
+	await setPatrolStatus(c, { patrolId: p.id, from: p.status, to: next, deviceId: by.deviceId, userId: by.userId });
 }
 
-async function addRevision(tx: Tx, s: ScoreRow, by: Actor) {
-	await tx.insert(schema.scoreRevision).values({
+async function addRevision(c: HeldCompetition, s: ScoreRow, by: Actor) {
+	await c.tx.insert(schema.scoreRevision).values({
 		scoreId: s.id,
 		version: s.version,
 		points: s.points,
@@ -195,29 +185,29 @@ async function addRevision(tx: Tx, s: ScoreRow, by: Actor) {
 		commandId: by.commandId ?? null,
 		reason: by.reason ?? null
 	});
-	await recordChange(tx, s.competitionId, 'score', s.id);
+	recordChange(c, 'score', s.id);
 }
 
 /**
  * Makes `next` the score. The same points again are no new version, except when HQ takes them over from
  * a station lead; only whose they are and whether they are decided is updated. Call with the patrol locked.
  */
-export async function setScore(tx: Tx, w: ScoreTarget, current: ScoreRow | undefined, next: NewScore, by: Actor): Promise<ScoreRow> {
+export async function setScore(c: HeldCompetition, w: ScoreTarget, current: ScoreRow | undefined, next: NewScore, by: Actor): Promise<ScoreRow> {
 	const { note, ...rest } = next;
 	const values = { ...rest, decidedBy: deciderOf(next.decision, by) };
 	if (!current) {
-		const [row] = await tx
+		const [row] = await c.tx
 			.insert(schema.score)
-			.values({ competitionId: w.competitionId, patrolId: w.patrolId, itemId: w.item.id, ...values, note: note ?? null })
+			.values({ competitionId: c.id, patrolId: w.patrolId, itemId: w.item.id, ...values, note: note ?? null })
 			.returning();
-		await addRevision(tx, row, by);
-		await applyStatusRules(tx, w, by);
+		await addRevision(c, row, by);
+		await applyStatusRules(c, w, by);
 		return row;
 	}
 	// HQ typing the points a station lead decided makes them HQ's, and the history must show that.
 	const takenOver = next.decision === 'hand' && !by.lead && current.decidedBy === 'lead';
 	const unchanged = current.state === 'active' && sameScore(current, next) && !takenOver;
-	const [row] = await tx
+	const [row] = await c.tx
 		.update(schema.score)
 		.set({
 			...values,
@@ -228,23 +218,23 @@ export async function setScore(tx: Tx, w: ScoreTarget, current: ScoreRow | undef
 		.where(eq(schema.score.id, current.id))
 		.returning();
 	if (!unchanged) {
-		await addRevision(tx, row, by);
-		await applyStatusRules(tx, w, by);
+		await addRevision(c, row, by);
+		await applyStatusRules(c, w, by);
 	}
 	return row;
 }
 
 /** Leaves the patrol without a score for the item. The row stays, as `void`, with its history. */
-export async function clearScore(tx: Tx, w: ScoreTarget, current: ScoreRow, decision: ScoreDecision | null, by: Actor): Promise<ScoreRow> {
+export async function clearScore(c: HeldCompetition, w: ScoreTarget, current: ScoreRow, decision: ScoreDecision | null, by: Actor): Promise<ScoreRow> {
 	const was = current.state === 'active';
-	const [row] = await tx
+	const [row] = await c.tx
 		.update(schema.score)
 		.set({ decision, decidedBy: deciderOf(decision, by), state: 'void', ...(was ? { version: current.version + 1, updatedAt: sql`now()` } : {}) })
 		.where(eq(schema.score.id, current.id))
 		.returning();
 	if (was) {
-		await addRevision(tx, row, by);
-		await statusAfterVoid(tx, w, by);
+		await addRevision(c, row, by);
+		await statusAfterVoid(c, w, by);
 	}
 	return row;
 }

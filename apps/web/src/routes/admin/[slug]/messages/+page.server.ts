@@ -2,10 +2,10 @@ import { fail } from '@sveltejs/kit';
 import { desc, eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
-import { recordChange } from '#lib/server/changes.ts';
+import { inCompetition, recordChange, unlessArchived } from '#lib/server/inCompetition.ts';
 import { deviceInAudience, devicesFor, readsFor } from '#lib/server/messages.ts';
 import { formatTime } from '#lib/time.ts';
-import { loadStations } from '#lib/server/queries.ts';
+import { loadStations, stationsOf } from '#lib/server/queries.ts';
 import * as v from 'valibot';
 import { checkbox, formInput, parseForm, requiredText } from '#lib/server/forms.ts';
 import { liveKey } from '#lib/live.ts';
@@ -62,19 +62,20 @@ export const actions = {
 		const { comp, user } = await requireCompetition(event, event.params.slug);
 		const input = formInput(await event.request.formData(), ['audience']);
 		const r = parseForm(MessageSchema, input);
-		if (!r.ok) {
-			const message = r.errors.title ?? r.errors.body ?? r.errors.audience ?? 'Kontrollera meddelandet';
-			return fail(400, { title: String(input.title ?? '').trim(), body: String(input.body ?? '').trim(), message });
-		}
-		const { title, body, important } = r.data;
-		let audience = r.data.audience;
-		if (audience.includes('all')) audience = ['all'];
-		const stations = new Set((await loadStations(comp.id)).map((s) => s.id));
-		audience = audience.filter((a) => a === 'all' || a === 'startfinish' || stations.has(a));
-		await db.transaction(async (tx) => {
-			const [m] = await tx.insert(schema.message).values({ competitionId: comp.id, title, body, important, audience, createdBy: user.id }).returning();
-			await recordChange(tx, comp.id, 'message', m.id);
-		});
-		return { sent: true, message: 'Meddelandet är skickat.' };
+		const refused = (status: 400 | 409, message: string) =>
+			fail(status, { title: String(input.title ?? '').trim(), body: String(input.body ?? '').trim(), message });
+		if (!r.ok) return refused(400, r.errors.title ?? r.errors.body ?? r.errors.audience ?? 'Kontrollera meddelandet');
+		const { title, body, important, audience: to } = r.data;
+		return unlessArchived(
+			() =>
+				inCompetition(comp.id, async (c) => {
+					const stations = new Set((await stationsOf(c.id, c.tx)).map((s) => s.id));
+					const audience = to.includes('all') ? ['all'] : to.filter((a) => a === 'startfinish' || stations.has(a));
+					const [m] = await c.tx.insert(schema.message).values({ competitionId: c.id, title, body, important, audience, createdBy: user.id }).returning();
+					recordChange(c, 'message', m.id);
+					return { sent: true, message: 'Meddelandet är skickat.' };
+				}),
+			(text) => refused(409, text)
+		);
 	}
 };

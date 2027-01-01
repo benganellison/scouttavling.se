@@ -1,7 +1,7 @@
 import { loadBranding } from '#lib/server/assets.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { loadStations } from '#lib/server/prep.ts';
-import { codeSheets, createMissingLeadInvites } from '#lib/server/invites.ts';
+import { codeSheets, createMissingInvites } from '#lib/server/invites.ts';
 
 /** The station leads' codes, one page each. Never on the signs, which hang at the stations. `?s=`: only that station's. */
 export async function load(event) {
@@ -19,11 +19,7 @@ export const actions = {
 	/** Creates codes for stations that have none (or whose code can no longer be shown). */
 	createMissing: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
-		const { stations } = await loadStations(comp.id);
-		await createMissingLeadInvites(
-			comp,
-			stations.map((s) => s.id)
-		);
+		await createMissingInvites(comp.id, { lead: true });
 		return { created: true };
 	}
 };

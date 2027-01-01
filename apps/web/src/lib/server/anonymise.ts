@@ -1,6 +1,6 @@
 import { and, count, eq, isNotNull, isNull } from 'drizzle-orm';
 import { db, schema, type Queryable } from './db/index.ts';
-import { recordChange } from './changes.ts';
+import { inCompetition, recordChange } from './inCompetition.ts';
 import { sha256 } from './auth.ts';
 import { writeAudit, type Actor } from './audit.ts';
 import { patrolHoldsContact, personalDataLeftIn, removePersonalData, type PersonalDataLeft } from './personalData.ts';
@@ -36,6 +36,13 @@ export async function patrolDataCounts(competitionId: string) {
 	return { contacts: await db.$count(p, and(ofComp, patrolHoldsContact())), members, ...(await removedCounts(competitionId, db)) };
 }
 
+/** Only a closed competition's personal data is removed. */
+export class NotClosed extends Error {
+	constructor() {
+		super('Bara en avslutad tävling kan arkiveras');
+	}
+}
+
 /**
  * The one way to remove personal data: checks that the edition is closed, removes, marks it as archived
  * and logs `actor` in audit_log, all in one transaction. The audit row keeps only ids, the action and
@@ -43,34 +50,37 @@ export async function patrolDataCounts(competitionId: string) {
  *
  * Safe to run again: when nothing is left it changes nothing and logs nothing (`changed` false), and
  * data that has come since, such as from a restored backup, is removed and logged like the first time.
+ * It holds the competition alone: one run at a time, and nothing else is saved at the same time.
  */
 export async function anonymiseCompetition(competitionId: string, actor: Actor): Promise<{ patrols: number; changed: boolean }> {
-	return db.transaction(async (tx) => {
-		// Locked: a second run waits here, and nothing new can be added to the competition meanwhile.
-		const [comp] = await tx.select().from(schema.competition).where(eq(schema.competition.id, competitionId)).for('update');
-		if (!comp) throw new Error('Tävlingen finns inte');
-		if (comp.status !== 'closed') throw new Error('Bara en avslutad tävling kan arkiveras');
-		const p = schema.patrolWithRemoved;
-		const patrols = await tx.$count(p, and(eq(p.competitionId, competitionId), isNull(p.removedAt)));
-		if (comp.anonymisedAt) {
-			const left = await personalDataLeftIn(tx, competitionId);
-			if (!left.patrols && !left.other) return { patrols, changed: false };
-		}
+	return inCompetition(
+		competitionId,
+		async (c) => {
+			const { tx, comp } = c;
+			if (comp.status !== 'closed') throw new NotClosed();
+			const p = schema.patrolWithRemoved;
+			const patrols = await tx.$count(p, and(eq(p.competitionId, c.id), isNull(p.removedAt)));
+			if (comp.anonymisedAt) {
+				const left = await personalDataLeftIn(tx, c.id);
+				if (!left.patrols && !left.other) return { patrols, changed: false };
+			}
 
-		const removed = await removedCounts(competitionId, tx);
-		await removePersonalData(tx, competitionId);
-		await tx.update(schema.competition).set({ anonymisedAt: new Date(), registrationOpen: false }).where(eq(schema.competition.id, competitionId));
-		await recordChange(tx, competitionId, 'competition', competitionId);
-		await writeAudit(tx, actor, {
-			action: 'competition.anonymise',
-			targetType: 'competition',
-			targetId: competitionId,
-			competitionId,
-			seriesId: comp.seriesId,
-			details: { patrols, ...removed }
-		});
-		return { patrols, changed: true };
-	});
+			const removed = await removedCounts(c.id, tx);
+			await removePersonalData(tx, c.id);
+			await tx.update(schema.competition).set({ anonymisedAt: new Date(), registrationOpen: false }).where(eq(schema.competition.id, c.id));
+			recordChange(c, 'competition', c.id);
+			await writeAudit(tx, actor, {
+				action: 'competition.anonymise',
+				targetType: 'competition',
+				targetId: c.id,
+				competitionId: c.id,
+				seriesId: comp.seriesId,
+				details: { patrols, ...removed }
+			});
+			return { patrols, changed: true };
+		},
+		{ lock: 'alone', archived: 'allow' }
+	);
 }
 
 /** The archived edition an old /m or /folj link belonged to, or null. */

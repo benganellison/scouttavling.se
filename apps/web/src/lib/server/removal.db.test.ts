@@ -4,6 +4,7 @@
  * of the pages is tested in removedEverywhere.db.test.ts. All data is invented and removed afterwards.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HeldCompetition } from './inCompetition.ts';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
 
 const URL_ = databaseUrl();
@@ -14,15 +15,17 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('removing and restoring (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { inCompetition } = await import('./inCompetition.ts');
 	const p = await import('./patrols.ts');
 	const { registerPatrol, updateRegistration, patrolByManageToken } = await import('./registration.ts');
-	const { submitReport, listConflicts, decideConflict, correctScore, openDecisions } = await import('./reports.ts');
+	const reports = await import('./reports.ts');
+	const { listConflicts, openDecisions } = reports;
+	const { submitReport, decideConflict, correctScore } = await import('./testing/reports.ts');
 	const { anonymiseCompetition, personalDataLeft } = await import('./anonymise.ts');
 	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
 	const { getResults } = await import('./results.ts');
 	const { and, asc, eq, inArray, sql } = await import('drizzle-orm');
 	const { randomBytes, randomUUID } = await import('node:crypto');
-	type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 	const run = randomBytes(4).toString('hex');
 	const comps: string[] = [];
@@ -86,15 +89,15 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 	});
 
 	const scout = (firstName: string, isLeader = false, troopText = '') => ({ firstName, lastName: 'Påhittad', isLeader, troopText });
-	const create = (values: Partial<Parameters<typeof p.createPatrol>[2]> = {}) =>
-		db.transaction((tx) => p.createPatrol(tx, comp.id, { name: 'Ekorrarna', trackId, ...values }, organiser()));
-	const update = (id: string, values: Parameters<typeof p.updatePatrol>[3], by: Parameters<typeof p.updatePatrol>[4] = organiser()) =>
-		db.transaction((tx) => p.updatePatrol(tx, comp.id, id, values, by));
-	const remove = (id: string) => db.transaction((tx) => p.removePatrol(tx, comp.id, id, organiser()));
-	const restore = (id: string) => db.transaction((tx) => p.restorePatrol(tx, comp.id, id));
-	const restoreMember = (id: string) => db.transaction((tx) => p.restoreMember(tx, comp.id, id));
-	const deleteForever = (id: string) => db.transaction((tx) => p.deletePatrolForever(tx, comp.id, id, owner()));
-	const deleteMemberForever = (id: string) => db.transaction((tx) => p.deleteMemberForever(tx, comp.id, id, owner()));
+	const create = (values: Partial<Parameters<typeof p.createPatrol>[1]> = {}) =>
+		inCompetition(comp.id, (c) => p.createPatrol(c, { name: 'Ekorrarna', trackId, ...values }, organiser()), { lock: 'edit' });
+	const update = (id: string, values: Parameters<typeof p.updatePatrol>[2], by: Parameters<typeof p.updatePatrol>[3] = organiser()) =>
+		inCompetition(comp.id, (c) => p.updatePatrol(c, id, values, by));
+	const remove = (id: string) => inCompetition(comp.id, (c) => p.removePatrol(c, id, organiser()));
+	const restore = (id: string) => inCompetition(comp.id, (c) => p.restorePatrol(c, id), { lock: 'edit' });
+	const restoreMember = (id: string) => inCompetition(comp.id, (c) => p.restoreMember(c, id));
+	const deleteForever = (id: string) => inCompetition(comp.id, (c) => p.deletePatrolForever(c, id, owner()), { lock: 'edit' });
+	const deleteMemberForever = (id: string) => inCompetition(comp.id, (c) => p.deleteMemberForever(c, id, owner()));
 	const rowOf = async (id: string) => (await db.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)))[0];
 	const present = async () =>
 		(await db.select({ n: schema.patrol.number }).from(schema.patrol).where(eq(schema.patrol.competitionId, comp.id))).map((r) => r.n).sort();
@@ -116,18 +119,22 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 	const audit = () => db.select().from(schema.auditLog).where(eq(schema.auditLog.competitionId, comp.id));
 	const pause = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 	/** Runs `second` while `first` has done its work but not committed. Says whether `second` had to wait. */
-	async function during<A, B>(first: (tx: Tx) => Promise<A>, second: () => Promise<B>): Promise<{ first: A; second: B; waited: boolean }> {
+	async function during<A, B>(first: (c: HeldCompetition<'edit'>) => Promise<A>, second: () => Promise<B>): Promise<{ first: A; second: B; waited: boolean }> {
 		let done = false;
 		let running!: Promise<B>;
 		let waited = false;
-		const a = await db.transaction(async (tx) => {
-			const r = await first(tx);
-			running = second().finally(() => (done = true));
-			running.catch(() => {});
-			await pause();
-			waited = !done;
-			return r;
-		});
+		const a = await inCompetition(
+			comp.id,
+			async (c) => {
+				const r = await first(c);
+				running = second().finally(() => (done = true));
+				running.catch(() => {});
+				await pause();
+				waited = !done;
+				return r;
+			},
+			{ lock: 'edit' }
+		);
 		return { first: a, second: await running, waited };
 	}
 
@@ -171,10 +178,10 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const wrong = randomUUID();
 			await db.insert(schema.competition).values({ ...comp, id: wrong, slug: `${comp.slug}-annan` });
 			comps.push(wrong);
-			expect(await db.transaction((tx) => p.removePatrol(tx, wrong, id, organiser()))).toBe('gone');
+			expect(await inCompetition(wrong, (c) => p.removePatrol(c, id, organiser()))).toBe('gone');
 			await remove(id);
-			expect(await db.transaction((tx) => p.restorePatrol(tx, wrong, id))).toEqual({ result: 'gone', overFull: false });
-			expect(await db.transaction((tx) => p.deletePatrolForever(tx, wrong, id, owner()))).toBe('gone');
+			expect(await inCompetition(wrong, (c) => p.restorePatrol(c, id), { lock: 'edit' })).toEqual({ result: 'gone', overFull: false });
+			expect(await inCompetition(wrong, (c) => p.deletePatrolForever(c, id, owner()), { lock: 'edit' })).toBe('gone');
 			expect((await rowOf(id)).removedAt).not.toBeNull();
 		});
 
@@ -273,7 +280,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			await remove(id);
 			await expect(
 				during(
-					(tx) => p.deletePatrolForever(tx, comp.id, id, owner()),
+					(c) => p.deletePatrolForever(c, id, owner()),
 					() => update(other, { number: 7 })
 				)
 			).rejects.toBeInstanceOf(p.PatrolNumberTaken);
@@ -475,7 +482,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const { id } = await create();
 			await remove(id);
 			const r = await during(
-				(tx) => p.restorePatrol(tx, comp.id, id),
+				(c) => p.restorePatrol(c, id),
 				() => restore(id)
 			);
 			expect(r).toEqual({ first: { result: 'restored', overFull: false }, second: { result: 'already', overFull: false }, waited: true });
@@ -486,8 +493,8 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 		it('two removals: the first one’s mark stands', async () => {
 			const { id } = await create();
 			const r = await during(
-				(tx) => p.removePatrol(tx, comp.id, id, organiser()),
-				() => db.transaction((tx) => p.removePatrol(tx, comp.id, id, link))
+				(c) => p.removePatrol(c, id, organiser()),
+				() => inCompetition(comp.id, (c) => p.removePatrol(c, id, link))
 			);
 			expect(r).toEqual({ first: 'removed', second: 'already', waited: true });
 			expect((await rowOf(id)).removedVia).toBe('organiser');
@@ -504,10 +511,24 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			expect(await membersOf(id)).toHaveLength(12);
 		});
 
+		it('members of several patrols are restored together, by two who list them in different order', async () => {
+			const members: string[] = [];
+			for (let i = 0; i < 6; i++) {
+				const { id } = await create({ members: [scout('Alva', true), scout('Bo')] });
+				await update(id, { members: [scout('Alva', true)] });
+				members.push(await memberId(id, 'Bo'));
+			}
+			const restoreAll = (ids: string[]) => inCompetition(comp.id, (c) => p.restoreMembers(c, ids));
+			const [one, two] = await Promise.all([restoreAll(members), restoreAll(members.toReversed())]);
+			expect([one.map((r) => r.id), two.map((r) => r.id)]).toEqual([members, members.toReversed()]);
+			expect([one, two].map((all) => new Set(all.map((r) => r.result)).size)).toEqual([1, 1]);
+			expect([one[0].result, two[0].result].sort()).toEqual(['already', 'restored']);
+		});
+
 		it('a report that arrives during a removal is kept with the removed patrol', async () => {
 			const { id } = await create();
 			const r = await during(
-				(tx) => p.removePatrol(tx, comp.id, id, organiser()),
+				(c) => p.removePatrol(c, id, organiser()),
 				() => report(id, anna, 12)
 			);
 			expect(r).toMatchObject({ first: 'removed', second: { result: 'accepted' }, waited: true });
@@ -519,7 +540,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 		it('a removal that arrives during a report waits, and the report is kept', async () => {
 			const { id } = await create();
 			const r = await during(
-				(tx) => submitReport({ competitionId: comp.id, patrolId: id, itemId, deviceId: anna, raw: { value: 12, style: null } }, tx),
+				(c) => reports.submitReport(c, { patrolId: id, itemId, deviceId: anna, raw: { value: 12, style: null } }),
 				() => remove(id)
 			);
 			expect(r).toMatchObject({ second: 'removed', waited: true });
@@ -530,7 +551,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const { id } = await create();
 			await remove(id);
 			const r = await during(
-				(tx) => p.deletePatrolForever(tx, comp.id, id, owner()),
+				(c) => p.deletePatrolForever(c, id, owner()),
 				() => report(id, anna, 12)
 			);
 			expect(r).toMatchObject({ first: 'deleted', second: { result: 'rejected' }, waited: true });
@@ -540,13 +561,13 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const { id } = await create({ members: [scout('Alva', true)] });
 			const data = { contactIsLeader: true, contactName: '', contactPhone: '070-2', contactEmail: '', members: [scout('Bo', true)] };
 			const byForm = await during(
-				(tx) => p.removePatrol(tx, comp.id, id, organiser()),
+				(c) => p.removePatrol(c, id, organiser()),
 				() => update(id, { name: 'Ändrad' })
 			);
 			expect(byForm).toEqual({ first: 'removed', second: false, waited: true });
 			await restore(id);
 			const byLink = await during(
-				(tx) => p.removePatrol(tx, comp.id, id, organiser()),
+				(c) => p.removePatrol(c, id, organiser()),
 				() => updateRegistration(comp.id, id, data)
 			);
 			expect(byLink).toEqual({ first: 'removed', second: { ok: false, reason: 'removed' }, waited: true });
@@ -558,7 +579,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const bo = await memberId(id, 'Bo');
 			await update(id, { members: [scout('Alva', true)] });
 			const r = await during(
-				(tx) => p.removePatrol(tx, comp.id, id, organiser()),
+				(c) => p.removePatrol(c, id, organiser()),
 				() => restoreMember(bo)
 			);
 			expect(r).toEqual({ first: 'removed', second: 'gone', waited: true });
@@ -587,12 +608,11 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			let waiting: Promise<unknown[]> = Promise.resolve([]);
 			await db.transaction(async (tx) => {
 				await tx.select().from(schema.competition).where(eq(schema.competition.id, comp.id)).for('update');
-				waiting = Promise.all([restore(id), restoreMember(bo), remove(left), deleteForever(id)]);
-				waiting.catch(() => {});
+				waiting = Promise.allSettled([restore(id), restoreMember(bo), remove(left), deleteForever(id)]);
 				await pause();
 				await tx.update(schema.competition).set({ anonymisedAt: new Date() }).where(eq(schema.competition.id, comp.id));
 			});
-			expect(await waiting).toEqual([{ result: 'gone', overFull: false }, 'gone', 'gone', 'gone']);
+			expect(await waiting).toMatchObject(Array(4).fill({ status: 'rejected', reason: { status: 409 } }));
 			expect((await rowOf(left)).removedAt).toBeNull();
 		});
 
@@ -608,7 +628,8 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 				...ids.map((id) => remove(id)),
 				...ids.map((id) => restore(id))
 			];
-			const failed = (await Promise.allSettled(jobs)).flatMap((r) => (r.status === 'rejected' ? [String(r.reason)] : []));
+			// Those that come after it are told that the competition is archived.
+			const failed = (await Promise.allSettled(jobs)).flatMap((r) => (r.status === 'rejected' && r.reason.status !== 409 ? [String(r.reason)] : []));
 			expect(failed).toEqual([]);
 			expect((await Promise.all(ids.map(allMembers))).flat()).toEqual([]);
 			expect((await personalDataLeft(comp.id)).patrols).toBe(0);
@@ -626,13 +647,15 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 				return savePatrol(comp.id, id, f, user);
 			};
 			const importAll = (restore: boolean) =>
-				db.transaction((tx) =>
-					p.savePatrols(
-						tx,
-						comp.id,
-						ids.slice(2).map((id) => ({ id, restore, values: { troop: 'Testkåren', members: [scout('Alva'), scout('Bo')] } })),
-						importing()
-					)
+				inCompetition(
+					comp.id,
+					(c) =>
+						p.savePatrols(
+							c,
+							ids.slice(2).map((id) => ({ id, restore, values: { troop: 'Testkåren', members: [scout('Alva'), scout('Bo')] } })),
+							importing()
+						),
+					{ lock: 'edit' }
 				);
 			const jobs: Promise<unknown>[] = [];
 			for (let round = 0; round < 3; round++) {

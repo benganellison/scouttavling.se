@@ -1,8 +1,8 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
+import { inCompetition, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { ASSET_KINDS, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { parseHex } from '#lib/brand/colors.ts';
@@ -66,6 +66,36 @@ const trackName = requiredText(1, 40, 'Namn: 1–40 tecken.');
 const WEEKDAYS = ['Söndag', 'Måndag', 'Tisdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lördag'];
 type Errors = Record<string, string>;
 
+/** The reason of a refusal, in the section's form, which keeps what was typed. */
+const archivedIn = (section: string, field: string) => (text: string) => fail(409, { section, errors: { [field]: text } as Errors });
+
+/**
+ * Saves a section with `change`, which gets the competition as it is now and answers with errors (and has then saved
+ * nothing) when it doesn't allow what was asked. One at a time. `field`: where the form shows why it was refused.
+ */
+const saveSection = (
+	competitionId: string,
+	section: string,
+	change: (c: HeldCompetition<'edit'>) => Promise<Errors | void>,
+	field = 'form',
+	lock: 'edit' | 'alone' = 'edit'
+) =>
+	unlessArchived(
+		() =>
+			inCompetition(
+				competitionId,
+				async (c) => {
+					const errors = await change(c);
+					if (errors) return fail(400, { section, errors });
+					recordChange(c, 'competition', c.id);
+					return { section, ok: true };
+				},
+				{ lock }
+			),
+		archivedIn(section, field)
+	);
+const daysOf = (c: HeldCompetition) => c.tx.select().from(schema.day).where(eq(schema.day.competitionId, c.id)).orderBy(asc(schema.day.sort));
+
 export async function load(event) {
 	const { comp, user, roles } = await requireCompetition(event, event.params.slug);
 	const isOwner = roles.includes('owner');
@@ -114,8 +144,8 @@ export const actions = {
 			(ownerNo === comp.ownerGroupNo ? { groupNo: comp.ownerGroupNo, name: comp.ownerGroupName ?? '' } : null);
 		if (!group) errors.owner = 'Välj en kår eller ett distrikt du tillhör.';
 		if (!d || Object.keys(errors).length) return fail(400, { section: 'basics', errors });
-		await db.transaction(async (tx) => {
-			await tx
+		return saveSection(comp.id, 'basics', async (c) => {
+			await c.tx
 				.update(schema.competition)
 				.set({
 					name: d.name,
@@ -128,10 +158,8 @@ export const actions = {
 					stationResultsLive: d.stationResultsLive,
 					...(comp.multiDay ? {} : { startDate: d.date, endDate: d.date })
 				})
-				.where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
+				.where(eq(schema.competition.id, c.id));
 		});
-		return { section: 'basics', ok: true };
 	},
 
 	registration: async (event) => {
@@ -139,8 +167,8 @@ export const actions = {
 		const r = parseForm(RegistrationSchema, formInput(await event.request.formData()));
 		if (!r.ok) return fail(400, { section: 'registration', errors: r.errors });
 		const d = r.data;
-		await db.transaction(async (tx) => {
-			await tx
+		return saveSection(comp.id, 'registration', async (c) => {
+			await c.tx
 				.update(schema.competition)
 				.set({
 					registrationOpen: d.registrationOpen,
@@ -153,168 +181,166 @@ export const actions = {
 					followEnabled: d.followEnabled,
 					followShowScores: d.followShowScores
 				})
-				.where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
+				.where(eq(schema.competition.id, c.id));
 		});
-		return { section: 'registration', ok: true };
 	},
 
 	days: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
-		const days = await db.select().from(schema.day).where(eq(schema.day.competitionId, comp.id)).orderBy(asc(schema.day.sort));
-		const errors: Errors = {};
-		const next = days.map((d) => ({
-			id: d.id,
-			name: String(f.get(`name_${d.id}`) ?? d.name).trim(),
-			prefix: String(f.get(`prefix_${d.id}`) ?? d.prefix)
-				.trim()
-				.toUpperCase(),
-			date: String(f.get(`date_${d.id}`) ?? d.date).trim()
-		}));
-		const prefixes = new Set<string>();
-		const dates = new Set<string>();
-		for (const d of next) {
-			const badName = checkField(dayName, d.name);
-			const badPrefix = checkField(dayPrefix, d.prefix);
-			const badDate = checkField(isoDate(), d.date);
-			if (badName) errors[`name_${d.id}`] = badName;
-			if (badPrefix) errors[`prefix_${d.id}`] = badPrefix;
-			else if (prefixes.has(d.prefix)) errors[`prefix_${d.id}`] = 'Prefixet används redan.';
-			if (badDate) errors[`date_${d.id}`] = badDate;
-			else if (dates.has(d.date)) errors[`date_${d.id}`] = 'Två dagar har samma datum.';
-			prefixes.add(d.prefix);
-			dates.add(d.date);
-		}
-		if (Object.keys(errors).length) return fail(400, { section: 'days', errors });
-		const sorted = [...next].sort((a, b) => a.date.localeCompare(b.date));
-		await db.transaction(async (tx) => {
-			for (const [i, d] of sorted.entries()) {
-				await tx
-					.update(schema.day)
-					.set({ name: d.name, prefix: d.prefix, date: d.date, sort: i + 1 })
-					.where(eq(schema.day.id, d.id));
-			}
-			await tx
-				.update(schema.competition)
-				.set({ startDate: sorted[0].date, endDate: sorted.at(-1)!.date })
-				.where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
-		return { section: 'days', ok: true };
+		return saveSection(
+			comp.id,
+			'days',
+			async (c) => {
+				const errors: Errors = {};
+				const next = (await daysOf(c)).map((d) => ({
+					id: d.id,
+					name: String(f.get(`name_${d.id}`) ?? d.name).trim(),
+					prefix: String(f.get(`prefix_${d.id}`) ?? d.prefix)
+						.trim()
+						.toUpperCase(),
+					date: String(f.get(`date_${d.id}`) ?? d.date).trim()
+				}));
+				const prefixes = new Set<string>();
+				const dates = new Set<string>();
+				for (const d of next) {
+					const badName = checkField(dayName, d.name);
+					const badPrefix = checkField(dayPrefix, d.prefix);
+					const badDate = checkField(isoDate(), d.date);
+					if (badName) errors[`name_${d.id}`] = badName;
+					if (badPrefix) errors[`prefix_${d.id}`] = badPrefix;
+					else if (prefixes.has(d.prefix)) errors[`prefix_${d.id}`] = 'Prefixet används redan.';
+					if (badDate) errors[`date_${d.id}`] = badDate;
+					else if (dates.has(d.date)) errors[`date_${d.id}`] = 'Två dagar har samma datum.';
+					prefixes.add(d.prefix);
+					dates.add(d.date);
+				}
+				if (Object.keys(errors).length) return errors;
+				const sorted = [...next].sort((a, b) => a.date.localeCompare(b.date));
+				for (const [i, d] of sorted.entries()) {
+					await c.tx
+						.update(schema.day)
+						.set({ name: d.name, prefix: d.prefix, date: d.date, sort: i + 1 })
+						.where(eq(schema.day.id, d.id));
+				}
+				await c.tx
+					.update(schema.competition)
+					.set({ startDate: sorted[0].date, endDate: sorted.at(-1)!.date })
+					.where(eq(schema.competition.id, c.id));
+			},
+			'days'
+		);
 	},
 
 	addDay: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
-		if (!comp.multiDay) return fail(400, { section: 'days', errors: { days: 'Tävlingen är på en dag.' } as Errors });
-		const days = await db.select().from(schema.day).where(eq(schema.day.competitionId, comp.id)).orderBy(asc(schema.day.sort));
-		if (days.length >= 14) return fail(400, { section: 'days', errors: { days: 'Högst 14 dagar.' } as Errors });
-		const last = days.at(-1)?.date ?? comp.endDate;
-		const d = new Date(`${last}T12:00:00Z`);
-		d.setUTCDate(d.getUTCDate() + 1);
-		const date = d.toISOString().slice(0, 10);
-		const name = WEEKDAYS[d.getUTCDay()];
-		const used = new Set(days.map((x) => x.prefix));
-		const prefix =
-			[name[0], name.slice(0, 2), `${name[0]}${days.length + 1}`].map((p) => p.toUpperCase()).find((p) => !used.has(p) && /^[A-ZÅÄÖ]{1,3}$/.test(p)) ?? 'X';
-		await db.transaction(async (tx) => {
-			await tx.insert(schema.day).values({ competitionId: comp.id, date, name, prefix, sort: days.length + 1 });
-			await tx.update(schema.competition).set({ endDate: date }).where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
-		return { section: 'days', ok: true };
+		return saveSection(
+			comp.id,
+			'days',
+			async (c) => {
+				if (!c.comp.multiDay) return { days: 'Tävlingen är på en dag.' };
+				const days = await daysOf(c);
+				if (days.length >= 14) return { days: 'Högst 14 dagar.' };
+				const d = new Date(`${days.at(-1)?.date ?? c.comp.endDate}T12:00:00Z`);
+				d.setUTCDate(d.getUTCDate() + 1);
+				const date = d.toISOString().slice(0, 10);
+				const name = WEEKDAYS[d.getUTCDay()];
+				const used = new Set(days.map((x) => x.prefix));
+				const prefix =
+					[name[0], name.slice(0, 2), `${name[0]}${days.length + 1}`].map((p) => p.toUpperCase()).find((p) => !used.has(p) && /^[A-ZÅÄÖ]{1,3}$/.test(p)) ?? 'X';
+				await c.tx.insert(schema.day).values({ competitionId: c.id, date, name, prefix, sort: days.length + 1 });
+				await c.tx.update(schema.competition).set({ endDate: date }).where(eq(schema.competition.id, c.id));
+			},
+			'days'
+		);
 	},
 
 	removeDay: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const id = String(f.get('id') ?? '');
-		const days = await db.select().from(schema.day).where(eq(schema.day.competitionId, comp.id)).orderBy(asc(schema.day.sort));
-		if (days.length <= 2) return fail(400, { section: 'days', errors: { days: 'En flerdagarstävling behöver minst två dagar.' } as Errors });
-		if (!days.some((d) => d.id === id)) return fail(404, { section: 'days', errors: { days: 'Dagen finns inte.' } as Errors });
-		const [{ n }] = await db
-			.select({ n: sql<number>`count(*)::int` })
-			.from(schema.station)
-			.where(eq(schema.station.dayId, id));
-		if (n > 0) return fail(400, { section: 'days', errors: { days: `Dagen har ${n} kontroller. Flytta eller ta bort dem först.` } as Errors });
-		const rest = days.filter((d) => d.id !== id);
-		await db.transaction(async (tx) => {
-			await tx.delete(schema.day).where(eq(schema.day.id, id));
-			for (const [i, d] of rest.entries())
-				await tx
-					.update(schema.day)
-					.set({ sort: i + 1 })
-					.where(eq(schema.day.id, d.id));
-			await tx
-				.update(schema.competition)
-				.set({ startDate: rest[0].date, endDate: rest.at(-1)!.date })
-				.where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
-		return { section: 'days', ok: true };
+		return saveSection(
+			comp.id,
+			'days',
+			async (c) => {
+				const days = await daysOf(c);
+				if (days.length <= 2) return { days: 'En flerdagarstävling behöver minst två dagar.' };
+				if (!days.some((d) => d.id === id)) return { days: 'Dagen finns inte.' };
+				const n = await c.tx.$count(schema.station, eq(schema.station.dayId, id));
+				if (n > 0) return { days: `Dagen har ${n} kontroller. Flytta eller ta bort dem först.` };
+				const rest = days.filter((d) => d.id !== id);
+				await c.tx.delete(schema.day).where(eq(schema.day.id, id));
+				for (const [i, d] of rest.entries())
+					await c.tx
+						.update(schema.day)
+						.set({ sort: i + 1 })
+						.where(eq(schema.day.id, d.id));
+				await c.tx
+					.update(schema.competition)
+					.set({ startDate: rest[0].date, endDate: rest.at(-1)!.date })
+					.where(eq(schema.competition.id, c.id));
+			},
+			'days'
+		);
 	},
 
 	tracks: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
-		const tracks = await tracksOf(comp.id);
-		const errors: Errors = {};
-		const renamed = tracks.map((t) => {
-			const raw = f.get(`color_${t.id}`);
-			const colorText = raw === null ? (t.color ?? '') : String(raw).trim();
-			const color = parseHex(colorText);
-			if (colorText && !color) errors[`track_${t.id}`] = 'Färgen ska vara en hexkod, t.ex. #003660.';
-			return { id: t.id, name: String(f.get(`track_${t.id}`) ?? t.name).trim(), color };
-		});
-		const added = String(f.get('newTrack') ?? '').trim();
-		const names = new Set<string>();
-		for (const t of renamed) {
-			if (errors[`track_${t.id}`]) continue;
-			const bad = checkField(trackName, t.name);
-			if (bad) errors[`track_${t.id}`] = bad;
-			else if (names.has(t.name.toLowerCase())) errors[`track_${t.id}`] = 'Två klasser har samma namn.';
-			names.add(t.name.toLowerCase());
-		}
-		if (added && (added.length > 40 || names.has(added.toLowerCase()))) errors.newTrack = added.length > 40 ? 'Högst 40 tecken.' : 'Klassen finns redan.';
-		if (Object.keys(errors).length) return fail(400, { section: 'tracks', errors });
-		await db.transaction(async (tx) => {
-			for (const t of renamed) await tx.update(schema.track).set({ name: t.name, color: t.color }).where(eq(schema.track.id, t.id));
-			if (added) await tx.insert(schema.track).values({ competitionId: comp.id, name: added, sort: tracks.length + 1 });
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
-		return { section: 'tracks', ok: true };
+		return saveSection(
+			comp.id,
+			'tracks',
+			async (c) => {
+				const tracks = await tracksOf(c.id, c.tx);
+				const errors: Errors = {};
+				const renamed = tracks.map((t) => {
+					const raw = f.get(`color_${t.id}`);
+					const colorText = raw === null ? (t.color ?? '') : String(raw).trim();
+					const color = parseHex(colorText);
+					if (colorText && !color) errors[`track_${t.id}`] = 'Färgen ska vara en hexkod, t.ex. #003660.';
+					return { id: t.id, name: String(f.get(`track_${t.id}`) ?? t.name).trim(), color };
+				});
+				const added = String(f.get('newTrack') ?? '').trim();
+				const names = new Set<string>();
+				for (const t of renamed) {
+					if (errors[`track_${t.id}`]) continue;
+					const bad = checkField(trackName, t.name);
+					if (bad) errors[`track_${t.id}`] = bad;
+					else if (names.has(t.name.toLowerCase())) errors[`track_${t.id}`] = 'Två klasser har samma namn.';
+					names.add(t.name.toLowerCase());
+				}
+				if (added && (added.length > 40 || names.has(added.toLowerCase()))) errors.newTrack = added.length > 40 ? 'Högst 40 tecken.' : 'Klassen finns redan.';
+				if (Object.keys(errors).length) return errors;
+				for (const t of renamed) await c.tx.update(schema.track).set({ name: t.name, color: t.color }).where(eq(schema.track.id, t.id));
+				if (added) await c.tx.insert(schema.track).values({ competitionId: c.id, name: added, sort: tracks.length + 1 });
+			},
+			'tracks'
+		);
 	},
 
 	removeTrack: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const id = String(f.get('id') ?? '');
-		const [t] = await db
-			.select()
-			.from(schema.track)
-			.where(and(eq(schema.track.id, id), eq(schema.track.competitionId, comp.id)))
-			.limit(1);
-		if (!t) return fail(404, { section: 'tracks', errors: { tracks: 'Klassen finns inte.' } as Errors });
-		const { present, removed } = await patrolsWith({ trackId: id });
-		if (present)
-			return fail(400, {
-				section: 'tracks',
-				errors: {
-					tracks: `${t.name} har ${present} ${present === 1 ? 'patrull' : 'patruller'}. Flytta ${present === 1 ? 'den' : 'dem'} till en annan klass först.`
-				} as Errors
-			});
-		if (removed)
-			return fail(400, {
-				section: 'tracks',
-				errors: {
-					tracks: `${t.name} används av ${removed === 1 ? 'en borttagen patrull' : `${removed} borttagna patruller`}. Se Borttagna under Patruller.`
-				} as Errors
-			});
-		await db.transaction(async (tx) => {
-			await tx.delete(schema.track).where(eq(schema.track.id, id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
-		return { section: 'tracks', ok: true };
+		return saveSection(
+			comp.id,
+			'tracks',
+			async (c) => {
+				const t = (await tracksOf(c.id, c.tx)).find((t) => t.id === id);
+				if (!t) return { tracks: 'Klassen finns inte.' };
+				const { present, removed } = await patrolsWith({ trackId: id }, c.tx);
+				if (present)
+					return {
+						tracks: `${t.name} har ${present} ${present === 1 ? 'patrull' : 'patruller'}. Flytta ${present === 1 ? 'den' : 'dem'} till en annan klass först.`
+					};
+				if (removed)
+					return { tracks: `${t.name} används av ${removed === 1 ? 'en borttagen patrull' : `${removed} borttagna patruller`}. Se Borttagna under Patruller.` };
+				await c.tx.delete(schema.track).where(eq(schema.track.id, id));
+			},
+			'tracks',
+			// Depends on there being no patrols in the class.
+			'alone'
+		);
 	},
 
 	/** Utseende: the event's accent colour ("" = Scouterna base). */
@@ -326,11 +352,9 @@ export const actions = {
 		const fitRaw = String(f.get('coverFit') ?? '');
 		const coverFit = fitRaw === 'contain' || fitRaw === 'cover' ? fitRaw : null;
 		if (text && !accent) return fail(400, { section: 'appearance', errors: { accentColor: 'Skriv en hexkod, t.ex. #003660, eller välj en färg.' } as Errors });
-		await db.transaction(async (tx) => {
-			await tx.update(schema.competition).set({ accentColor: accent, coverFit }).where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
+		return saveSection(comp.id, 'appearance', async (c) => {
+			await c.tx.update(schema.competition).set({ accentColor: accent, coverFit }).where(eq(schema.competition.id, c.id));
 		});
-		return { section: 'appearance', ok: true };
 	},
 
 	/** Upload or replace an event logo, organiser logo or cover (PNG/JPEG/WebP ≤ 2 MB, checked by content). */
@@ -343,9 +367,15 @@ export const actions = {
 		if (!(file instanceof File) || file.size === 0) return fail(400, { section: 'appearance', errors: { [kind]: 'Välj en bild först.' } as Errors });
 		if (file.size > MAX_BYTES)
 			return fail(400, { section: 'appearance', errors: { [kind]: 'Bilden är större än 2 MB. Förminska den och försök igen.' } as Errors });
-		const r = await uploadImage({ competitionId: comp.id }, kind, new Uint8Array(await file.arrayBuffer()), user.id, [comp.id]);
-		if (!r.ok) return fail(400, { section: 'appearance', errors: { [kind]: r.reason } as Errors });
-		return { section: 'appearance', ok: true, uploaded: kind };
+		const image = new Uint8Array(await file.arrayBuffer());
+		return unlessArchived(
+			async () => {
+				const r = await uploadImage({ competitionId: comp.id }, kind, image, user.id);
+				if (!r.ok) return fail(400, { section: 'appearance', errors: { [kind]: r.reason } as Errors });
+				return { section: 'appearance', ok: true, uploaded: kind };
+			},
+			archivedIn('appearance', 'form')
+		);
 	},
 
 	removeImage: async (event) => {
@@ -353,8 +383,13 @@ export const actions = {
 		const f = await event.request.formData();
 		const kind = String(f.get('kind') ?? '') as AssetKind;
 		if (!ASSET_KINDS.includes(kind)) return fail(400, { section: 'appearance', errors: { upload: 'Okänd bildtyp.' } as Errors });
-		await removeImage({ competitionId: comp.id }, kind, [comp.id]);
-		return { section: 'appearance', ok: true };
+		return unlessArchived(
+			async () => {
+				await removeImage({ competitionId: comp.id }, kind);
+				return { section: 'appearance', ok: true };
+			},
+			archivedIn('appearance', 'form')
+		);
 	},
 
 	memberAdd: (event) => members(event, 'add'),

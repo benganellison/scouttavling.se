@@ -1,6 +1,7 @@
 import { error, redirect, type Cookies, type RequestEvent } from '@sveltejs/kit';
 import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
 import { db, schema } from './db';
+import { ARCHIVED } from './inCompetition.ts';
 
 /**
  * Organiser sessions (BFF pattern, contract C5): the browser only ever holds an
@@ -185,8 +186,7 @@ export async function requireCompetition(
 	if (comp.suspendedAt && write) error(423, 'Tävlingen är tillfälligt avstängd av plattformsadministratören och kan inte ändras.');
 	// An archived (anonymised) edition is read-only: no write of any kind goes through. (The
 	// next-edition form only reads it: requireNextEditionSource, and the layout passes readOnly.)
-	if (comp.anonymisedAt && write) {
-		error(409, 'Tävlingen är arkiverad och kan inte ändras');
-	}
+	// Answered early here; the rule itself is in inCompetition.ts.
+	if (comp.anonymisedAt && write) error(409, ARCHIVED);
 	return { user, comp, roles: mine, access };
 }

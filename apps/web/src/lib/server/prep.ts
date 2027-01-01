@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { scorableItems } from '@scouttavling/domain';
 import { patrolColumns } from './contact.ts';
-import { db, schema, type ItemRow, type StationRow } from './db/index.ts';
+import { db, schema, type ItemRow, type Queryable, type StationRow } from './db/index.ts';
 import { loadStations as loadAllStations, tracksOf } from './queries.ts';
 
 /**
@@ -33,14 +33,14 @@ export interface PrepDay {
 	sort: number;
 }
 
-export async function loadTracks(competitionId: string) {
-	return tracksOf(competitionId);
+export async function loadTracks(competitionId: string, q: Queryable = db) {
+	return tracksOf(competitionId, q);
 }
 
-export async function loadStations(competitionId: string): Promise<{ days: PrepDay[]; stations: PrepStation[] }> {
+export async function loadStations(competitionId: string, q: Queryable = db): Promise<{ days: PrepDay[]; stations: PrepStation[] }> {
 	const [days, stations] = await Promise.all([
-		db.select().from(schema.day).where(eq(schema.day.competitionId, competitionId)).orderBy(asc(schema.day.sort)),
-		loadAllStations(competitionId)
+		q.select().from(schema.day).where(eq(schema.day.competitionId, competitionId)).orderBy(asc(schema.day.sort)),
+		loadAllStations(competitionId, q)
 	]);
 	return {
 		days: days.map((d) => ({ id: d.id, name: d.name, prefix: d.prefix, date: d.date, sort: d.sort })),
@@ -67,8 +67,8 @@ export function scoredItems(s: Pick<PrepStation, 'items'>): ItemRow[] {
 	return scorableItems(s.items);
 }
 
-export async function loadPatrols(competitionId: string) {
-	return db.select(patrolColumns).from(schema.patrol).where(eq(schema.patrol.competitionId, competitionId)).orderBy(asc(schema.patrol.number));
+export async function loadPatrols(competitionId: string, q: Queryable = db) {
+	return q.select(patrolColumns).from(schema.patrol).where(eq(schema.patrol.competitionId, competitionId)).orderBy(asc(schema.patrol.number));
 }
 
 /**

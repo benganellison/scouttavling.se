@@ -1,8 +1,8 @@
 import { fail } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { db, schema } from '#lib/server/db/index.ts';
-import { recordChange } from '#lib/server/changes.ts';
+import { schema } from '#lib/server/db/index.ts';
+import { inCompetition, recordChange } from '#lib/server/inCompetition.ts';
 import { acknowledgeAlarm } from '#lib/server/alarmAcks.ts';
 import { loadDashboard } from '#lib/server/dashboard.ts';
 import { liveKey, nextCheck } from '#lib/live.ts';
@@ -24,10 +24,14 @@ export const actions = {
 	backup: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug);
 		const on = (await event.request.formData()).get('on') === '1';
-		await db.transaction(async (tx) => {
-			await tx.update(schema.competition).set({ backupMode: on }).where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
+		await inCompetition(
+			comp.id,
+			async (c) => {
+				await c.tx.update(schema.competition).set({ backupMode: on }).where(eq(schema.competition.id, c.id));
+				recordChange(c, 'competition', c.id);
+			},
+			{ lock: 'edit' }
+		);
 		return { backup: on };
 	},
 	ack: async (event) => {

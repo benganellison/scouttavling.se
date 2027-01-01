@@ -42,9 +42,11 @@ type Read = () => Promise<unknown>;
 
 describe.skipIf(!ok)('a removed patrol and a removed member (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { inCompetition } = await import('./inCompetition.ts');
 	const { createPatrol, removePatrol, removedIn, restoreMember, restorePatrol, updatePatrol } = await import('./patrols.ts');
 	const { registerPatrol } = await import('./registration.ts');
-	const { listConflicts, parkReport, submitReport } = await import('./reports.ts');
+	const { listConflicts } = await import('./reports.ts');
+	const { parkReport, submitReport } = await import('./testing/reports.ts');
 	const { redeemInvite } = await import('./field/join.ts');
 	const { authenticateDevice } = await import('./field/device.ts');
 	const { buildSnapshot } = await import('./field/snapshot.ts');
@@ -97,10 +99,21 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	const form101 = page('admin/[slug]/patrols/[nr]/edit', '', { nr: '101' });
 	const phone = (who: keyof typeof grants) =>
 		authenticateDevice(new Request('http://localhost/', { headers: { authorization: `Grant ${grants[who].grant}` } }), slug);
+	/** Sorted: these lists come in any order, which nobody who reads them goes by. */
+	const sorted = <T>(rows: T[]) => rows.toSorted((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
 	const pack =
 		(who: keyof typeof grants): Read =>
-		async () =>
-			buildSnapshot(await phone(who), null);
+		async () => {
+			const answer = await buildSnapshot(await phone(who), null);
+			return answer.unchanged ? answer : { ...answer, scores: sorted(answer.scores) };
+		};
+	const importReview = (as?: () => string): Read => {
+		const load = page('admin/[slug]/import', '', {}, as);
+		return async () => {
+			const shows = (await load()) as { existing: { members: unknown[] }[] };
+			return { ...shows, existing: shows.existing.map((p) => ({ ...p, members: sorted(p.members) })) };
+		};
+	};
 	/** What the server answers a phone that sends a command. */
 	const command =
 		(who: keyof typeof grants, deviceSeq: number, what: () => object): Read =>
@@ -128,8 +141,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		'its manage page': () => page('m/[token]', '', { token: stays.manageToken })(),
 		'follow page of another patrol': () => page('folj/[token]', '', { token: stays.followToken })(),
 		'start distribution': page('admin/[slug]/distribution'),
-		'import review, apart from the question about removed patrols': async () => ({ ...(await importPage()), removed: null }),
-		'import review for the hq role': page('admin/[slug]/import', '', {}, () => hq),
+		'import review, apart from the question about removed patrols': async () => ({ ...((await importReview()()) as object), removed: null }),
+		'import review for the hq role': importReview(() => hq),
 		'HQ’s dashboard': page('admin/[slug]/live'),
 		conflicts: page('admin/[slug]/conflicts'),
 		'live results for organisers': page('admin/[slug]/results'),
@@ -324,13 +337,13 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 
 		leaves = await register(MARKER, MARKER);
 		const id = await idOf(103);
-		await db.transaction(async (tx) => {
+		await inCompetition(comp.id, async (c) => {
 			const members = [
 				{ firstName: 'Alva', lastName: 'Påhittad' },
 				{ firstName: MARKER, lastName: 'Extra' }
 			];
-			await updatePatrol(tx, comp.id, await idOf(101), { members }, by());
-			await updatePatrol(tx, comp.id, id, { paid: true }, by());
+			await updatePatrol(c, await idOf(101), { members }, by());
+			await updatePatrol(c, id, { paid: true }, by());
 		});
 		// The best score of all, so that every place in the results moves. Two phones differ: an open conflict.
 		await report(id, 'station', 20);
@@ -350,9 +363,9 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 
 		const open = (await listConflicts(comp.id)).find((c) => c.patrolId === id)!;
 		gone = { patrolId: id, conflictId: open.id, seen: open.seen };
-		await db.transaction(async (tx) => {
-			await updatePatrol(tx, comp.id, await idOf(101), { members: [{ firstName: 'Alva', lastName: 'Påhittad' }] }, by());
-			expect(await removePatrol(tx, comp.id, id, by())).toBe('removed');
+		await inCompetition(comp.id, async (c) => {
+			await updatePatrol(c, await idOf(101), { members: [{ firstName: 'Alva', lastName: 'Påhittad' }] }, by());
+			expect(await removePatrol(c, id, by())).toBe('removed');
 		});
 		const removed = await readAll(places);
 		for (const name of Object.keys(places)) {
@@ -372,10 +385,14 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		for (const [name, read] of Object.entries(includes)) expect(JSON.stringify(await shown(read)), name).toContain(MARKER);
 
 		const extra = await memberOf101();
-		await db.transaction(async (tx) => {
-			expect(await restorePatrol(tx, comp.id, id)).toMatchObject({ result: 'restored' });
-			expect(await restoreMember(tx, comp.id, extra)).toBe('restored');
-		});
+		await inCompetition(
+			comp.id,
+			async (c) => {
+				expect(await restorePatrol(c, id)).toMatchObject({ result: 'restored' });
+				expect(await restoreMember(c, extra)).toBe('restored');
+			},
+			{ lock: 'edit' }
+		);
 		const restored = await readAll(places);
 		for (const name of Object.keys(places)) expect(restored[name], name).toEqual(present[name]);
 		for (const [name, l] of Object.entries(links)) expect(await shown(l.read), name).toEqual(presentLinks[name]);
@@ -411,22 +428,22 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	it('keep a class and a station from being deleted, and the message says where to look', async () => {
 		const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
 		const { deleteStation, saveStation } = await import('./stations.ts');
-		const { id } = await db.transaction((tx) => createPatrol(tx, comp.id, { name: MARKER, trackId: spareTrack }, by()));
+		const { id } = await inCompetition(comp.id, (c) => createPatrol(c, { name: MARKER, trackId: spareTrack }, by()), { lock: 'edit' });
 		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 2, name: 'Eld' }).returning();
 		const [item] = await db
 			.insert(schema.scoreItem)
 			.values({ stationId: station.id, sort: 1, name: 'Eld', mode: 'RANGE', min: 0, max: 20, styleEnabled: false })
 			.returning();
 		await submitReport({ competitionId: comp.id, patrolId: id, itemId: item.id, deviceId: grants.station.deviceId, raw: { value: 3, style: null } });
-		await db.transaction((tx) => removePatrol(tx, comp.id, id, by()));
+		await inCompetition(comp.id, (c) => removePatrol(c, id, by()));
 
 		const url = `http://localhost/admin/${slug}/settings`;
 		const request = new Request(url, { method: 'POST', body: new URLSearchParams({ id: spareTrack }) });
 		const res = await settings.actions.removeTrack({ ...event('/'), request });
 		expect(res).toMatchObject({ status: 400, data: { errors: { tracks: expect.stringContaining('Borttagna') } } });
-		expect((await deleteStation(comp, station.id))?.message).toContain('Borttagna');
+		expect((await deleteStation(comp.id, station.id))?.message).toContain('Borttagna');
 		const without = { ...station, customCode: '', trackIds: [], items: [] };
-		expect(await saveStation(comp, without as never)).toMatchObject({ ok: false });
+		expect(await saveStation(comp.id, without as never)).toMatchObject({ ok: false });
 		expect(await db.select().from(schema.scoreItem).where(eq(schema.scoreItem.id, item.id))).toHaveLength(1);
 	});
 
@@ -435,17 +452,17 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 3, name: 'Bäcken' }).returning();
 		const startsAt = async (id: string) =>
 			(await db.select({ at: schema.patrolWithRemoved.startStationId }).from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)))[0].at;
-		const { id } = await db.transaction((tx) => createPatrol(tx, comp.id, { name: MARKER }, by()));
+		const { id } = await inCompetition(comp.id, (c) => createPatrol(c, { name: MARKER }, by()), { lock: 'edit' });
 		await db.update(schema.patrolWithRemoved).set({ startStationId: station.id, startLocked: true }).where(eq(schema.patrolWithRemoved.id, id));
-		await db.transaction((tx) => removePatrol(tx, comp.id, id, by()));
+		await inCompetition(comp.id, (c) => removePatrol(c, id, by()));
 
-		expect(await deleteStation(comp, station.id)).toEqual({
+		expect(await deleteStation(comp.id, station.id)).toEqual({
 			status: 400,
 			message: 'En borttagen patrull startar vid Bäcken. Se Borttagna under Patruller.'
 		});
-		await db.transaction((tx) => restorePatrol(tx, comp.id, id));
+		await inCompetition(comp.id, (c) => restorePatrol(c, id), { lock: 'edit' });
 		expect(await startsAt(id)).toBe(station.id);
-		expect(await deleteStation(comp, station.id)).toBeNull();
+		expect(await deleteStation(comp.id, station.id)).toBeNull();
 		expect(await startsAt(id)).toBeNull();
 	});
 });

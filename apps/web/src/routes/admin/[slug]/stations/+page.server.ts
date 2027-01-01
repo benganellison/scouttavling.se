@@ -4,6 +4,7 @@ import * as v from 'valibot';
 import { ITEM_MODES } from '@scouttavling/domain';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
+import { unlessArchived } from '#lib/server/inCompetition.ts';
 import { stationsOf } from '#lib/server/queries.ts';
 import { createStation, deleteStation, moveStation, saveStation } from '#lib/server/stations.ts';
 
@@ -103,22 +104,27 @@ export const actions = {
 		} catch {
 			return fail(400, { stationId: null, errors: { form: 'Formuläret kunde inte läsas. Ladda om sidan och försök igen.' } as Errors });
 		}
-		const r = await saveStation(comp, input);
-		if (!r.ok) return fail(r.status, { stationId: input.id, errors: r.errors });
-		return { saved: input.id, at: Date.now() };
+		return unlessArchived(
+			async () => {
+				const r = await saveStation(comp.id, input);
+				if (!r.ok) return fail(r.status, { stationId: input.id, errors: r.errors });
+				return { saved: input.id, at: Date.now() };
+			},
+			(text) => fail(409, { stationId: input.id, errors: { form: text } as Errors })
+		);
 	},
 
 	create: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const f = await event.request.formData();
-		const id = await createStation(comp, String(f.get('dayId') ?? ''));
+		const id = await createStation(comp.id, String(f.get('dayId') ?? ''));
 		redirect(303, `/admin/${comp.slug}/stations?s=${id}`);
 	},
 
 	delete: async (event) => {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const id = String((await event.request.formData()).get('id') ?? '');
-		const problem = await deleteStation(comp, id);
+		const problem = await deleteStation(comp.id, id);
 		if (problem) return fail(problem.status, { stationId: id, errors: { form: problem.message } as Errors });
 		redirect(303, `/admin/${comp.slug}/stations`);
 	},
@@ -127,6 +133,6 @@ export const actions = {
 		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const f = await event.request.formData();
 		const dir = String(f.get('dir') ?? '') === 'up' ? -1 : 1;
-		return { moved: await moveStation(comp, String(f.get('id') ?? ''), dir) };
+		return { moved: await moveStation(comp.id, String(f.get('id') ?? ''), dir) };
 	}
 };

@@ -1,7 +1,7 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import { and, desc, eq, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, schema } from './db/index.ts';
-import { recordChange } from './changes.ts';
+import { inCompetition, recordChange } from './inCompetition.ts';
 import { reasonError, writeAudit, type Actor } from './audit.ts';
 import { anonymiseCompetition } from './anonymise.ts';
 import { personalDataLeftSql } from './personalData.ts';
@@ -123,23 +123,25 @@ export async function accessNotices(competitionId: string, days = 30): Promise<A
 
 export async function setCompetitionSuspended(admin: SessionUser, competitionId: string, suspended: boolean, reason: string) {
 	needReason(reason);
-	await db.transaction(async (tx) => {
-		const [c] = await tx.select().from(schema.competition).where(eq(schema.competition.id, competitionId)).for('update');
-		if (!c) throw new SiteAdminError('Tävlingen finns inte.');
-		if (!!c.suspendedAt === suspended) throw new SiteAdminError(suspended ? 'Tävlingen är redan avstängd.' : 'Tävlingen är inte avstängd.');
-		await tx
-			.update(schema.competition)
-			.set({ suspendedAt: suspended ? new Date() : null })
-			.where(eq(schema.competition.id, competitionId));
-		await writeAudit(tx, adminActor(admin, reason), {
-			action: suspended ? 'competition.suspend' : 'competition.unsuspend',
-			targetType: 'competition',
-			targetId: competitionId,
-			competitionId,
-			seriesId: c.seriesId
-		});
-		await recordChange(tx, competitionId, 'competition', competitionId);
-	});
+	await inCompetition(
+		competitionId,
+		async (c) => {
+			if (!!c.comp.suspendedAt === suspended) throw new SiteAdminError(suspended ? 'Tävlingen är redan avstängd.' : 'Tävlingen är inte avstängd.');
+			await c.tx
+				.update(schema.competition)
+				.set({ suspendedAt: suspended ? new Date() : null })
+				.where(eq(schema.competition.id, c.id));
+			await writeAudit(c.tx, adminActor(admin, reason), {
+				action: suspended ? 'competition.suspend' : 'competition.unsuspend',
+				targetType: 'competition',
+				targetId: c.id,
+				competitionId: c.id,
+				seriesId: c.comp.seriesId
+			});
+			recordChange(c, 'competition', c.id);
+		},
+		{ lock: 'alone', archived: 'allow' }
+	);
 }
 
 export async function setUserSuspended(admin: SessionUser, userId: string, suspended: boolean, reason: string) {

@@ -13,7 +13,8 @@
  * - A phone has one comment per patrol and station, for HQ and the station's leads. It is stored on one of its rows there, and
  *   changing it changes nothing else about the report.
  *
- * Every write locks the patrol row first, so everything about one patrol happens in order.
+ * Every write takes the competition's handle (inCompetition.ts) and locks the patrol first, so everything
+ * about one patrol happens in order.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -31,11 +32,11 @@ import {
 } from '@scouttavling/domain';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { LeadConflict, LeadRefusal, OwnReport, PackConflict, ReportedValue } from '#lib/field/protocol.ts';
-import { recordChange } from './changes.ts';
 import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import type { ConflictIncoming } from './db/schema.ts';
+import { lockPatrols, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { loadStations } from './queries.ts';
-import { clearScore, deciderOf, itemDef, lockPatrol, setScore, typedByLead, type Actor, type ItemRow, type ScoreRow } from './scores.ts';
+import { clearScore, deciderOf, itemDef, setScore, typedByLead, type Actor, type ItemRow, type ScoreRow } from './scores.ts';
 
 type ReportRow = typeof schema.report.$inferSelect;
 type RawScore = { value: number; style: number | null };
@@ -105,8 +106,7 @@ async function loadRows(q: Queryable, patrolIds: string[], stationIds: string[])
 
 class PatrolAtStation {
 	private constructor(
-		private tx: Tx,
-		readonly competitionId: string,
+		private c: HeldCompetition,
 		readonly patrolId: string,
 		readonly stationId: string,
 		/** Reports are kept as for others, but nobody decides anything until it is restored. */
@@ -115,22 +115,22 @@ class PatrolAtStation {
 	) {}
 
 	/** Locks the patrol; null when the patrol or the station is not in this competition. */
-	static async lock(tx: Tx, competitionId: string, patrolId: string, stationId: string): Promise<PatrolAtStation | null> {
-		await lockPatrol(tx, patrolId);
-		const [owner] = await tx
-			.select({ patrol: schema.patrolWithRemoved.competitionId, station: schema.station.competitionId, removedAt: schema.patrolWithRemoved.removedAt })
+	static async lock(c: HeldCompetition, patrolId: string, stationId: string): Promise<PatrolAtStation | null> {
+		const [patrol] = await lockPatrols(c, [patrolId]);
+		if (!patrol) return null;
+		const [station] = await c.tx
+			.select({ id: schema.station.id })
 			.from(schema.station)
-			.innerJoin(schema.patrolWithRemoved, eq(schema.patrolWithRemoved.id, patrolId))
-			.where(eq(schema.station.id, stationId))
+			.where(and(eq(schema.station.id, stationId), eq(schema.station.competitionId, c.id)))
 			.limit(1);
-		if (owner?.patrol !== competitionId || owner.station !== competitionId) return null;
-		const at = new PatrolAtStation(tx, competitionId, patrolId, stationId, owner.removedAt !== null, []);
+		if (!station) return null;
+		const at = new PatrolAtStation(c, patrolId, stationId, patrol.removedAt !== null, []);
 		await at.reload();
 		return at;
 	}
 
 	async reload() {
-		this.items = (await loadRows(this.tx, [this.patrolId], [this.stationId])).get(`${this.patrolId}|${this.stationId}`) ?? [];
+		this.items = (await loadRows(this.c.tx, [this.patrolId], [this.stationId])).get(`${this.patrolId}|${this.stationId}`) ?? [];
 	}
 
 	get(itemId: string) {
@@ -152,21 +152,21 @@ class PatrolAtStation {
 		for (const r of own) {
 			const next = r === target ? note : null;
 			if (r.note === next) continue;
-			await this.tx.update(schema.report).set({ note: next }).where(eq(schema.report.id, r.id));
+			await this.c.tx.update(schema.report).set({ note: next }).where(eq(schema.report.id, r.id));
 			r.note = next;
 		}
 		// The score holds a copy of its report's comment. No new version: a decision somebody is about to make stands.
 		for (const i of this.items) {
 			const r = i.reports.find((x) => x.deviceId === deviceId);
 			if (!r || !i.score || i.score.origin !== 'device' || i.score.deviceId !== deviceId || i.score.note === r.note) continue;
-			await this.tx.update(schema.score).set({ note: r.note }).where(eq(schema.score.id, i.score.id));
+			await this.c.tx.update(schema.score).set({ note: r.note }).where(eq(schema.score.id, i.score.id));
 			i.score = { ...i.score, note: r.note };
 		}
 		return true;
 	}
 
 	private async openConflict(): Promise<string | undefined> {
-		const [row] = await this.tx
+		const [row] = await this.c.tx
 			.select({ id: schema.conflict.id })
 			.from(schema.conflict)
 			.where(and(eq(schema.conflict.patrolId, this.patrolId), eq(schema.conflict.stationId, this.stationId), eq(schema.conflict.status, 'open')))
@@ -177,17 +177,17 @@ class PatrolAtStation {
 	/** HQ's page and the station's leads show the comments of open conflicts. A kind of its own: other phones need not fetch it. */
 	async noteChanged() {
 		const id = await this.openConflict();
-		if (id) await recordChange(this.tx, this.competitionId, 'comment', id);
+		if (id) recordChange(this.c, 'comment', id);
 	}
 
 	target(i: ItemRows) {
-		return { competitionId: this.competitionId, patrolId: this.patrolId, item: i.item };
+		return { patrolId: this.patrolId, item: i.item };
 	}
 
 	/** Makes a report the score, as a decision or (null) because it is the one that stands. */
 	async use(i: ItemRows, r: ReportRow, decision: 'report' | null, by: Actor) {
 		i.score = await setScore(
-			this.tx,
+			this.c,
 			this.target(i),
 			i.score,
 			{
@@ -206,12 +206,12 @@ class PatrolAtStation {
 	}
 
 	async clear(i: ItemRows, decision: 'report' | 'hand' | null, by: Actor) {
-		if (i.score) i.score = await clearScore(this.tx, this.target(i), i.score, decision, by);
+		if (i.score) i.score = await clearScore(this.c, this.target(i), i.score, decision, by);
 	}
 
 	async markDecided(i: ItemRows, decision: 'report' | 'hand', by: Pick<Actor, 'lead'>) {
 		if (i.score)
-			[i.score] = await this.tx
+			[i.score] = await this.c.tx
 				.update(schema.score)
 				.set({ decision, decidedBy: deciderOf(decision, by) })
 				.where(eq(schema.score.id, i.score.id))
@@ -221,7 +221,7 @@ class PatrolAtStation {
 	/** HQ or a station lead typed this score. */
 	async correct(i: ItemRows, value: ScoreValue & { raw: RawScore }, by: Actor) {
 		i.score = await setScore(
-			this.tx,
+			this.c,
 			this.target(i),
 			i.score,
 			{
@@ -240,7 +240,7 @@ class PatrolAtStation {
 	/** The decision just made took all reports for the item into account. */
 	async settle(i: ItemRows) {
 		if (!i.reports.some((r) => !r.settled)) return;
-		await this.tx
+		await this.c.tx
 			.update(schema.report)
 			.set({ settled: true })
 			.where(and(eq(schema.report.patrolId, this.patrolId), eq(schema.report.itemId, i.item.id)));
@@ -267,20 +267,20 @@ class PatrolAtStation {
 		const open = this.openItems.length > 0;
 		let id = before;
 		if (open && !before) {
-			[{ id }] = await this.tx
+			[{ id }] = await this.c.tx
 				.insert(schema.conflict)
-				.values({ competitionId: this.competitionId, patrolId: this.patrolId, stationId: this.stationId })
+				.values({ competitionId: this.c.id, patrolId: this.patrolId, stationId: this.stationId })
 				.returning({ id: schema.conflict.id });
 		} else if (!open && before) {
-			await this.tx
+			await this.c.tx
 				.update(schema.conflict)
 				.set({ status: 'resolved', resolvedAt: new Date(), resolvedBy: by.userId ?? null, resolvedByDevice: by.lead ? by.deviceId : null })
 				.where(eq(schema.conflict.id, before));
 		}
 		// With its id: the phones at the station fetch the conflict again, also when no score changed.
-		if (id) await recordChange(this.tx, this.competitionId, 'conflict', id);
+		if (id) recordChange(this.c, 'conflict', id);
 		// A phone shows its report as a conflict until it hears that the conflict is over.
-		for (const i of !open && before ? this.items : touched) if (i.score) await recordChange(this.tx, this.competitionId, 'score', i.score.id);
+		for (const i of !open && before ? this.items : touched) if (i.score) recordChange(this.c, 'score', i.score.id);
 	}
 }
 
@@ -307,15 +307,9 @@ async function stationOfItem(tx: Tx, itemId: string): Promise<string | null> {
 	return row?.stationId ?? null;
 }
 
-async function evaluateFor(
-	tx: Tx,
-	competitionId: string,
-	item: ItemRow,
-	raw: RawScore
-): Promise<{ ok: true; value: ScoreValue } | { ok: false; reason: string }> {
-	const [comp] = await tx.select().from(schema.competition).where(eq(schema.competition.id, competitionId)).limit(1);
+function evaluateFor(c: HeldCompetition, item: ItemRow, raw: RawScore): { ok: true; value: ScoreValue } | { ok: false; reason: string } {
 	try {
-		return { ok: true, value: evaluate(itemDef(item, comp), raw) };
+		return { ok: true, value: evaluate(itemDef(item, c.comp), raw) };
 	} catch (e) {
 		if (e instanceof InvalidScoreError) return { ok: false, reason: e.message };
 		throw e;
@@ -325,7 +319,6 @@ async function evaluateFor(
 // ---------- from phones ----------
 
 export interface FromPhone {
-	competitionId: string;
 	patrolId: string;
 	itemId: string;
 	deviceId: string;
@@ -345,122 +338,114 @@ const conflictWith = (s: ScoreRow): ReportResult => ({
 	server: { points: s.points, stylePoints: s.stylePoints, version: s.version, state: s.state }
 });
 
-/** A phone reports a score, or changes the one it reported. Uses `q` when given (as a savepoint). */
-export async function submitReport(w: FromPhone & { raw: RawScore; note?: string | null }, q: Queryable = db): Promise<ReportResult> {
-	return q.transaction(async (tx) => {
-		const stationId = await stationOfItem(tx, w.itemId);
-		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
-		if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
-		const i = at.get(w.itemId);
-		const evaluated = await evaluateFor(tx, w.competitionId, i.item, w.raw);
-		if (!evaluated.ok) return { result: 'rejected', reason: evaluated.reason };
-		const { points, stylePoints } = evaluated.value;
-		const versionBefore = i.score?.version ?? 0;
+/** A phone reports a score, or changes the one it reported. */
+export async function submitReport(c: HeldCompetition, w: FromPhone & { raw: RawScore; note?: string | null }): Promise<ReportResult> {
+	const { tx } = c;
+	const stationId = await stationOfItem(tx, w.itemId);
+	const at = stationId && (await PatrolAtStation.lock(c, w.patrolId, stationId));
+	if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
+	const i = at.get(w.itemId);
+	const evaluated = evaluateFor(c, i.item, w.raw);
+	if (!evaluated.ok) return { result: 'rejected', reason: evaluated.reason };
+	const { points, stylePoints } = evaluated.value;
+	const versionBefore = i.score?.version ?? 0;
 
-		// A score with no report behind it (imported, or its phone is gone) is HQ's word.
-		if (activeScore(i.score) && !i.score?.decision && !i.reports.length) await at.markDecided(i, 'hand', {});
+	// A score with no report behind it (imported, or its phone is gone) is HQ's word.
+	if (activeScore(i.score) && !i.score?.decision && !i.reports.length) await at.markDecided(i, 'hand', {});
 
-		const note = w.note?.trim() || null;
-		// Everything here was withdrawn, so this is a new report: the comment was about the old one.
-		if (!rowsOf(at.items, w.deviceId).some((r) => r.state === 'active')) await at.writeNote(w.deviceId, w.itemId, null);
+	const note = w.note?.trim() || null;
+	// Everything here was withdrawn, so this is a new report: the comment was about the old one.
+	if (!rowsOf(at.items, w.deviceId).some((r) => r.state === 'active')) await at.writeNote(w.deviceId, w.itemId, null);
 
-		const own = i.reports.find((r) => r.deviceId === w.deviceId);
-		if (own?.state !== 'active' || !sameScore(own, evaluated.value)) {
-			const values = { points, stylePoints, raw: w.raw, settled: false };
-			// Reported again after withdrawing: a new visit, and last in line.
-			const anew = {
-				state: 'active' as const,
-				reportedAt: w.at ?? new Date(),
-				receivedAt: sql`clock_timestamp()`,
-				withdrawnAt: null,
-				scoreKept: false
-			};
-			if (own)
-				await tx
-					.update(schema.report)
-					.set({ ...values, rev: own.rev + 1, ...(own.state === 'withdrawn' ? anew : {}) })
-					.where(eq(schema.report.id, own.id));
-			else
-				await tx
-					.insert(schema.report)
-					.values({ competitionId: w.competitionId, patrolId: w.patrolId, itemId: w.itemId, deviceId: w.deviceId, ...values, ...anew });
-			await at.reload();
-			if (note) await at.writeNote(w.deviceId, w.itemId, note);
-			await at.conclude({ ...w, origin: 'device' }, [at.get(w.itemId)]);
-		} else {
-			if (note && (await at.writeNote(w.deviceId, w.itemId, note))) await at.noteChanged();
-			// Somebody has already decided against this very report. The phone marks it as a conflict because of the
-			// answer, and only fetching the score again tells it that there is none.
-			if (!isOpen(i) && !sameScore(activeScore(i.score), evaluated.value)) await recordChange(tx, w.competitionId, 'score', i.score!.id);
-		}
-		const s = at.get(w.itemId).score!;
-		if (!sameScore(activeScore(s), evaluated.value)) return conflictWith(s);
-		return { result: s.version === versionBefore ? 'duplicate' : 'accepted', version: s.version };
-	});
+	const own = i.reports.find((r) => r.deviceId === w.deviceId);
+	if (own?.state !== 'active' || !sameScore(own, evaluated.value)) {
+		const values = { points, stylePoints, raw: w.raw, settled: false };
+		// Reported again after withdrawing: a new visit, and last in line.
+		const anew = {
+			state: 'active' as const,
+			reportedAt: w.at ?? new Date(),
+			receivedAt: sql`clock_timestamp()`,
+			withdrawnAt: null,
+			scoreKept: false
+		};
+		if (own)
+			await tx
+				.update(schema.report)
+				.set({ ...values, rev: own.rev + 1, ...(own.state === 'withdrawn' ? anew : {}) })
+				.where(eq(schema.report.id, own.id));
+		else await tx.insert(schema.report).values({ competitionId: c.id, patrolId: w.patrolId, itemId: w.itemId, deviceId: w.deviceId, ...values, ...anew });
+		await at.reload();
+		if (note) await at.writeNote(w.deviceId, w.itemId, note);
+		await at.conclude({ ...w, origin: 'device' }, [at.get(w.itemId)]);
+	} else {
+		if (note && (await at.writeNote(w.deviceId, w.itemId, note))) await at.noteChanged();
+		// Somebody has already decided against this very report. The phone marks it as a conflict because of the
+		// answer, and only fetching the score again tells it that there is none.
+		if (!isOpen(i) && !sameScore(activeScore(i.score), evaluated.value)) recordChange(c, 'score', i.score!.id);
+	}
+	const s = at.get(w.itemId).score!;
+	if (!sameScore(activeScore(s), evaluated.value)) return conflictWith(s);
+	return { result: s.version === versionBefore ? 'duplicate' : 'accepted', version: s.version };
 }
 
 /** A phone takes back its own report: undo, "Ta bort" and "Ta tillbaka min rapport". */
-export async function withdrawReport(w: FromPhone, q: Queryable = db): Promise<ReportResult> {
-	return q.transaction(async (tx) => {
-		const stationId = await stationOfItem(tx, w.itemId);
-		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
-		if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
-		const before = at.get(w.itemId);
-		const own = before.reports.find((r) => r.deviceId === w.deviceId);
-		if (own?.state !== 'active') {
-			if (own || !activeScore(before.score)) return { result: 'duplicate', version: before.score?.version ?? 0 };
-			return { result: 'rejected', reason: 'Bara den som rapporterade poängen kan ta bort den' };
-		}
-		await tx
-			.update(schema.report)
-			.set({ state: 'withdrawn', withdrawnAt: new Date(), settled: false, rev: own.rev + 1 })
-			.where(eq(schema.report.id, own.id));
-		await at.reload();
-		const i = at.get(w.itemId);
-		await at.conclude({ ...w, origin: 'device', reason: 'Ångrad på kontrollen' }, [i]);
-		const s = i.score!;
-		if (s.state === 'active') await tx.update(schema.report).set({ scoreKept: true }).where(eq(schema.report.id, own.id));
-		return s.decision && isOpen(i) ? conflictWith(s) : { result: 'accepted', version: s.version };
-	});
+export async function withdrawReport(c: HeldCompetition, w: FromPhone): Promise<ReportResult> {
+	const { tx } = c;
+	const stationId = await stationOfItem(tx, w.itemId);
+	const at = stationId && (await PatrolAtStation.lock(c, w.patrolId, stationId));
+	if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
+	const before = at.get(w.itemId);
+	const own = before.reports.find((r) => r.deviceId === w.deviceId);
+	if (own?.state !== 'active') {
+		if (own || !activeScore(before.score)) return { result: 'duplicate', version: before.score?.version ?? 0 };
+		return { result: 'rejected', reason: 'Bara den som rapporterade poängen kan ta bort den' };
+	}
+	await tx
+		.update(schema.report)
+		.set({ state: 'withdrawn', withdrawnAt: new Date(), settled: false, rev: own.rev + 1 })
+		.where(eq(schema.report.id, own.id));
+	await at.reload();
+	const i = at.get(w.itemId);
+	await at.conclude({ ...w, origin: 'device', reason: 'Ångrad på kontrollen' }, [i]);
+	const s = i.score!;
+	if (s.state === 'active') await tx.update(schema.report).set({ scoreKept: true }).where(eq(schema.report.id, own.id));
+	return s.decision && isOpen(i) ? conflictWith(s) : { result: 'accepted', version: s.version };
 }
 
 /**
  * A phone writes, changes or (null) clears the comment on its own report. It is saved also when the
  * conflict is over, and changes neither the score nor what a decision is based on.
  */
-export async function setNote(w: FromPhone & { note: string | null }, q: Queryable = db): Promise<ReportResult> {
-	return q.transaction(async (tx) => {
-		const stationId = await stationOfItem(tx, w.itemId);
-		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
-		if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
-		if (!rowsOf(at.items, w.deviceId).length) return { result: 'rejected', reason: 'Det finns ingen rapport att kommentera' };
-		const changed = await at.writeNote(w.deviceId, w.itemId, w.note?.trim() || null);
-		if (changed) await at.noteChanged();
-		return { result: changed ? 'accepted' : 'duplicate', version: at.get(w.itemId).score?.version ?? 0 };
-	});
+export async function setNote(c: HeldCompetition, w: FromPhone & { note: string | null }): Promise<ReportResult> {
+	const { tx } = c;
+	const stationId = await stationOfItem(tx, w.itemId);
+	const at = stationId && (await PatrolAtStation.lock(c, w.patrolId, stationId));
+	if (!at) return { result: 'rejected', reason: 'Okänd kontroll' };
+	if (!rowsOf(at.items, w.deviceId).length) return { result: 'rejected', reason: 'Det finns ingen rapport att kommentera' };
+	const changed = await at.writeNote(w.deviceId, w.itemId, w.note?.trim() || null);
+	if (changed) await at.noteChanged();
+	return { result: changed ? 'accepted' : 'duplicate', version: at.get(w.itemId).score?.version ?? 0 };
 }
 
 /** A report from a phone without permission waits for HQ. False when the phone has too many waiting. */
 export async function parkReport(
-	w: { competitionId: string; patrolId: string; itemId: string; commandId: string; incoming: ConflictIncoming & { deviceId: string } },
-	q: Queryable = db
+	c: HeldCompetition,
+	w: { patrolId: string; itemId: string; commandId: string; incoming: ConflictIncoming & { deviceId: string } }
 ): Promise<boolean> {
-	const [{ open }] = await q
+	const [{ open }] = await c.tx
 		.select({ open: sql<number>`count(*)::int` })
 		.from(schema.scoreConflict)
 		.where(
 			and(
-				eq(schema.scoreConflict.competitionId, w.competitionId),
+				eq(schema.scoreConflict.competitionId, c.id),
 				eq(schema.scoreConflict.kind, 'quarantine'),
 				eq(schema.scoreConflict.status, 'open'),
 				sql`${schema.scoreConflict.incoming}->>'deviceId' = ${w.incoming.deviceId}`
 			)
 		);
 	if (open >= MAX_OPEN_QUARANTINE) return false;
-	await q.transaction(async (tx) => {
-		await tx.insert(schema.scoreConflict).values({ ...w, kind: 'quarantine', existing: {} });
-		await recordChange(tx, w.competitionId, 'conflict', null);
-	});
+	await c.tx.insert(schema.scoreConflict).values({ competitionId: c.id, ...w, kind: 'quarantine', existing: {} });
+	recordChange(c, 'conflict', null);
 	return true;
 }
 
@@ -561,7 +546,7 @@ const HQ_DECIDES_CONFLICT = 'Bara ledningen kan avgöra den här konflikten, fö
  * May this phone decide at the station, right now? Call with the patrol locked; the phone and its invite
  * stay locked until the write is done, so losing the role comes either before the decision or after it.
  */
-async function refuseLead(tx: Tx, competitionId: string, stationId: string, by: Extract<Decider, { kind: 'lead' }>): Promise<LeadRefusal | null> {
+async function refuseLead({ tx, id: competitionId }: HeldCompetition, stationId: string, by: Extract<Decider, { kind: 'lead' }>): Promise<LeadRefusal | null> {
 	const [row] = await tx
 		.select({ device: schema.device, inviteRevokedAt: schema.invite.revokedAt })
 		.from(schema.device)
@@ -591,11 +576,11 @@ export type CorrectResult =
 
 /**
  * HQ or a station lead types a score, or a lead removes it (`raw` null). It is final, and decides an
- * open conflict about that item. Uses `q` when given (as a savepoint).
+ * open conflict about that item.
  */
 export async function correctScore(
+	c: HeldCompetition,
 	w: {
-		competitionId: string;
 		patrolId: string;
 		itemId: string;
 		raw: RawScore | null;
@@ -606,41 +591,39 @@ export async function correctScore(
 		by: Decider;
 		/** HQ's own words. */
 		reason?: string | null;
-	},
-	q: Queryable = db
+	}
 ): Promise<CorrectResult> {
 	const rejected = (code: LeadRefusal['code'], reason: string): CorrectResult => ({ result: 'rejected', code, reason });
-	return q.transaction(async (tx) => {
-		const stationId = await stationOfItem(tx, w.itemId);
-		const at = stationId && (await PatrolAtStation.lock(tx, w.competitionId, w.patrolId, stationId));
-		if (!at) return rejected('invalid', 'Okänd kontroll');
-		if (at.patrolRemoved) return rejected('gone', PATROL_REMOVED);
-		const i = at.get(w.itemId);
-		if (w.by.kind === 'lead') {
-			const no = await refuseLead(tx, w.competitionId, stationId, w.by);
-			if (no) return rejected(no.code, no.message);
-			if (decidedByHq(i)) return rejected('hq', HQ_DECIDED_SCORE);
-			if (isOpen(i) && hqOnly(at.items)) return rejected('hq', HQ_DECIDES_CONFLICT);
-			if (!i.score && !i.reports.length) return rejected('invalid', 'Det finns ingen poäng att rätta. Rapportera som vanligt.');
-			// A correction closes the conflict about the score, so the lead must have seen every report in it. And
-			// if the one shown is over, somebody has decided it, perhaps without changing the score's version.
-			if ((isOpen(i) || w.seen) && seenOf(at.items) !== w.seen) return { result: 'stale', conflict: isOpen(i) ? 'open' : 'over' };
-		}
-		const evaluated = w.raw && (await evaluateFor(tx, w.competitionId, i.item, w.raw));
-		if (evaluated && !evaluated.ok) return rejected('invalid', evaluated.reason);
-		// HQ saving the points a lead decided makes them HQ's.
-		const takesOver = w.by.kind === 'hq' && i.score?.decidedBy === 'lead';
-		if (sameScore(activeScore(i.score), evaluated?.value ?? null) && !isOpen(i) && !takesOver) return { result: 'duplicate', version: i.score?.version ?? 0 };
-		if ((i.score?.version ?? null) !== w.baseVersion && !(i.score?.state === 'void' && w.baseVersion === null)) return { result: 'stale' };
-		const by = actorFor(w.by, { hq: w.reason, lead: w.raw ? LEAD_REASONS.corrected : LEAD_REASONS.removed });
-		if (evaluated) await at.correct(i, { ...evaluated.value, raw: w.raw! }, by);
-		else {
-			await at.clear(i, 'hand', by);
-			await at.settle(i);
-		}
-		await at.conclude(by);
-		return { result: 'accepted', version: i.score?.version ?? 0 };
-	});
+	const { tx } = c;
+	const stationId = await stationOfItem(tx, w.itemId);
+	const at = stationId && (await PatrolAtStation.lock(c, w.patrolId, stationId));
+	if (!at) return rejected('invalid', 'Okänd kontroll');
+	if (at.patrolRemoved) return rejected('gone', PATROL_REMOVED);
+	const i = at.get(w.itemId);
+	if (w.by.kind === 'lead') {
+		const no = await refuseLead(c, stationId, w.by);
+		if (no) return rejected(no.code, no.message);
+		if (decidedByHq(i)) return rejected('hq', HQ_DECIDED_SCORE);
+		if (isOpen(i) && hqOnly(at.items)) return rejected('hq', HQ_DECIDES_CONFLICT);
+		if (!i.score && !i.reports.length) return rejected('invalid', 'Det finns ingen poäng att rätta. Rapportera som vanligt.');
+		// A correction closes the conflict about the score, so the lead must have seen every report in it. And
+		// if the one shown is over, somebody has decided it, perhaps without changing the score's version.
+		if ((isOpen(i) || w.seen) && seenOf(at.items) !== w.seen) return { result: 'stale', conflict: isOpen(i) ? 'open' : 'over' };
+	}
+	const evaluated = w.raw && evaluateFor(c, i.item, w.raw);
+	if (evaluated && !evaluated.ok) return rejected('invalid', evaluated.reason);
+	// HQ saving the points a lead decided makes them HQ's.
+	const takesOver = w.by.kind === 'hq' && i.score?.decidedBy === 'lead';
+	if (sameScore(activeScore(i.score), evaluated?.value ?? null) && !isOpen(i) && !takesOver) return { result: 'duplicate', version: i.score?.version ?? 0 };
+	if ((i.score?.version ?? null) !== w.baseVersion && !(i.score?.state === 'void' && w.baseVersion === null)) return { result: 'stale' };
+	const by = actorFor(w.by, { hq: w.reason, lead: w.raw ? LEAD_REASONS.corrected : LEAD_REASONS.removed });
+	if (evaluated) await at.correct(i, { ...evaluated.value, raw: w.raw! }, by);
+	else {
+		await at.clear(i, 'hand', by);
+		await at.settle(i);
+	}
+	await at.conclude(by);
+	return { result: 'accepted', version: i.score?.version ?? 0 };
 }
 
 export type Choice =
@@ -661,112 +644,103 @@ const missingFrom = (items: ItemRows[], deviceId: string) => items.filter((i) =>
 /** Somebody has typed this score and nothing has come in since: no choice of report changes it. */
 const isKept = (i: ItemRows) => i.score?.decision === 'hand' && !isOpen(i);
 
-/** HQ or a station lead decides a conflict as a whole. `seen`: from the view the choice was made on. Uses `q` when given (as a savepoint). */
-export async function decideConflict(
-	competitionId: string,
-	id: string,
-	choice: Choice,
-	seen: string,
-	decider: Decider,
-	q: Queryable = db
-): Promise<DecideResult> {
-	return q.transaction(async (tx) => {
-		const [c] = await tx
-			.select()
-			.from(schema.conflict)
-			.where(and(eq(schema.conflict.id, id), eq(schema.conflict.competitionId, competitionId)))
-			.limit(1);
-		if (!c) return refused('gone', GONE);
-		const at = await PatrolAtStation.lock(tx, competitionId, c.patrolId, c.stationId);
-		if (decider.kind === 'lead') {
-			const no = await refuseLead(tx, competitionId, c.stationId, decider);
-			if (no) return refused(no.code, no.message);
-		}
-		// Read again now that the patrol is locked: somebody else may just have decided.
-		const [now] = await tx.select({ status: schema.conflict.status }).from(schema.conflict).where(eq(schema.conflict.id, id));
-		if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
-		if (decider.kind === 'lead' && hqOnly(at.items)) return refused('hq', HQ_DECIDES_CONFLICT);
-		if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
-		const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
+/** HQ or a station lead decides a conflict as a whole. `seen`: from the view the choice was made on. */
+export async function decideConflict(c: HeldCompetition, id: string, choice: Choice, seen: string, decider: Decider): Promise<DecideResult> {
+	const { tx } = c;
+	const [conflict] = await tx
+		.select()
+		.from(schema.conflict)
+		.where(and(eq(schema.conflict.id, id), eq(schema.conflict.competitionId, c.id)))
+		.limit(1);
+	if (!conflict) return refused('gone', GONE);
+	const at = await PatrolAtStation.lock(c, conflict.patrolId, conflict.stationId);
+	if (decider.kind === 'lead') {
+		const no = await refuseLead(c, conflict.stationId, decider);
+		if (no) return refused(no.code, no.message);
+	}
+	// Read again now that the patrol is locked: one decision at a time.
+	const [now] = await tx.select({ status: schema.conflict.status }).from(schema.conflict).where(eq(schema.conflict.id, id));
+	if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
+	if (decider.kind === 'lead' && hqOnly(at.items)) return refused('hq', HQ_DECIDES_CONFLICT);
+	if (seenOf(at.items) !== seen) return refused('changed', CHANGED);
+	const by = actorFor(decider, { hq: 'Konflikt avgjord', lead: LEAD_REASONS.decided });
 
-		// HQ decides for the whole station, so what a lead has decided there is HQ's from now on too, also a
-		// score that a lead left out.
-		const takeOverSettled = async () => {
-			if (decider.kind !== 'hq') return;
-			for (const i of at.items) if (i.score?.decision && i.score.decidedBy === 'lead' && !isOpen(i)) await at.markDecided(i, i.score.decision, by);
-		};
-		if (choice.use === 'report') {
-			const { deviceId, rest } = choice;
-			if (!at.items.some((i) => activeOf(i, deviceId))) return refused('invalid', 'Rapporten finns inte längre');
-			const missing = missingFrom(at.items, deviceId);
-			if (missing.length && !rest) return refused('invalid', `Välj om poängen för ${missing.map((i) => i.item.name).join(', ')} ska behållas.`);
-			await takeOverSettled();
-			for (const i of at.items) {
-				if (isKept(i)) continue;
-				const r = activeOf(i, deviceId);
-				if (r) await at.use(i, r, 'report', by);
-				else if (activeScore(i.score)) {
-					if (rest === 'keep') await at.markDecided(i, 'report', by);
-					else await at.clear(i, 'report', by);
-				}
-				await at.settle(i);
+	// HQ decides for the whole station, so what a lead has decided there is HQ's from now on too, also a
+	// score that a lead left out.
+	const takeOverSettled = async () => {
+		if (decider.kind !== 'hq') return;
+		for (const i of at.items) if (i.score?.decision && i.score.decidedBy === 'lead' && !isOpen(i)) await at.markDecided(i, i.score.decision, by);
+	};
+	if (choice.use === 'report') {
+		const { deviceId, rest } = choice;
+		if (!at.items.some((i) => activeOf(i, deviceId))) return refused('invalid', 'Rapporten finns inte längre');
+		const missing = missingFrom(at.items, deviceId);
+		if (missing.length && !rest) return refused('invalid', `Välj om poängen för ${missing.map((i) => i.item.name).join(', ')} ska behållas.`);
+		await takeOverSettled();
+		for (const i of at.items) {
+			if (isKept(i)) continue;
+			const r = activeOf(i, deviceId);
+			if (r) await at.use(i, r, 'report', by);
+			else if (activeScore(i.score)) {
+				if (rest === 'keep') await at.markDecided(i, 'report', by);
+				else await at.clear(i, 'report', by);
 			}
-		} else {
-			if (!at.openItems.some((i) => i.score?.decision)) return refused('invalid', 'Välj en av rapporterna');
-			await takeOverSettled();
-			for (const i of at.openItems) {
-				if (choice.use === 'none') await at.clear(i, 'hand', by);
-				else await at.markDecided(i, 'hand', by);
-				await at.settle(i);
-			}
+			await at.settle(i);
 		}
-		await at.conclude(by);
-		return { ok: true, message: choice.use === 'report' ? 'Rapporten används.' : choice.use === 'none' ? 'Poängen är borttagen.' : 'Poängen behölls.' };
-	});
+	} else {
+		if (!at.openItems.some((i) => i.score?.decision)) return refused('invalid', 'Välj en av rapporterna');
+		await takeOverSettled();
+		for (const i of at.openItems) {
+			if (choice.use === 'none') await at.clear(i, 'hand', by);
+			else await at.markDecided(i, 'hand', by);
+			await at.settle(i);
+		}
+	}
+	await at.conclude(by);
+	return { ok: true, message: choice.use === 'report' ? 'Rapporten används.' : choice.use === 'none' ? 'Poängen är borttagen.' : 'Poängen behölls.' };
 }
 
 /** HQ uses or discards a parked report (quarantine). Using it is a decision by HQ. */
-export async function decideParked(competitionId: string, id: string, choice: 'use' | 'discard', seen: string, userId: string): Promise<DecideResult> {
-	return db.transaction(async (tx) => {
-		const own = and(eq(schema.scoreConflict.id, id), eq(schema.scoreConflict.competitionId, competitionId));
-		const [parked] = await tx.select().from(schema.scoreConflict).where(own).limit(1);
-		const stationId = parked && (await stationOfItem(tx, parked.itemId));
-		const at = stationId && (await PatrolAtStation.lock(tx, competitionId, parked.patrolId, stationId));
-		const [now] = await tx.select({ status: schema.scoreConflict.status }).from(schema.scoreConflict).where(own);
-		if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
-		let message = 'Rapporten används inte.';
-		if (choice === 'use') {
-			const i = at.get(parked.itemId);
-			if (seenOf([i]) !== seen) return refused('changed', CHANGED);
-			const by: Actor = { origin: 'admin', userId, reason: 'Granskad rapport används' };
-			const { type, raw, points, stylePoints, deviceId } = parked.incoming;
-			if (type === 'VoidScore') {
-				// The phone's undo: only its own report goes, and another phone's report may take over.
-				const mine = deviceId ? activeOf(i, deviceId) : undefined;
-				if (mine && !i.score?.decision) {
-					await tx
-						.update(schema.report)
-						.set({ state: 'withdrawn', withdrawnAt: new Date(), rev: mine.rev + 1 })
-						.where(eq(schema.report.id, mine.id));
-					await at.reload();
-				} else {
-					await at.clear(i, 'hand', by);
-					await at.settle(i);
-				}
-				message = 'Rapporten är borttagen, som funktionären ville.';
+export async function decideParked(c: HeldCompetition, id: string, choice: 'use' | 'discard', seen: string, userId: string): Promise<DecideResult> {
+	const { tx } = c;
+	const own = and(eq(schema.scoreConflict.id, id), eq(schema.scoreConflict.competitionId, c.id));
+	const [parked] = await tx.select().from(schema.scoreConflict).where(own).limit(1);
+	const stationId = parked && (await stationOfItem(tx, parked.itemId));
+	const at = stationId && (await PatrolAtStation.lock(c, parked.patrolId, stationId));
+	const [now] = await tx.select({ status: schema.scoreConflict.status }).from(schema.scoreConflict).where(own);
+	if (!at || at.patrolRemoved || now.status !== 'open') return refused('gone', GONE);
+	let message = 'Rapporten används inte.';
+	if (choice === 'use') {
+		const i = at.get(parked.itemId);
+		if (seenOf([i]) !== seen) return refused('changed', CHANGED);
+		const by: Actor = { origin: 'admin', userId, reason: 'Granskad rapport används' };
+		const { type, raw, points, stylePoints, deviceId } = parked.incoming;
+		if (type === 'VoidScore') {
+			// The phone's undo: only its own report goes, and another phone's report may take over.
+			const mine = deviceId ? activeOf(i, deviceId) : undefined;
+			if (mine && !i.score?.decision) {
+				await tx
+					.update(schema.report)
+					.set({ state: 'withdrawn', withdrawnAt: new Date(), rev: mine.rev + 1 })
+					.where(eq(schema.report.id, mine.id));
+				await at.reload();
 			} else {
-				const value = raw ?? { value: points ?? 0, style: stylePoints ?? null };
-				const evaluated = await evaluateFor(tx, competitionId, i.item, value);
-				if (!evaluated.ok) return refused('invalid', `Kunde inte spara: ${evaluated.reason}`);
-				await at.correct(i, { ...evaluated.value, raw: value }, by);
-				message = 'Den nya poängen används.';
+				await at.clear(i, 'hand', by);
+				await at.settle(i);
 			}
-			await at.conclude(by);
+			message = 'Rapporten är borttagen, som funktionären ville.';
+		} else {
+			const value = raw ?? { value: points ?? 0, style: stylePoints ?? null };
+			const evaluated = evaluateFor(c, i.item, value);
+			if (!evaluated.ok) return refused('invalid', `Kunde inte spara: ${evaluated.reason}`);
+			await at.correct(i, { ...evaluated.value, raw: value }, by);
+			message = 'Den nya poängen används.';
 		}
-		await tx.update(schema.scoreConflict).set({ status: 'resolved' }).where(own);
-		await recordChange(tx, competitionId, 'conflict', id);
-		return { ok: true, message };
-	});
+		await at.conclude(by);
+	}
+	await tx.update(schema.scoreConflict).set({ status: 'resolved' }).where(own);
+	recordChange(c, 'conflict', id);
+	return { ok: true, message };
 }
 
 // ---------- what HQ and station leads see ----------

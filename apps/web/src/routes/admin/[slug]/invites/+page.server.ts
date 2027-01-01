@@ -1,8 +1,8 @@
 import { fail } from '@sveltejs/kit';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
 import { db, schema } from '#lib/server/db/index.ts';
+import { inCompetition, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { loadStations } from '#lib/server/prep.ts';
 import { asLead } from '#lib/names.ts';
 import { setLead } from '#lib/server/leads.ts';
@@ -81,13 +81,13 @@ export async function load(event) {
 	};
 }
 
-async function targetStation(competitionId: string, form: FormData): Promise<string | null | undefined> {
-	const t = String(form.get('target') ?? '');
+/** The station that the code is for: null for the start & finish desk, undefined when there is none. */
+async function targetStation({ id, tx }: HeldCompetition, t: string): Promise<string | null | undefined> {
 	if (t === SF) return null;
-	const [s] = await db
+	const [s] = await tx
 		.select({ id: schema.station.id })
 		.from(schema.station)
-		.where(and(eq(schema.station.id, t), eq(schema.station.competitionId, competitionId)));
+		.where(and(eq(schema.station.id, t), eq(schema.station.competitionId, id)));
 	return s?.id;
 }
 
@@ -98,12 +98,18 @@ export const actions = {
 		const form = await event.request.formData();
 		const target = String(form.get('target') ?? '');
 		if (target !== SF && !UUID.test(target)) return fail(400, { message: 'Okänd kontroll' });
-		const stationId = await targetStation(comp.id, form);
-		if (stationId === undefined) return fail(400, { message: 'Okänd kontroll' });
 		const lead = form.get('lead') === '1';
-		if (lead && !stationId) return fail(400, { message: 'Start & mål har ingen kontrollansvarig.' });
-		await db.transaction((tx) => rotateInvite(tx, comp, stationId, { lead }));
-		return { rotated: true, message: lead ? 'Den nya koden för kontrollansvariga är klar.' : 'Den nya koden är klar.' };
+		if (lead && target === SF) return fail(400, { message: 'Start & mål har ingen kontrollansvarig.' });
+		const rotate = async (c: HeldCompetition<'edit'>) => {
+			const stationId = await targetStation(c, target);
+			if (stationId === undefined) return fail(400, { message: 'Okänd kontroll' });
+			await rotateInvite(c, stationId, { lead });
+			return { rotated: true, message: lead ? 'Den nya koden för kontrollansvariga är klar.' : 'Den nya koden är klar.' };
+		};
+		return unlessArchived(
+			() => inCompetition(comp.id, rotate, { lock: 'edit' }),
+			(message) => fail(409, { message })
+		);
 	},
 
 	/** Disconnects one phone: no more patrol list or messages, and its reports go to HQ's review. */
@@ -111,18 +117,18 @@ export const actions = {
 		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const id = String((await event.request.formData()).get('device') ?? '');
 		if (!UUID.test(id)) return fail(400, { phoneMessage: 'Okänd telefon' });
-		const done = await db.transaction(async (tx) => {
-			const [d] = await tx
-				.update(schema.device)
-				.set({ revokedAt: new Date() })
-				.where(and(eq(schema.device.id, id), eq(schema.device.competitionId, comp.id), isNull(schema.device.revokedAt)))
-				.returning({ id: schema.device.id, name: schema.device.displayName });
-			if (d) await recordChange(tx, comp.id, 'device', d.id);
-			return d;
-		});
-		return done
-			? { disconnected: true, phoneMessage: `${done.name} är frånkopplad.` }
-			: fail(404, { phoneMessage: 'Telefonen finns inte eller är redan frånkopplad' });
+		const disconnect = () =>
+			inCompetition(comp.id, async (c) => {
+				const [d] = await c.tx
+					.update(schema.device)
+					.set({ revokedAt: new Date() })
+					.where(and(eq(schema.device.id, id), eq(schema.device.competitionId, c.id), isNull(schema.device.revokedAt)))
+					.returning({ id: schema.device.id, name: schema.device.displayName });
+				if (!d) return fail(404, { phoneMessage: 'Telefonen finns inte eller är redan frånkopplad' });
+				recordChange(c, 'device', d.id);
+				return { disconnected: true, phoneMessage: `${d.name} är frånkopplad.` };
+			});
+		return unlessArchived(disconnect, (phoneMessage) => fail(409, { phoneMessage }));
 	},
 
 	/** Gives a phone the role of station lead, or removes it. */
@@ -133,13 +139,16 @@ export const actions = {
 		const give = form.get('lead') === '1';
 		if (!UUID.test(id)) return fail(400, { phoneMessage: 'Okänd telefon' });
 		const actor = access ? { kind: 'site_admin' as const, userId: user.id, reason: access.reason } : { kind: 'user' as const, userId: user.id };
-		const r = await setLead(comp.id, id, give, actor);
-		if (!r.ok) return fail(r.status, { phoneMessage: r.message });
 		const [d] = await db
 			.select({ name: schema.device.displayName, leadCode: schema.invite.lead, replaced: schema.invite.revokedAt })
 			.from(schema.device)
 			.innerJoin(schema.invite, eq(schema.invite.id, schema.device.inviteId))
-			.where(eq(schema.device.id, id));
+			.where(and(eq(schema.device.id, id), eq(schema.device.competitionId, comp.id)));
+		const r = await unlessArchived(
+			() => setLead(comp.id, id, give, actor),
+			(message) => ({ ok: false as const, status: 409 as const, message })
+		);
+		if (!r.ok) return fail(r.status, { phoneMessage: r.message });
 		return {
 			phoneMessage: give
 				? `${d.name} är nu kontrollansvarig. Det syns i telefonen nästa gång den har kontakt.`

@@ -3,7 +3,7 @@ import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import { codeInput, isCheckpointOnly, stationCodes } from '@scouttavling/domain';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
-import { recordChange } from '#lib/server/changes.ts';
+import { inCompetition, recordChange } from '#lib/server/inCompetition.ts';
 import { personalDataLeft } from '#lib/server/anonymise.ts';
 import type { PersonalDataLeft } from '#lib/server/personalData.ts';
 import { editionYearOf, stripYear } from '#lib/server/series.ts';
@@ -101,13 +101,17 @@ export const actions = {
 		const f = await event.request.formData();
 		const to = String(f.get('to') ?? '');
 		if (!['draft', 'live', 'closed'].includes(to)) return fail(400, { statusError: 'Okänd status' });
-		await db.transaction(async (tx) => {
-			await tx
-				.update(schema.competition)
-				.set({ status: to as 'draft' | 'live' | 'closed' })
-				.where(eq(schema.competition.id, comp.id));
-			await recordChange(tx, comp.id, 'competition', comp.id);
-		});
+		await inCompetition(
+			comp.id,
+			async (c) => {
+				await c.tx
+					.update(schema.competition)
+					.set({ status: to as 'draft' | 'live' | 'closed' })
+					.where(eq(schema.competition.id, c.id));
+				recordChange(c, 'competition', c.id);
+			},
+			{ lock: 'edit' }
+		);
 		return { statusChanged: to };
 	}
 };

@@ -1,8 +1,7 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
-import { recordChange } from '#lib/server/changes.ts';
-import { ASSET_KINDS, loadSeriesBranding, removeImage, uploadImage } from '#lib/server/assets.ts';
+import { ASSET_KINDS, changeLook, loadSeriesBranding, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { editionYearOf, editionsOf, patrolCounts, requireSeries } from '#lib/server/series.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { namedTrackColor, parseHex } from '#lib/brand/colors.ts';
@@ -63,11 +62,6 @@ export async function load(event) {
 	};
 }
 
-async function notifyAll(seriesId: string) {
-	const eds = await db.select({ id: schema.competition.id }).from(schema.competition).where(eq(schema.competition.seriesId, seriesId));
-	return eds.map((e) => e.id);
-}
-
 /** "Ägare och arrangörer" of the series; checks in #lib/server/ownership.ts. */
 async function members(event: RequestEvent<{ slug: string }>, kind: MemberAction) {
 	const { user, series } = await requireSeries(event, event.params.slug);
@@ -99,11 +93,7 @@ export const actions = {
 		const fitRaw = String(f.get('coverFit') ?? '');
 		const coverFit = fitRaw === 'contain' || fitRaw === 'cover' ? fitRaw : null;
 		if (text && !accent) return fail(400, { section: 'appearance', errors: { accentColor: 'Skriv en hexkod, t.ex. #003660, eller välj en färg.' } as Errors });
-		const ids = await notifyAll(series.id);
-		await db.transaction(async (tx) => {
-			await tx.update(schema.series).set({ accentColor: accent, coverFit }).where(eq(schema.series.id, series.id));
-			for (const id of ids) await recordChange(tx, id, 'competition', id);
-		});
+		await changeLook({ seriesId: series.id }, (tx) => tx.update(schema.series).set({ accentColor: accent, coverFit }).where(eq(schema.series.id, series.id)));
 		return { section: 'appearance', ok: true };
 	},
 
@@ -116,7 +106,7 @@ export const actions = {
 		if (!(file instanceof File) || file.size === 0) return fail(400, { section: 'appearance', errors: { [kind]: 'Välj en bild först.' } as Errors });
 		if (file.size > MAX_BYTES)
 			return fail(400, { section: 'appearance', errors: { [kind]: 'Bilden är större än 2 MB. Förminska den och försök igen.' } as Errors });
-		const r = await uploadImage({ seriesId: series.id }, kind, new Uint8Array(await file.arrayBuffer()), user.id, await notifyAll(series.id));
+		const r = await uploadImage({ seriesId: series.id }, kind, new Uint8Array(await file.arrayBuffer()), user.id);
 		if (!r.ok) return fail(400, { section: 'appearance', errors: { [kind]: r.reason } as Errors });
 		return { section: 'appearance', ok: true, uploaded: kind };
 	},
@@ -125,7 +115,7 @@ export const actions = {
 		const { series } = await requireSeries(event, event.params.slug);
 		const kind = String((await event.request.formData()).get('kind') ?? '') as AssetKind;
 		if (!ASSET_KINDS.includes(kind)) return fail(400, { section: 'appearance', errors: { upload: 'Okänd bildtyp.' } as Errors });
-		await removeImage({ seriesId: series.id }, kind, await notifyAll(series.id));
+		await removeImage({ seriesId: series.id }, kind);
 		return { section: 'appearance', ok: true };
 	},
 
@@ -144,11 +134,7 @@ export const actions = {
 			else out[name] = hex;
 		}
 		if (Object.keys(errors).length) return fail(400, { section: 'classes', errors });
-		const ids = await notifyAll(series.id);
-		await db.transaction(async (tx) => {
-			await tx.update(schema.series).set({ classColors: out }).where(eq(schema.series.id, series.id));
-			for (const id of ids) await recordChange(tx, id, 'competition', id);
-		});
+		await changeLook({ seriesId: series.id }, (tx) => tx.update(schema.series).set({ classColors: out }).where(eq(schema.series.id, series.id)));
 		return { section: 'classes', ok: true };
 	},
 

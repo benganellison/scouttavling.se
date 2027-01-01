@@ -14,7 +14,8 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('statistics (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
-	const { correctScore, submitReport } = await import('./reports.ts');
+	const { inCompetition } = await import('./inCompetition.ts');
+	const { correctScore, submitReport } = await import('./testing/reports.ts');
 	const { loadStats } = await import('./stats.ts');
 	const { updatePatrol } = await import('./patrols.ts');
 	const { anonymiseCompetition } = await import('./anonymise.ts');
@@ -85,7 +86,7 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 		expect(of(2, 0).at).toBeNull(); // paper has no time
 
 		// Payments: ticking sets the date once, re-saving keeps it, unticking clears it.
-		const pay = (p: number, paid: boolean) => db.transaction((tx) => updatePatrol(tx, comp.id, patrols[p].id, { paid }, { via: 'organiser', userId: null }));
+		const pay = (p: number, paid: boolean) => inCompetition(comp.id, (c) => updatePatrol(c, patrols[p].id, { paid }, { via: 'organiser', userId: null }));
 		const paidAt = async (p: number) => (await db.select({ a: schema.patrol.paidAt }).from(schema.patrol).where(eq(schema.patrol.id, patrols[p].id)))[0].a;
 		await pay(0, true);
 		const first = await paidAt(0);

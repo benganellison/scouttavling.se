@@ -1,5 +1,5 @@
 import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
-import { db, schema, type Tx } from './db/index.ts';
+import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import type { AssetKind } from '#lib/brand/branding.ts';
 
 /**
@@ -11,8 +11,6 @@ import type { AssetKind } from '#lib/brand/branding.ts';
 
 /** An image belongs to one edition (its override) or to one series (shared branding). */
 export type AssetOwner = { competitionId: string; seriesId?: never } | { seriesId: string; competitionId?: never };
-
-type Q = typeof db | Tx;
 
 export interface ValidImage {
 	mime: 'image/png' | 'image/jpeg' | 'image/webp';
@@ -34,9 +32,9 @@ export interface StoredMeta {
 const ownerWhere = (o: AssetOwner): SQL => (o.competitionId ? eq(schema.asset.competitionId, o.competitionId) : eq(schema.asset.seriesId, o.seriesId!));
 
 /** Stores an already validated image, replacing the owner's previous one of that kind. Returns the new id. */
-export async function saveAsset(q: Q, owner: AssetOwner, kind: AssetKind, img: ValidImage, userId: string | null): Promise<string> {
-	await q.delete(schema.asset).where(and(ownerWhere(owner), eq(schema.asset.kind, kind)));
-	const [row] = await q
+export async function saveAsset(tx: Tx, owner: AssetOwner, kind: AssetKind, img: ValidImage, userId: string | null): Promise<string> {
+	await tx.delete(schema.asset).where(and(ownerWhere(owner), eq(schema.asset.kind, kind)));
+	const [row] = await tx
 		.insert(schema.asset)
 		.values({
 			competitionId: owner.competitionId ?? null,
@@ -102,12 +100,12 @@ export async function readAsset(id: string): Promise<{ mime: string; data: Uint8
 }
 
 /** Deletes the owner's image of `kind` (all kinds when omitted). */
-export async function deleteAsset(q: Q, owner: AssetOwner, kind?: AssetKind): Promise<void> {
-	await q.delete(schema.asset).where(kind ? and(ownerWhere(owner), eq(schema.asset.kind, kind)) : ownerWhere(owner));
+export async function deleteAsset(tx: Tx, owner: AssetOwner, kind?: AssetKind): Promise<void> {
+	await tx.delete(schema.asset).where(kind ? and(ownerWhere(owner), eq(schema.asset.kind, kind)) : ownerWhere(owner));
 }
 
 /** Metadata (never bytes) of the images of one or more owners. */
-export async function listAssets(owners: AssetOwner[], q: Q = db): Promise<StoredMeta[]> {
+export async function listAssets(owners: AssetOwner[], q: Queryable = db): Promise<StoredMeta[]> {
 	const comps = owners.flatMap((o) => (o.competitionId ? [o.competitionId] : []));
 	const series = owners.flatMap((o) => (o.seriesId ? [o.seriesId] : []));
 	const conds = [comps.length ? inArray(schema.asset.competitionId, comps) : null, series.length ? inArray(schema.asset.seriesId, series) : null].filter(
@@ -128,12 +126,12 @@ export async function listAssets(owners: AssetOwner[], q: Q = db): Promise<Store
 }
 
 /** Copies every image of `from` to `to` (server side, bytes never leave the database). Existing kinds on `to` are kept. */
-export async function copyAssets(q: Q, from: AssetOwner, to: AssetOwner): Promise<void> {
-	const rows = await q.select().from(schema.asset).where(ownerWhere(from));
-	const have = new Set((await listAssets([to], q)).map((a) => a.kind));
+export async function copyAssets(tx: Tx, from: AssetOwner, to: AssetOwner): Promise<void> {
+	const rows = await tx.select().from(schema.asset).where(ownerWhere(from));
+	const have = new Set((await listAssets([to], tx)).map((a) => a.kind));
 	for (const r of rows) {
 		if (have.has(r.kind)) continue;
-		await q.insert(schema.asset).values({
+		await tx.insert(schema.asset).values({
 			competitionId: to.competitionId ?? null,
 			seriesId: to.seriesId ?? null,
 			kind: r.kind,

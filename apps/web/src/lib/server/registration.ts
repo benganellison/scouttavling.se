@@ -11,10 +11,10 @@ import { dev } from '$app/env';
 import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { patrolColumnsWithRemoved } from './contact.ts';
-import { createPatrol, holdForSaving, lockForNewPatrols, spotCount, updatePatrol, type SavedBy } from './patrols.ts';
+import { inCompetition, lockPatrols } from './inCompetition.ts';
+import { TrackGone, createPatrol, spotCount, updatePatrol, type SavedBy } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
-import { lockPatrol } from './scores.ts';
 import { matchMembers } from '#lib/patrolLeader.ts';
 import { CONTACT_DETAILS, registrationWindow, type ContactDetail, type ManageData, type RegistrationData } from '#lib/registration/rules.ts';
 import { todayIso } from '#lib/time.ts';
@@ -96,36 +96,41 @@ export async function tracksWithCounts(competitionId: string) {
 
 // ---------- registration ----------
 
-export type RegisterResult = { ok: true; number: number; manageToken: string; followToken: string } | { ok: false; reason: 'closed' | 'full' };
+export type RegisterResult = { ok: true; number: number; manageToken: string; followToken: string } | { ok: false; reason: 'closed' | 'full' | 'track' };
 
 /**
- * Creates the patrol in one transaction. The competition row is locked, so the
- * window/max check and the next number are race-free.
+ * Creates the patrol in one transaction. One at a time in the competition (the lock `edit`), so the
+ * window/max check and the next number hold when it is saved. `track`: the competition no longer has the class.
  */
 export async function registerPatrol(compId: string, data: RegistrationData): Promise<RegisterResult> {
 	const manageToken = randomToken(16);
 	const followToken = randomToken(16);
-	return db.transaction(async (tx) => {
-		const comp = await lockForNewPatrols(tx, compId);
-		const w = windowFor(comp, await spotCount(comp.id, tx));
-		if (w.state === 'full') return { ok: false, reason: 'full' } as const;
-		if (w.state !== 'open') return { ok: false, reason: 'closed' } as const;
-		const { patrolName, ...rest } = data;
-		const { number } = await createPatrol(
-			tx,
-			comp.id,
-			{
-				...rest,
-				name: patrolName,
-				links: {
-					manageTokenHash: await sha256(manageToken),
-					followTokenHash: await sha256(followToken),
-					followTokenEnc: await encryptToken(comp.patrolCodeKey, followToken)
-				}
-			},
-			BY_CONTACT
-		);
-		return { ok: true, number, manageToken, followToken } as const;
+	return inCompetition(
+		compId,
+		async (c) => {
+			const w = windowFor(c.comp, await spotCount(c.id, c.tx));
+			if (w.state === 'full') return { ok: false, reason: 'full' } as const;
+			if (w.state !== 'open') return { ok: false, reason: 'closed' } as const;
+			const { patrolName, ...rest } = data;
+			const { number } = await createPatrol(
+				c,
+				{
+					...rest,
+					name: patrolName,
+					links: {
+						manageTokenHash: await sha256(manageToken),
+						followTokenHash: await sha256(followToken),
+						followTokenEnc: await encryptToken(c.comp.patrolCodeKey, followToken)
+					}
+				},
+				BY_CONTACT
+			);
+			return { ok: true, number, manageToken, followToken } as const;
+		},
+		{ lock: 'edit' }
+	).catch((e: unknown) => {
+		if (e instanceof TrackGone) return { ok: false, reason: 'track' } as const;
+		throw e;
 	});
 }
 
@@ -156,11 +161,10 @@ export type UpdateResult =
 
 /** The contact's own changes. The form has names only, so members' kår (from an import) is not mentioned. */
 export async function updateRegistration(compId: string, patrolId: string, data: ManageData): Promise<UpdateResult> {
-	return db.transaction(async (tx) => {
-		await holdForSaving(tx, compId);
-		await lockPatrol(tx, patrolId);
+	return inCompetition(compId, async (c) => {
+		await lockPatrols(c, [patrolId]);
 		const contact = async () => {
-			const [p] = await tx
+			const [p] = await c.tx
 				.select({ isLeader: schema.patrol.contactIsLeader, phone: schema.patrol.contactPhone, email: schema.patrol.contactEmail })
 				.from(schema.patrol)
 				.where(eq(schema.patrol.id, patrolId));
@@ -168,12 +172,12 @@ export async function updateRegistration(compId: string, patrolId: string, data:
 		};
 		const before = await contact();
 		if (!before) return { ok: false, reason: 'removed' } as const;
-		const members = await tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
+		const members = await c.tx.select().from(schema.member).where(eq(schema.member.patrolId, patrolId));
 		const leader = members.find((m) => m.isLeader);
 		const next = data.members.findIndex((m) => m.isLeader);
 		if (leader && next < 0) return { ok: false, reason: 'leader' } as const;
 		const replaced = leader !== undefined && before.isLeader && data.contactIsLeader && matchMembers(data.members, members)[next].old?.id !== leader.id;
-		if (!(await updatePatrol(tx, compId, patrolId, data, BY_CONTACT))) throw new Error('The patrol is gone');
+		if (!(await updatePatrol(c, patrolId, data, BY_CONTACT))) throw new Error('The patrol is gone');
 		if (!replaced) return { ok: true, check: [] };
 		const after = await contact();
 		return { ok: true, check: CONTACT_DETAILS.filter((d) => before[d] === after[d]) };

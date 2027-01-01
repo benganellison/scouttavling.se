@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema, type Tx } from './db/index.ts';
-import { recordChange } from './changes.ts';
+import { inCompetition, recordChange } from './inCompetition.ts';
 import { reasonError, writeAudit, type Actor } from './audit.ts';
 
 /**
@@ -42,18 +42,27 @@ export const ROLE_TEXT: Record<ManagedRole, string> = { owner: 'Ägare', organis
 
 const MANAGED: ManagedRole[] = ['owner', 'organiser'];
 
-/** Locks the competition/series row; everything after this sees committed member rows. */
-async function lockScope(tx: Tx, scope: Scope) {
-	const rows =
-		scope.kind === 'competition'
-			? await tx
-					.select({ id: schema.competition.id, seriesId: schema.competition.seriesId })
-					.from(schema.competition)
-					.where(eq(schema.competition.id, scope.id))
-					.for('update')
-			: await tx.select({ id: schema.series.id, seriesId: schema.series.id }).from(schema.series).where(eq(schema.series.id, scope.id)).for('update');
-	if (!rows[0]) throw new OwnershipError('not_found', scope.kind === 'competition' ? 'Tävlingen finns inte.' : 'Serien finns inte.');
-	return rows[0];
+/**
+ * Runs `change` with the competition or the series locked: what it reads is committed, and the members are
+ * changed by one at a time. An archived competition keeps its organisers, except that a site admin may change them, since
+ * its owner may be gone.
+ */
+async function holdScope(scope: Scope, actor: OwnershipActor, change: (tx: Tx, seriesId: string | null) => Promise<void>): Promise<void> {
+	if (scope.kind === 'competition')
+		return inCompetition(
+			scope.id,
+			async (c) => {
+				await change(c.tx, c.comp.seriesId);
+				recordChange(c, 'competition', c.id);
+			},
+			{ lock: 'alone', archived: actor.kind === 'site_admin' && !actor.accessRole ? 'allow' : 'refuse' }
+		);
+	await db.transaction(async (tx) => {
+		const [series] = await tx.select({ id: schema.series.id }).from(schema.series).where(eq(schema.series.id, scope.id)).for('update');
+		if (!series) throw new OwnershipError('not_found', 'Serien finns inte.');
+		await ensureSeriesMembers(tx, series.id);
+		await change(tx, series.id);
+	});
 }
 
 /**
@@ -130,9 +139,7 @@ export interface ChangeOptions {
 export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: MemberOp[], opts: ChangeOptions = {}): Promise<void> {
 	if (!ops.length) throw new OwnershipError('no_change', 'Inget att ändra.');
 	if (actor.kind !== 'user' && !actor.accessRole && reasonError(actor.reason)) throw new OwnershipError('reason', reasonError(actor.reason)!);
-	await db.transaction(async (tx) => {
-		const locked = await lockScope(tx, scope);
-		if (scope.kind === 'series') await ensureSeriesMembers(tx, scope.id);
+	await holdScope(scope, actor, async (tx, seriesId) => {
 		const before = await currentRoles(tx, scope, true);
 		const power: ManagedRole | 'platform' | null =
 			actor.accessRole ?? (actor.kind === 'user' ? (actor.userId ? (before.get(actor.userId) ?? null) : null) : 'platform');
@@ -161,7 +168,7 @@ export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: Me
 		if ((await ownerCount(tx, scope)) < 1) {
 			throw new OwnershipError('last_owner', `${scope.kind === 'competition' ? 'Tävlingen' : 'Serien'} måste ha minst en ägare. Lägg till en ny ägare först.`);
 		}
-		const where = scope.kind === 'competition' ? { competitionId: scope.id, seriesId: locked.seriesId } : { competitionId: null, seriesId: scope.id };
+		const where = { competitionId: scope.kind === 'competition' ? scope.id : null, seriesId };
 		if (opts.summary) {
 			await writeAudit(tx, actor, {
 				action: opts.summary.action,
@@ -181,7 +188,6 @@ export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: Me
 				});
 			}
 		}
-		if (scope.kind === 'competition') await recordChange(tx, scope.id, 'competition', scope.id);
 		await opts.beforeCommit?.();
 	});
 }
