@@ -45,6 +45,7 @@ COPY --from=build --chown=node:node /repo/apps/web/build ./apps/web/build
 COPY --from=build --chown=node:node /repo/apps/web/package.json ./apps/web/package.json
 COPY --from=build --chown=node:node /repo/apps/web/drizzle ./apps/web/drizzle
 COPY --from=build --chown=node:node /repo/apps/web/scripts/migrate.ts ./apps/web/scripts/migrate.ts
+COPY --from=build --chown=node:node /repo/apps/web/src/lib/server/errorLog.ts ./apps/web/src/lib/server/errorLog.ts
 COPY --from=build --chown=node:node /repo/apps/web/scripts/site-admin.ts ./apps/web/scripts/site-admin.ts
 COPY --from=build --chown=node:node /repo/apps/web/src/lib/identityNumbers.ts ./apps/web/src/lib/identityNumbers.ts
 COPY --from=build --chown=node:node /repo/apps/web/scripts/gokapp-import.ts ./apps/web/scripts/gokapp-import.ts
