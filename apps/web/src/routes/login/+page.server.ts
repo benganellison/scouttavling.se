@@ -32,7 +32,7 @@ export const actions = {
 			email: `${who}@example.org`,
 			groups: [
 				{ groupNo: '900', name: 'Granlidens scoutkår' },
-				{ groupNo: '90', name: 'Göteborgs scoutdistrikt' }
+				{ groupNo: '90', name: 'Gökskogens scoutdistrikt' }
 			]
 		});
 		await createSession(cookies, url, user.id);

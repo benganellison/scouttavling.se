@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import * as schema from './db/schema.ts';
 import type { Queryable } from './db/index.ts';
+import type { OwnerColumns } from './owningOrganisation.ts';
 import { isReservedSlug } from '../routing/slugs.ts';
 
 /**
@@ -26,7 +27,8 @@ export const newPatrolCodeKey = () => randomBytes(24).toString('base64url');
 /** Inserts the competition with its own patrol-code key and makes `ownerUserId` its owner. */
 export async function insertCompetition(
 	q: Queryable,
-	values: Omit<typeof schema.competition.$inferInsert, 'patrolCodeKey' | 'createdBy'>,
+	// The owning organisation is always said whole (or as nulls), so that its kind isn't forgotten.
+	values: Omit<typeof schema.competition.$inferInsert, 'patrolCodeKey' | 'createdBy'> & OwnerColumns,
 	ownerUserId: string
 ) {
 	const [comp] = await q

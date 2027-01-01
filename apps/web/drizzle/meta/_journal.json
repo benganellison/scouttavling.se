@@ -50,6 +50,13 @@
       "when": 1798706117280,
       "tag": "0006_remove_and_restore",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798794582364,
+      "tag": "0007_owning_organisation_kind",
+      "breakpoints": true
     }
   ]
 }

@@ -156,8 +156,7 @@
 		<form method="POST" action="?/anonymise" class="stack" use:enhance>
 			<div class="field">
 				<label for="pd-reason">Anledning (krävs, minst 10 tecken)</label>
-				<textarea id="pd-reason" name="reason" rows="2" aria-describedby="pd-help" placeholder="t.ex. Begäran från Göteborgs scoutdistrikt, ärende 2026-14"
-				></textarea>
+				<textarea id="pd-reason" name="reason" rows="2" aria-describedby="pd-help" placeholder="t.ex. Begäran från distriktet, ärende 2026-14"></textarea>
 				<span id="pd-help" class="muted small">{HINT} Loggen behåller bara id:n och anledningen.</span>
 			</div>
 			<div class="field">

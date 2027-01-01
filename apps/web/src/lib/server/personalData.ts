@@ -133,6 +133,7 @@ export const PERSONAL_DATA: readonly PersonalTable[] = [
 		// `createdBy` is the owner. The texts are the organisers' own; registration stores no other free text.
 		keeps: [
 			'id',
+			'ownerGroupKind',
 			'ownerGroupNo',
 			'multiDay',
 			'startDate',
@@ -415,7 +416,7 @@ const KEPT_TABLES = [
 	keep(s.appUser, 'id', 'memberNo', 'name', 'email', 'phone', 'groups', 'suspendedAt', 'lastLoginAt', 'createdAt'),
 	keep(s.session, 'idHash', 'userId', 'csrf', 'expiresAt', 'createdAt'),
 	// The series lives on with its owners.
-	keep(s.series, 'id', 'slug', 'name', 'ownerGroupNo', 'ownerGroupName', 'accentColor', 'coverFit', 'classColors', 'createdBy', 'createdAt'),
+	keep(s.series, 'id', 'slug', 'name', 'ownerGroupKind', 'ownerGroupNo', 'ownerGroupName', 'accentColor', 'coverFit', 'classColors', 'createdBy', 'createdAt'),
 	keep(s.seriesMember, 'seriesId', 'userId', 'role'),
 	// The setup of the competition: nothing about people.
 	keep(s.day, 'id', 'competitionId', 'date', 'name', 'prefix', 'sort'),

@@ -7,6 +7,7 @@ import { inCompetition, newCompetition, recordChange, type HeldCompetition } fro
 import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
 import { insertCompetition, slugTaken as isTaken } from './competitions.ts';
+import { inheritedOwner } from './owningOrganisation.ts';
 import { copyAssets } from './assetStore.ts';
 import { loadTrackColors } from './assets.ts';
 import { getResults } from './results.ts';
@@ -146,8 +147,7 @@ export async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId
 		.values({
 			slug: await freeSlug(tx, name, '-serie'),
 			name,
-			ownerGroupNo: comp.ownerGroupNo,
-			ownerGroupName: comp.ownerGroupName,
+			...inheritedOwner(comp),
 			accentColor: comp.accentColor,
 			coverFit: comp.coverFit,
 			classColors: Object.fromEntries(tracks.filter((t) => t.color).map((t) => [t.name, t.color!])),
@@ -282,8 +282,7 @@ async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, user
 		{
 			slug: input.slug,
 			name: input.name,
-			ownerGroupNo: source.ownerGroupNo,
-			ownerGroupName: source.ownerGroupName,
+			...inheritedOwner(source),
 			multiDay: source.multiDay,
 			startDate: dates[0],
 			endDate: dates.at(-1)!,

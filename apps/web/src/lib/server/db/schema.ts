@@ -108,6 +108,16 @@ export const session = pgTable('session', {
 // ---------- competition ----------
 
 /**
+ * The owning organisation: kind and number identify it, the name is copied. Written and read through
+ * #lib/server/owningOrganisation.ts. A number without a kind was written by an older version and is a kår.
+ */
+const owningOrganisation = {
+	ownerGroupKind: text('owner_group_kind', { enum: ['kar'] }),
+	ownerGroupNo: text('owner_group_no'),
+	ownerGroupName: text('owner_group_name')
+};
+
+/**
  * A competition series (e.g. "GökOpen"): one competition row per yearly edition.
  * Owns the shared branding; an edition's own values override it (see #lib/brand/branding.ts resolveBranding).
  * Organisers of a series = the owners/organisers of any of its editions (docs/architecture/05-series-and-archive.md).
@@ -117,8 +127,7 @@ export const series = pgTable('series', {
 	/** Public archive address /t/<slug>. Never equal to a competition slug. */
 	slug: text('slug').notNull().unique(),
 	name: text('name').notNull(),
-	ownerGroupNo: text('owner_group_no'),
-	ownerGroupName: text('owner_group_name'),
+	...owningOrganisation,
 	/** Series branding (same meaning as the competition columns). */
 	accentColor: text('accent_color'),
 	coverFit: text('cover_fit', { enum: ['contain', 'cover'] }),
@@ -132,8 +141,7 @@ export const competition = pgTable('competition', {
 	id: id(),
 	slug: text('slug').notNull().unique(),
 	name: text('name').notNull(),
-	ownerGroupNo: text('owner_group_no'),
-	ownerGroupName: text('owner_group_name'),
+	...owningOrganisation,
 	multiDay: boolean('multi_day').notNull().default(false),
 	startDate: date('start_date').notNull(),
 	endDate: date('end_date').notNull(),

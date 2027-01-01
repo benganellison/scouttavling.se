@@ -6,7 +6,7 @@ Status: built in v0.1 (2026-10-25). Decided with the product owner. Code: `apps/
 
 | Table / column | Meaning |
 |---|---|
-| `series` | One competition series, e.g. GökOpen (`slug` = `gokopen`). `name`, `owner_group_no/name`, `created_by`, `created_at`. Owns the shared **branding**: `accent_color`, `cover_fit`, images (`asset.series_id`) and the **class colour template** `class_colors` (class name → `#rrggbb`). |
+| `series` | One competition series, e.g. GökOpen (`slug` = `gokopen`). `name`, `owner_group_kind/no/name` (the [owning organisation](../../GLOSSARY.md#people-and-roles), 04 §2.4), `created_by`, `created_at`. Owns the shared **branding**: `accent_color`, `cover_fit`, images (`asset.series_id`) and the **class colour template** `class_colors` (class name → `#rrggbb`). |
 | `competition.series_id` | The series of this edition. Nullable: a competition made with "Ny tävling" → "Fristående tävling" is a one-off until someone creates its next year. |
 | `competition.edition_year` | 2027 for "GökOpen 2027". |
 | `competition.archive_public` | Listed under "Tidigare år" on the public series page (default true). |

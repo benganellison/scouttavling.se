@@ -24,7 +24,7 @@
 	let location = $state(v?.location ?? '');
 	let hqPhone = $state(v?.hqPhone ?? '');
 	// svelte-ignore state_referenced_locally
-	let owner = $state(v?.owner ?? data.groups[0]?.groupNo ?? '');
+	let owner = $state(v?.owner ?? data.owners[0]?.key ?? '');
 	let tracks = $state<string[]>(v?.tracks ?? ['Spårare', 'Upptäckare', 'Äventyrare', 'Utmanare']);
 	let customTracks = $state<string[]>(v?.customTracks ?? []);
 	let styleEnabled = $state(v?.styleEnabled ?? true);
@@ -435,9 +435,9 @@
 					</div>
 					<div class="field">
 						<label for="owner">Arrangör</label>
-						{#if data.groups.length}
+						{#if data.owners.length}
 							<select id="owner" name="owner" bind:value={owner} aria-invalid={errors.owner ? 'true' : undefined} aria-describedby="owner-help">
-								{#each data.groups as g (g.groupNo)}<option value={g.groupNo}>{g.name}</option>{/each}
+								{#each data.owners as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
 							</select>
 							<span id="owner-help" class="help">Kåren eller distriktet som står bakom tävlingen. Hämtas från ditt Scoutnet-medlemskap.</span>
 						{:else}
