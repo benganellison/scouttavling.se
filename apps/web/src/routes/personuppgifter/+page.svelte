@@ -42,6 +42,10 @@
 			</li>
 			<li><strong>Funktionärer:</strong> förnamn (det man skriver när man går med) och vilken kontroll man rapporterar från.</li>
 			<li><strong>Arrangörer:</strong> namn, medlemsnummer, e-post och kårtillhörighet från ScoutID, för inloggning och behörigheter.</li>
+			<li data-testid="privacy-representatives">
+				<strong>Företrädare för organisationer utanför Scoutnet:</strong> medlemsnummer, vem som lade till dem och när, för att veta vem som får arrangera tävlingar
+				åt organisationen. Numret sparas även innan personen har loggat in.
+			</li>
 		</ul>
 		<p>Rättslig grund är arrangörens berättigade intresse av att genomföra tävlingen som anmälan gäller.</p>
 
@@ -54,6 +58,7 @@
 				bara patrullens nummer, namn och kår.
 			</li>
 			<li><strong>Borttagna patruller och scouter:</strong> bara tävlingens ägare och arrangörer.</li>
+			<li><strong>Företrädares medlemsnummer:</strong> bara de som driver tjänsten.</li>
 			<li><strong>Följ-länken:</strong> var patrullen är och hur det går, men inga namn på scouterna eller kontaktuppgifter.</li>
 		</ul>
 		<p>
@@ -76,6 +81,7 @@
 			</li>
 			<li>Funktionärernas telefoner glömmer tävlingen när behörigheten kopplas från eller går ut, senast en vecka efter tävlingen.</li>
 			<li>Arrangörers konton finns kvar så länge de används.</li>
+			<li>Företrädares medlemsnummer finns kvar så länge personen företräder organisationen.</li>
 		</ul>
 
 		<h2>Dina rättigheter</h2>

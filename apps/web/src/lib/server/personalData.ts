@@ -444,6 +444,9 @@ const KEPT_TABLES = [
 	// What is left of a patrol link: enough to say that the competition is archived.
 	keep(s.retiredLink, 'tokenHash', 'competitionId', 'kind', 'createdAt'),
 	keep(s.retiredPatrolNumber, 'competitionId', 'number'),
+	// Organisations outside Scoutnet, and the member numbers of those who represent them: they belong to no competition.
+	keep(s.organisation, 'id', 'name', 'orgNo', 'createdAt'),
+	keep(s.organisationRepresentative, 'id', 'organisationId', 'memberNo', 'addedBy', 'addedAt'),
 	// Operating the platform. The audit log holds ids only, and must outlive what it is about.
 	keep(s.siteAdmin, 'userId', 'grantedAt', 'grantedBy', 'reason'),
 	keep(s.siteAdminAccess, 'id', 'userId', 'competitionId', 'role', 'reason', 'grantedAt', 'expiresAt', 'endedAt'),

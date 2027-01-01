@@ -121,6 +121,7 @@ No list of deleted names is kept, so a new registration or an old import file ca
 | `competition.created_by`, `series.created_by` | Kept (the owner). |
 | `series_member` | Kept: the series lives on with its owners and organisers. |
 | `retired_link` | Kept: hash → edition only. |
+| `organisation`, `organisation_representative` | Kept: they belong to no competition. Who represents an organisation outside Scoutnet, by member number, until that person is removed as representative. |
 | `audit_log`, `site_admin_access`, `site_admin` | Kept: who operated the platform, and why. Ids and a reason that must not name participants (04 §10.3). |
 
 ## 5. Public archive

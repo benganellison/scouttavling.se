@@ -220,7 +220,7 @@ test('2. the CLI makes Bengt site admin, who replaces a gone owner, suspends, ta
 test('3. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
 	const anna = await login(browser, 'Anna');
 	await expect(anna.getByRole('link', { name: 'Plattformsadmin' })).toHaveCount(0);
-	for (const path of ['/site-admin', '/site-admin/audit', `/site-admin/c/${GONE}`]) {
+	for (const path of ['/site-admin', '/site-admin/audit', '/site-admin/o', `/site-admin/c/${GONE}`]) {
 		expect((await open(anna, path))?.status()).toBe(404);
 	}
 	await expect(anna.getByRole('heading', { level: 1 })).toHaveText('Sidan finns inte');

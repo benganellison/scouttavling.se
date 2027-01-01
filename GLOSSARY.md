@@ -47,6 +47,10 @@ _Avoid_: Tävlingsledare
 **Organiser** (*arrangör*):
 A person who may set up and run a competition but not change its owners or remove personal data.
 
+**Representative** (*företrädare*):
+A person who may choose an organisation outside Scoutnet as owning organisation. Known by member number, also before they have logged in. It gives no role in the organisation's competitions.
+_Avoid_: Owner, organiser, contact
+
 **Competition management** (*tävlingsledningen*):
 The people running the competition on the day; who volunteers call.
 _Avoid_: HQ (that is the place, not the people)

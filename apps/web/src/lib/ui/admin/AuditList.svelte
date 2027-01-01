@@ -12,6 +12,7 @@
 		targetType: string;
 		competition: { slug: string; name: string } | null;
 		series: { slug: string; name: string } | null;
+		organisation: { id: string; name: string } | null;
 		reason: string | null;
 		details: Record<string, unknown>;
 		subjectName: string | null;
@@ -22,7 +23,15 @@
 	const KIND: Record<string, string> = { user: 'Användare', site_admin: 'Plattformsadmin', cli: 'Kommandoraden' };
 	const fmt = (d: Date | string) => new Date(d).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Stockholm' });
 	const targetHref = (r: Row) =>
-		!siteLinks ? null : r.competition ? `/site-admin/c/${r.competition.slug}` : r.series ? `/site-admin/s/${r.series.slug}` : null;
+		!siteLinks
+			? null
+			: r.competition
+				? `/site-admin/c/${r.competition.slug}`
+				: r.series
+					? `/site-admin/s/${r.series.slug}`
+					: r.organisation
+						? `/site-admin/o/${r.organisation.id}`
+						: null;
 </script>
 
 {#if rows.length === 0}

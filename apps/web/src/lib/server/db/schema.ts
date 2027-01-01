@@ -850,6 +850,46 @@ export const siteAdminAccess = pgTable(
 );
 
 /**
+ * An organisation outside Scoutnet that can own competitions, added by a site admin. `id` is its identity, so that its
+ * number can be corrected without changing what it owns. Written by #lib/server/organisations.ts.
+ */
+export const organisation = pgTable(
+	'organisation',
+	{
+		id: id(),
+		name: text('name').notNull(),
+		/** Ten digits without a hyphen, so that the same number can't be there twice. */
+		orgNo: text('org_no').notNull().unique(),
+		createdAt: createdAt()
+	},
+	// The third digit tells it from a personnummer (ADR-0010).
+	(t) => [check('organisation_org_no', sql`${t.orgNo} ~ '^[0-9]{2}[2-9][0-9]{7}$'`)]
+);
+
+/**
+ * Who represents an organisation, by member number and not by account: the person may not have logged in yet, so
+ * there is no foreign key to `app_user.member_no`. The audit log points at `id`, since it can't hold the number.
+ */
+export const organisationRepresentative = pgTable(
+	'organisation_representative',
+	{
+		id: id(),
+		organisationId: uuid('organisation_id')
+			.notNull()
+			.references(() => organisation.id, { onDelete: 'cascade' }),
+		/** As in `app_user.member_no`. */
+		memberNo: text('member_no').notNull(),
+		addedBy: uuid('added_by').references(() => appUser.id, { onDelete: 'set null' }),
+		addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(t) => [
+		unique('organisation_representative_once').on(t.organisationId, t.memberNo),
+		index('organisation_representative_member_idx').on(t.memberNo),
+		check('organisation_representative_member_no', sql`${t.memberNo} ~ '^[0-9]{3,12}$'`)
+	]
+);
+
+/**
  * Append-only audit log (owner changes, site-admin actions, personal-data removal). A trigger
  * rejects UPDATE/DELETE/TRUNCATE (trigger in 0000_initial.sql). No foreign keys on purpose: rows outlive the
  * users and competitions they mention, and a cascading delete would be an UPDATE/DELETE.
@@ -864,7 +904,7 @@ export const auditLog = pgTable(
 		actorUserId: uuid('actor_user_id'),
 		actorKind: text('actor_kind', { enum: ['user', 'site_admin', 'cli'] }).notNull(),
 		action: text('action').notNull(),
-		targetType: text('target_type', { enum: ['competition', 'series', 'user', 'site_admin'] }).notNull(),
+		targetType: text('target_type', { enum: ['competition', 'series', 'user', 'site_admin', 'organisation'] }).notNull(),
 		targetId: uuid('target_id'),
 		competitionId: uuid('competition_id'),
 		seriesId: uuid('series_id'),

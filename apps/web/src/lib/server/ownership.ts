@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { MEMBER_NO, withoutSpaces } from '#lib/identityNumbers.ts';
 import { db, schema, type Tx } from './db/index.ts';
 import { inCompetition, recordChange } from './inCompetition.ts';
 import { reasonError, writeAudit, type Actor } from './audit.ts';
@@ -242,8 +243,8 @@ export async function seriesRole(seriesId: string, userId: string): Promise<Mana
 
 /** Looks up a user by member number (they must have logged in once). */
 export async function userByMemberNo(memberNo: string) {
-	const no = memberNo.replace(/\s+/g, '');
-	if (!/^\d{3,12}$/.test(no)) return { error: 'Skriv ett medlemsnummer (bara siffror).' } as const;
+	const no = withoutSpaces(memberNo);
+	if (!MEMBER_NO.test(no)) return { error: 'Skriv ett medlemsnummer (bara siffror).' } as const;
 	const [u] = await db.select().from(schema.appUser).where(eq(schema.appUser.memberNo, no)).limit(1);
 	if (!u) return { error: `Ingen med medlemsnummer ${no} har loggat in här. Personen måste logga in en gång först.` } as const;
 	return { user: u } as const;

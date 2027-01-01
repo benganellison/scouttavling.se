@@ -416,6 +416,8 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			login: 'no competition',
 			personuppgifter: 'the competition’s name',
 			'site-admin/audit': 'the audit log has no names',
+			'site-admin/o': 'organisations outside Scoutnet',
+			'site-admin/o/[id]': 'an organisation and who represents it',
 			'site-admin/u/[memberNo]': 'a user and their roles'
 		};
 		const listed = [...folders];

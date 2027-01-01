@@ -321,6 +321,7 @@ Every write records `actor` (member_no or device_id plus display name), `via` (s
 | Participants (8–18) | first and last name, patrol, kår, optional allergy/medical **free text only if the organiser enables it** (marked sensitive, HQ-only, deleted early) | personnummer, address, birth date **and birth year**, photos of people |
 | Contact persons / patrol leaders | name, phone (E.164), email, optional member_no | address, personnummer |
 | Organisers (ScoutID) | member_no, name, email, phone (opt-in), kår role snapshot | birthdate, picture, troop/patrol memberships |
+| Representatives of organisations outside Scoutnet | member_no, also before the first login; who added it and when | personnummer: a number that looks like one is refused |
 | Volunteers | self-chosen display name, optional member_no, device id | — |
 | Criminal-record check status (*utdrag ur belastningsregistret*) | **never** | **never**, and never uploaded |
 
@@ -569,13 +570,14 @@ Built in v0.1 (2026-10-26), decided with the product owner. Code: `apps/web/src/
      **Suspend / reopen a user** (`app_user.suspended_at`): all sessions are deleted, `readSession` ignores suspended users and login (`createSession`) is refused. Their roles stay.
   4. **Remove personal data on behalf of the owners** (GDPR requests forwarded by the district): the same `anonymiseCompetition()`, closed editions only, typed confirmation.
   5. **Tillfällig åtkomst**: a site admin does **not** see a competition's admin pages by default (403 like anyone else). They take time-limited access (1, 2, 4 or 8 h, organiser level) with a reason (`site_admin_access`). `requireCompetition` reads it as an extra role source while `expires_at > now()` and it has not been ended, so it expires by itself with no job. The admin sees a banner with the end time; the owners see "Plattformsadmin X har/hade åtkomst … Anledning …" on every admin page for 7 days and in Inställningar → Händelselogg for 30 days.
+  6. **Add an organisation outside Scoutnet** with its first representative (`/site-admin/o`, `organisations.ts`). Its identity is the app's own `organisation.id`; the organisation number is unique and stored as ten digits. The representative is stored by member number, in the form login uses, and there need not be an account: it is found through the number whenever it is needed. The app can't tell if the organisation is really a kår or a district, so the site admin checks that first.
 
 ### 10.3 Audit log
 
 - `audit_log` is **append-only**: a trigger (in `0000_initial.sql`) rejects `UPDATE`, `DELETE` and `TRUNCATE`; there is no update/delete path in the app. Columns: `at`, `actor_user_id` (null for the CLI), `actor_kind` (`user`/`site_admin`/`cli`), `action`, `target_type`/`target_id`, `competition_id`, `series_id`, `reason`, `details` (jsonb). No foreign keys, so rows outlive what they mention.
-- Logged: every owner/organiser change (A), every site-admin action and CLI grant/revoke, every "Ta bort personuppgifter" (owner or site admin), and every permanent deletion of one patrol or member (ids and counts; a member's id must stay in `details`, 05 §4).
-- **Personal data:** rows store **ids only**; names are looked up when the log is read ("Borttagen användare" when the account is gone). Removing a competition's personal data therefore never needs to touch the log. The free-text **reason must not contain patrol member names**; every reason field says so. This replaces the "pseudonymise the audit log" job in §6.4 for these rows.
-- Read: `/site-admin/audit` (filter by event type, site-admin only, competition/series address, date range); owners see their competition's (and series') entries read-only in Inställningar → Händelselogg.
+- Logged: every owner/organiser change (A), every site-admin action and CLI grant/revoke, every organisation added, every "Ta bort personuppgifter" (owner or site admin), and every permanent deletion of one patrol or member (ids and counts; a member's id must stay in `details`, 05 §4).
+- **Personal data:** rows store **ids only**; names are looked up when the log is read ("Borttagen användare" when the account is gone). Removing a competition's personal data therefore never needs to touch the log. The free-text **reason must not contain patrol member names**; every reason field says so. A representative is logged by the id of their row, never by member number. A reason for adding an organisation is refused if it holds the member number typed beside it, or six digits or more that aren't a date, two years, a case number or the organisation's own number. This replaces the "pseudonymise the audit log" job in §6.4 for these rows.
+- Read: `/site-admin/audit` (filter by event type, also organisations, site-admin only, competition/series address, date range); owners see their competition's (and series') entries read-only in Inställningar → Händelselogg.
 
 
 ## 11. Security review 2026-10-27 (before v0.1.0)

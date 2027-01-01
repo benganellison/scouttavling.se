@@ -1,5 +1,6 @@
 import * as oidc from 'openid-client';
 import { SCOUTID_ISSUER, SCOUTID_CLIENT_ID, SCOUTID_CLIENT_SECRET } from '$app/env/private';
+import { MEMBER_NO } from '#lib/identityNumbers.ts';
 
 /**
  * ScoutID (Scouterna's Keycloak) as a confidential OIDC client with PKCE.
@@ -31,7 +32,7 @@ interface Memberships {
 export function userFromClaims(claims: Record<string, unknown>) {
 	const raw = claims.scoutnet_member_no ?? String(claims.preferred_username ?? '').split('@')[0];
 	const memberNo = String(raw ?? '').trim();
-	if (!/^\d{3,12}$/.test(memberNo)) return null;
+	if (!MEMBER_NO.test(memberNo)) return null;
 	const m = (claims.memberships ?? {}) as Memberships;
 	const groups = Object.entries(m.groups ?? {})
 		.sort(([, a], [, b]) => Number(!!b.is_primary) - Number(!!a.is_primary))
