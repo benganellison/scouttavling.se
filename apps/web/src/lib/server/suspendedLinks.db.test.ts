@@ -97,7 +97,7 @@ describe.skipIf(!ok)('registration and the manage page (database)', { timeout: 3
 		}
 	});
 
-	it('when registration closes meanwhile: a new patrol is refused, and a change that was sent is saved', async () => {
+	it('whether registration is open is checked when a patrol is saved, and for the manage link when its form is received', async () => {
 		const w = await world();
 		expect(await register(w, change(w, { registrationOpen: false }))).toMatchObject({ status: 409 });
 		await change(w, { registrationOpen: true })();
@@ -105,7 +105,7 @@ describe.skipIf(!ok)('registration and the manage page (database)', { timeout: 3
 		expect(await names(w)).toEqual([['Ett', 'Två'], ['Bo']]);
 	});
 
-	it('a phone’s request follows the phones’ own rules', async () => {
+	it('what phones send is checked by authenticateDevice, and is passed on by the entry', async () => {
 		const w = await world();
 		await change(w, { suspendedAt: new Date() })();
 		const gone = vi.fn<() => never>();
