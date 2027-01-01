@@ -15,6 +15,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('pages for station leads (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { and, eq } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { redeemInvite } = await import('./field/join.ts');
@@ -100,7 +101,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 			.values({ competitionId: comp.id, number: 7, name: 'Testarna', status: 'active' })
 			.returning();
 		const { inCompetition } = await import('./inCompetition.ts');
-		for (const lead of [false, true]) await inCompetition(comp.id, (c) => rotateInvite(c, s1, { lead }), { lock: 'edit' });
+		for (const lead of [false, true]) await inCompetition(withoutAccount(comp.id), (c) => rotateInvite(c, s1, { lead }), { lock: 'edit' });
 		[anna, erik] = [await join(await secretOf(false), 'Anna'), await join(await secretOf(false), 'Erik')];
 		lea = await join(await secretOf(true), 'Lea');
 	});
@@ -291,7 +292,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 			.returning();
 		try {
 			await db.insert(schema.station).values({ competitionId: bare.id, name: 'Knopar', sort: 1 });
-			await Promise.all([1, 2, 3].map(() => createMissingInvites(bare.id, { lead: true })));
+			await Promise.all([1, 2, 3].map(() => createMissingInvites(withoutAccount(bare.id), { lead: true })));
 			expect(await db.select().from(schema.invite).where(eq(schema.invite.competitionId, bare.id))).toHaveLength(1);
 		} finally {
 			await db.delete(schema.competition).where(eq(schema.competition.id, bare.id));

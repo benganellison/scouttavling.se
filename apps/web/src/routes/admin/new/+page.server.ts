@@ -298,7 +298,7 @@ export const actions = {
 			recordChange(c, 'competition', c.id);
 		};
 		try {
-			await inNewCompetition(create, setUp);
+			await inNewCompetition(user.id, create, setUp);
 		} catch (e) {
 			if (e instanceof OwnerRefused) return fail(400, { errors: { owner: CHOOSE_OWNER } as Errors, values });
 			throw e;

@@ -12,15 +12,16 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('changing the owning organisation (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
-	const { and, asc, eq, inArray } = await import('drizzle-orm');
+	const { and, asc, eq, inArray, sql } = await import('drizzle-orm');
 	const { randomBytes, randomInt } = await import('node:crypto');
 	const { pageEvent } = await import('./testing/pageEvent.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
 	const { holding, inTurn } = await import('./testing/atOnce.ts');
 	const { changeMembers } = await import('./ownership.ts');
 	const { ARCHIVED, inCompetition } = await import('./inCompetition.ts');
+	const { isSiteAdmin, waitForAccount, withoutAccount } = await import('./right.ts');
 	const { ownerFromSettings } = await import('./changeOwningOrganisation.ts');
-	const { isSiteAdmin, setUserSuspended } = await import('./siteAdmin.ts');
+	const { setUserSuspended } = await import('./siteAdmin.ts');
 	const { auditSubject } = await import('#lib/ui/admin/auditSubject.ts');
 	const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
 	const adminPage = await import('../../routes/site-admin/c/[slug]/+page.server.ts');
@@ -226,27 +227,40 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 	});
 
 	describe('an owner who is suspended', () => {
-		it('while the save waits for the organisation can’t be the one who chooses it', async () => {
-			for (const save of [(c: C, _: string, key: string) => saveBasics(c, c.owner, key), onBehalf]) {
-				const c = await competition();
-				const o = await organisation('Hittepåföreningen', c.owner);
-				const admin = await siteAdmin();
-				const [change, suspended] = await inTurn(
-					holdingOrganisation(o.id),
-					() => save(c, admin, o.key),
-					() => suspend(c.owner, admin)
-				);
-				expect(suspended.status).toBe('fulfilled');
-				expect(change).toMatchObject({ value: { status: 400 } });
-				expect(await ownerNo(c)).toBe('901');
-				expect(await rows(c)).toEqual([]);
-			}
+		it('while a site admin’s save waits for the organisation can’t be the one who can choose it', async () => {
+			const c = await competition();
+			const o = await organisation('Hittepåföreningen', c.owner);
+			const admin = await siteAdmin();
+			const [change, suspended] = await inTurn(
+				holdingOrganisation(o.id),
+				() => onBehalf(c, admin, o.key),
+				() => suspend(c.owner, admin)
+			);
+			expect(suspended.status).toBe('fulfilled');
+			expect(change).toMatchObject({ value: { status: 400 } });
+			expect(await ownerNo(c)).toBe('901');
+			expect(await rows(c)).toEqual([]);
+		});
+
+		it('while their own save waits for the organisation is suspended when it is saved', async () => {
+			const c = await competition();
+			const o = await organisation('Hittepåföreningen', c.owner);
+			const admin = await siteAdmin();
+			const [change, suspended] = await inTurn(
+				holdingOrganisation(o.id),
+				() => saveBasics(c, c.owner, o.key),
+				() => suspend(c.owner, admin)
+			);
+			expect(change).toMatchObject({ value: OK });
+			expect(suspended.status).toBe('fulfilled');
+			expect(await ownerNo(c)).toBe(o.id);
+			await expect((async () => saveBasics(c, c.owner, 'kar:901'))()).rejects.toMatchObject({ status: 403 });
 		});
 
 		it('after that waits until the choice is saved', async () => {
 			const c = await competition();
 			await inCompetition(
-				c.id,
+				withoutAccount(c.id),
 				async (held) => {
 					expect(await ownerFromSettings(held, c.owner, 'kar:902', 'kar:901')).toMatchObject({ owner: { ownerGroupNo: '902' } });
 					await expect(db.select().from(schema.appUser).where(eq(schema.appUser.id, c.owner)).for('update', { noWait: true })).rejects.toThrow();
@@ -417,7 +431,11 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 			const admin = await siteAdmin();
 			await db.transaction(async (tx) => {
 				expect(await isSiteAdmin(tx, admin)).toBe(true);
-				await expect(db.select().from(schema.appUser).where(eq(schema.appUser.id, admin)).for('update', { noWait: true })).rejects.toThrow();
+				const suspension = db.transaction(async (other) => {
+					await other.execute(sql`select set_config('lock_timeout', '50', true)`);
+					await waitForAccount(other, admin, 'alone');
+				});
+				await expect(suspension).rejects.toMatchObject({ cause: { code: '55P03' } });
 			});
 		});
 

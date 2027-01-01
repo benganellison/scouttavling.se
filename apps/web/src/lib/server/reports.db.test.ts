@@ -18,6 +18,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 	const { submitReport, withdrawReport, setNote, correctScore, decideConflict, decideParked, parkReport } = await import('./testing/reports.ts');
 	const { loadFeed } = await import('./dashboard.ts');
 	const { inCompetition, lockPatrols, recordChange } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { eq, and } = await import('drizzle-orm');
 	const { randomBytes, randomUUID } = await import('node:crypto');
 	const slug = `reports-test-${randomBytes(4).toString('hex')}`;
@@ -591,7 +592,7 @@ describe.skipIf(!ok)('reports, conflicts and scores (database)', async () => {
 		const patrols = await Promise.all(Array.from({ length: 10 }, newPatrol));
 		// Like the start & finish desk / HQ edits.
 		const deskUpdate = (patrolId: string) =>
-			inCompetition(compId, async (c) => {
+			inCompetition(withoutAccount(compId), async (c) => {
 				await lockPatrols(c, [patrolId]);
 				await c.tx.update(schema.patrolWithRemoved).set({ paid: true }).where(eq(schema.patrolWithRemoved.id, patrolId));
 				recordChange(c, 'patrol', patrolId);

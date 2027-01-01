@@ -22,10 +22,11 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 	const { setUserSuspended } = await import('./siteAdmin.ts');
 	const { ownerChoices } = await import('./owningOrganisation.ts');
 	const { BUSY } = await import('./inCompetition.ts');
+	const { holdAccount } = await import('./right.ts');
 	const { pageEvent } = await import('./testing/pageEvent.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
 	const { whereStored } = await import('./testing/whereStored.ts');
-	const { inTurn } = await import('./testing/atOnce.ts');
+	const { inTurn, suspending } = await import('./testing/atOnce.ts');
 	const theirs = await import('../../routes/admin/o/[id]/+page.server.ts');
 	const mine = await import('../../routes/admin/+page.server.ts');
 	const admins = await import('../../routes/site-admin/o/[id]/+page.server.ts');
@@ -166,8 +167,8 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 
 	const holdingOrganisation = (id: string) => (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
 		tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update');
-	const afterReadingWhoRepresents = (actor: Person) => (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
-		tx.select().from(schema.appUser).where(eq(schema.appUser.id, actor.id)).for('update');
+	const whenReadingWhoRepresents = (representative: Person) => (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
+		tx.select().from(schema.appUser).where(eq(schema.appUser.id, representative.id)).for('update');
 	const GONE = expect.objectContaining({ status: 404 });
 	const LEFT = { status: 303, location: '/admin' };
 
@@ -245,7 +246,7 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			const id = await organisation(kim, robin);
 			const [k, r] = [await rowId(id, kim), await rowId(id, robin)];
 			const ends = await inTurn(
-				afterReadingWhoRepresents(kim),
+				whenReadingWhoRepresents(robin),
 				() => act(kim, id, 'remove', { representative: r }),
 				() => act(robin, id, 'remove', { representative: k })
 			);
@@ -261,7 +262,7 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			const id = await organisation(kim, robin);
 			const [k, r] = [await rowId(id, kim), await rowId(id, robin)];
 			const ends = await inTurn(
-				afterReadingWhoRepresents(kim),
+				whenReadingWhoRepresents(robin),
 				() => act(kim, id, 'remove', { representative: k }),
 				() => act(robin, id, 'remove', { representative: r })
 			);
@@ -276,10 +277,7 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			const [kim, robin] = [await logIn('Kim Påhittad'), await logIn('Robin Påhittad')];
 			const id = await organisation(kim, robin);
 			const representative = await rowId(id, kim);
-			const [end] = await inTurn(
-				(tx) => tx.update(schema.appUser).set({ suspendedAt: new Date() }).where(eq(schema.appUser.id, robin.id)),
-				() => act(kim, id, 'remove', { representative })
-			);
+			const [end] = await inTurn(suspending(robin.id), () => act(kim, id, 'remove', { representative }));
 			expect(end).toEqual({ status: 'fulfilled', value: refusal('representative', 'enda') });
 			expect(await numbers(id)).toEqual([kim.no, robin.no]);
 		});
@@ -289,7 +287,7 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			const id = await organisation(kim, robin);
 			const representative = await rowId(id, robin);
 			const ends = await inTurn(
-				(tx) => tx.update(schema.appUser).set({ suspendedAt: new Date() }).where(eq(schema.appUser.id, kim.id)),
+				suspending(kim.id),
 				() => act(kim, id, 'remove', { representative }),
 				() => act(kim, id, 'add', { memberNo: unusedMemberNo() })
 			);
@@ -300,12 +298,24 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 			expect(await numbers(id)).toEqual([kim.no, robin.no]);
 		});
 
+		it('one whose suspension came first: nothing is changed', async () => {
+			const kim = await logIn('Kim Påhittad');
+			const id = await organisation(kim, unusedMemberNo());
+			const ends = await inTurn(
+				(tx) => holdAccount(tx, kim.id),
+				() => suspend(kim),
+				() => act(kim, id, 'add', { memberNo: unusedMemberNo() })
+			);
+			expect(ends).toMatchObject([{ status: 'fulfilled' }, { status: 'rejected', reason: { status: 404 } }]);
+			expect(await numbers(id)).toHaveLength(2);
+		});
+
 		it('two site admins who remove the last two: one is left', async () => {
-			const [a, b] = [unusedMemberNo(), unusedMemberNo()];
+			const [a, b] = [await logIn('Kim Påhittad'), unusedMemberNo()];
 			const id = await organisation(a, b);
 			const [first, second] = [await rowId(id, a), await rowId(id, b)];
 			const ends = await inTurn(
-				afterReadingWhoRepresents(admin),
+				whenReadingWhoRepresents(a),
 				() => adminAct(id, 'remove', { representative: first }),
 				() => adminAct(id, 'remove', { representative: second })
 			);

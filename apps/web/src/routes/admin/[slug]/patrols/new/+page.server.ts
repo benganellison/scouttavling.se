@@ -16,8 +16,8 @@ export async function load(event) {
 
 export const actions = {
 	save: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug);
-		const res = await savePatrol(comp.id, null, await event.request.formData(), user.id);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug);
+		const res = await savePatrol(right, null, await event.request.formData(), user.id);
 		if (res.error) return res.error;
 		redirect(303, afterSave(comp.slug, res));
 	}

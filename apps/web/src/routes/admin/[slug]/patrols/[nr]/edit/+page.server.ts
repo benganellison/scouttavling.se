@@ -54,16 +54,16 @@ export async function load(event) {
 export const actions = {
 	restoreMembers: restoreActions.restoreMembers,
 	save: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug);
 		const p = await findPatrol(comp.id, event.params.nr);
-		const res = await savePatrol(comp.id, p.id, await event.request.formData(), user.id);
+		const res = await savePatrol(right, p.id, await event.request.formData(), user.id);
 		if (res.error) return res.error;
 		redirect(303, afterSave(comp.slug, res));
 	},
 	delete: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug, RESTORERS);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug, RESTORERS);
 		const p = await findPatrol(comp.id, event.params.nr);
-		await inCompetition(comp.id, (c) => removePatrol(c, p.id, byOrganiser(user.id)));
+		await inCompetition(right, (c) => removePatrol(c, p.id, byOrganiser(user.id)));
 		redirect(303, `/admin/${comp.slug}/patrols?removed=${p.id}`);
 	}
 };

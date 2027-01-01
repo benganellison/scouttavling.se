@@ -72,7 +72,6 @@ async function act(kind: MemberAction, f: FormData, scope: Scope, actor: Ownersh
 				return { section: 'members', ok: true, message: `${names.get(userId) ?? 'Personen'} är borttagen.` };
 			}
 			case 'leave': {
-				if (!actor.userId) return fail(400, { section: 'members', errors: { members: 'Ingen användare.' } as Record<string, string> });
 				await changeMembers(scope, actor, [{ op: 'remove', userId: actor.userId }]);
 				return { section: 'members', ok: true, left: true, message: 'Du har lämnat.' };
 			}

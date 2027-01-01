@@ -10,6 +10,7 @@ import { anonymiseCompetition, personalDataLeft } from '../anonymise.ts';
 import { db, schema, type CompRow } from '../db/index.ts';
 import { ARCHIVED, inCompetition } from '../inCompetition.ts';
 import { createPatrol, removePatrol } from '../patrols.ts';
+import { withoutAccount } from '../right.ts';
 import { computeResults, loadResultsInput } from '../results.ts';
 import { holding, inTurn } from './atOnce.ts';
 import { whereStored } from './whereStored.ts';
@@ -80,7 +81,7 @@ export async function newWorld(): Promise<World> {
 	const by = { via: 'organiser' as const, userId: organiser };
 	const member = { firstName: 'Alva', lastName: 'Påhittad', isLeader: true };
 	const patrols = await inCompetition(
-		comp.id,
+		withoutAccount(comp.id),
 		async (c) => {
 			const all = [];
 			for (const name of ['Ett', 'Två', 'Borta']) all.push(await createPatrol(c, { name, trackId: track.id, members: [member] }, by));
@@ -135,7 +136,7 @@ export function testWriters<W extends World>(writers: Record<string, Writer<W>>,
 	const compOf = async (w: W) => (await db.select().from(schema.competition).where(eq(schema.competition.id, w.comp.id)))[0];
 	const results = async (w: W) => computeResults(await loadResultsInput(await compOf(w)));
 	const close = (w: W) => db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, w.comp.id));
-	const remove = (w: W) => anonymiseCompetition(w.comp.id, { kind: 'user', userId: w.owner });
+	const remove = (w: W) => anonymiseCompetition(withoutAccount(w.comp.id), { kind: 'user', userId: w.owner });
 	async function nothingLeft(w: W, stays: string[] = []) {
 		const c = await compOf(w);
 		expect([!!c.anonymisedAt, c.status]).toEqual([true, 'closed']);

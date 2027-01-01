@@ -31,9 +31,7 @@ const OUTSIDE_THE_ENTRY = [
 	'apps/web/src/lib/server/auth.ts',
 	// A series' owners and organisers. Those of a competition go through the entry.
 	'apps/web/src/lib/server/ownership.ts',
-	// Shows or hides an edition under "Tidigare år", also an archived one. One statement, and no phone or live screen shows it.
-	'apps/web/src/routes/admin/series/[[]slug[]]/+page.server.ts',
-	// Suspends users, and gives site admins their own access. Suspending a competition goes through the entry.
+	// Suspends users, and ends site admins' own access. Suspending a competition, and getting access, go through the entry.
 	'apps/web/src/lib/server/siteAdmin.ts',
 	// Organisations outside Scoutnet and who represents them, which belong to no competition.
 	'apps/web/src/lib/server/organisations.ts',
@@ -41,6 +39,14 @@ const OUTSIDE_THE_ENTRY = [
 	'apps/web/src/lib/server/personalDataExport.ts',
 	// Run by hand: makes a new competition, which nobody else sees until it is done.
 	'apps/web/src/lib/server/gokappImport.ts'
+];
+
+/** The files that change a competition for somebody without an account (right.ts), each with who that is. */
+const WITHOUT_ACCOUNT = [
+	// Those who register a patrol, and the contact with the manage link.
+	'apps/web/src/lib/server/registration.ts',
+	// Phones.
+	'apps/web/src/lib/server/field/device.ts'
 ];
 
 export default ts.config(
@@ -123,6 +129,24 @@ export default ts.config(
 					property,
 					message: 'Change a competition through inCompetition (lib/server/inCompetition.ts) and write with c.tx. ADR-0017.'
 				}))
+			]
+		}
+	},
+	{
+		files: ['apps/web/src/**/*.ts'],
+		ignores: [...WITHOUT_ACCOUNT, '**/*.test.ts', 'apps/web/src/lib/server/testing/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': [
+				'error',
+				{
+					patterns: [
+						{
+							regex: '(^|/)right\\.ts$',
+							importNames: ['withoutAccount'],
+							message: 'Pass on the `right` from requireCompetition, or make one that says who asks (lib/server/right.ts).'
+						}
+					]
+				}
 			]
 		}
 	},

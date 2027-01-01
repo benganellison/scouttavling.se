@@ -651,7 +651,15 @@ Why it works this way: [ADR-0016](../adr/0016-removed-patrols-are-kept-until-per
 
 Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-through-one-entry.md). Code: `lib/server/inCompetition.ts`, whose comments are the reference, also for which change takes which lock (`Lock`).
 
-- **The entry:** `inCompetition(id, fn, { lock, archived })` opens the transaction, locks the competition's row, checks that its personal data has not been removed, and calls `fn` with a handle (`HeldCompetition`). The handle has the transaction (`c.tx`) and the competition as it was when it was locked (`c.comp`).
+- **The entry:** `inCompetition(right, fn, { lock, archived })` opens the transaction, locks the competition's row, checks that its personal data has not been removed, checks the right, and calls `fn` with a handle (`HeldCompetition`). The handle has the transaction (`c.tx`) and the competition as it was when it was locked (`c.comp`).
+- **The right** (`lib/server/right.ts`) says which competition, who asks, and by what. `requireCompetition` and `requireNextEditionSource` return it as `right`, and a page passes it on to whatever saves. The entry answers as the page does when it lets somebody in, after the 409 for an archived competition:
+
+  | Made by | For | Checked by the entry | Otherwise |
+  |---|---|---|---|
+  | `asMember` | an organiser, or a site admin with temporary access | the account isn't suspended, and has one of the roles or the same access; the competition isn't suspended | 403, 423 |
+  | `asSiteAdmin` | what is done from `/site-admin` | the person is a site admin and isn't suspended | 404 |
+  | `withoutAccount` | phones, registration and the manage link, which have their own rules | nothing | – |
+
 - **Three locks.** A writer asks for what it needs at once; it is never raised later. The handle's type says which one it has, so a function that needs `edit` can't be called with `share`.
 
   | Lock | In PostgreSQL | Waits for |
@@ -661,11 +669,14 @@ Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-throug
   | `alone` | `FOR UPDATE` | everybody |
 
 - **From `edit` to `alone`:** a writer that finds out under the lock that it needs `alone` ends its transaction without saving, and starts again with `alone`. Saving a station does so when a score item goes or is counted in another way.
-- **When many save:** whoever can't get the competition within the database's time limits (§11) is answered 503 with the text `BUSY`, and nothing is saved. A phone gets the same status as when a sync is busy, keeps its reports and tries again.
+- **When many save:** whoever can't get the competition, their turn with the account, the temporary access that they end or renew, or the patrols within the database's time limits (§11) is answered 503 with the text `BUSY`, and nothing is saved. The same goes if PostgreSQL has to end a deadlock while somebody waits for these locks. A phone gets the same status as when a sync is busy, keeps its reports and tries again.
 
-- **Lock order:** the competition, the organisation that is chosen as its owner and then the accounts of those who choose (`owningOrganisation.ts`), its patrols in id order (`lockPatrols`), their members and other rows, and last the change counter (`change_seq`).
+- **Lock order:** the competition, the account of whoever asks (its turn, not its row), for a site admin their role and then their temporary access, the organisation that is chosen as its owner and then the accounts of those who choose (`owningOrganisation.ts`), its patrols in id order (`lockPatrols`), their members and other rows, and last the change counter (`change_seq`). For what a series' editions share: the editions in id order, the series, and then the account. For who represents an organisation: the account, and then the organisation.
+- **Accounts are taken in turn.** Whoever asks holds their own account's advisory lock shared (`waitForAccount`, `accountLockKey`), and then reads the row without locking it. So what one person saves at the same time doesn't wait for itself, and a login, which updates the row, doesn't wait for what the person is saving. A suspension (`setUserSuspended`) and `site-admin revoke` hold the advisory lock alone. PostgreSQL gives it in the order it was asked for, so they come after what the person is saving, and before what the person saves next.
+- **Why it doesn't deadlock:** nobody waits for a turn after taking something that is further on in the lock order. A suspension takes its two turns, in id order, before any row, and when it has the account's row `FOR UPDATE` it waits for nobody else. Other people's accounts (a competition's owners, an organisation's representatives) are held by their rows only, in id order, since whoever takes them already has a turn. A series' row is held `FOR NO KEY UPDATE`, which an edition that is being added to the series doesn't wait for.
+- **Roles** in a competition need no lock of their own, since they change only under `alone`.
 - **The change feed:** `recordChange(c, kind, id)` notes a change. The entry saves what was noted last in the transaction, each change once.
 - **After the personal-data removal** a change is answered with 409 and the reason (`ARCHIVED`). A form that keeps what was typed shows it there (`unlessArchived`). A phone gets the answer it would get to its next request (`asPhone`, `field/device.ts`), also when it went with its station. `archived: 'allow'` is for the few changes meant for an archived competition.
-- **Several competitions:** `inEditions` takes all editions of a series in id order, for what they share. `changeLook` (`assets.ts`) uses it for the look of a series, and the ordinary entry for an edition's own. A competition made in the same transaction gets its handle from `inNewCompetition` or `newCompetition`.
+- **Several competitions:** `inEditions` takes all editions of a series in id order, for what they share, and then the series. It asks for a `SeriesRight`, which `requireSeries` returns. `changeLook` (`assets.ts`) uses it for the look of a series, and the ordinary entry for an edition's own. A competition made in the same transaction gets its handle from `inNewCompetition`, which checks the account of whoever creates it, or `newCompetition`.
 - **The distribution** locks all patrols before it reads what it calculates from, and is one change without an id. Phones then fetch their pack, which has every patrol's start.
-- **Checked by** the types, a lint rule that lists the files that write outside the entry, and tests that run each writer before, during and after the removal (CONTRIBUTING "Shared code").
+- **Checked by** the types, lint rules that list the files that write outside the entry and those that use `withoutAccount`, tests that run each writer before, during and after the removal, and a test that runs every action of the organisers' and site admins' pages with and without the right (CONTRIBUTING "Shared code").

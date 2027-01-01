@@ -22,10 +22,10 @@ export async function load(event) {
 export const actions = {
 	/** "Starta reservläge" / "Avsluta reservläge": broadcast to every device via the change feed. */
 	backup: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug);
+		const { right } = await requireCompetition(event, event.params.slug);
 		const on = (await event.request.formData()).get('on') === '1';
 		await inCompetition(
-			comp.id,
+			right,
 			async (c) => {
 				await c.tx.update(schema.competition).set({ backupMode: on }).where(eq(schema.competition.id, c.id));
 				recordChange(c, 'competition', c.id);

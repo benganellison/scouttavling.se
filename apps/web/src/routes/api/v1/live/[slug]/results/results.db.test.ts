@@ -15,6 +15,7 @@ vi.mock('#lib/server/results.ts', { spy: true });
 describe.skipIf(!ok)('public results stream (database)', async () => {
 	const { db, schema, closeDb } = await import('#lib/server/db/index.ts');
 	const { inCompetition, recordChange } = await import('#lib/server/inCompetition.ts');
+	const { withoutAccount } = await import('#lib/server/right.ts');
 	const { getResults } = await import('#lib/server/results.ts');
 	const { hub } = await import('#lib/server/sse.ts');
 	const { GET } = await import('./+server.ts');
@@ -38,7 +39,7 @@ describe.skipIf(!ok)('public results stream (database)', async () => {
 			.returning();
 		compId = comp.id;
 	});
-	const change = () => inCompetition(compId, async (c) => recordChange(c, 'score'));
+	const change = () => inCompetition(withoutAccount(compId), async (c) => recordChange(c, 'score'));
 
 	async function pass(ms: number) {
 		await vi.advanceTimersByTimeAsync(ms);

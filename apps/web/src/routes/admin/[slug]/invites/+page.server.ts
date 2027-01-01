@@ -94,7 +94,7 @@ async function targetStation({ id, tx }: HeldCompetition, t: string): Promise<st
 export const actions = {
 	/** Creates the first invite, or replaces the current one (the old link stops working). */
 	rotate: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { right } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const form = await event.request.formData();
 		const target = String(form.get('target') ?? '');
 		if (target !== SF && !UUID.test(target)) return fail(400, { message: 'Okänd kontroll' });
@@ -107,18 +107,18 @@ export const actions = {
 			return { rotated: true, message: lead ? 'Den nya koden för kontrollansvariga är klar.' : 'Den nya koden är klar.' };
 		};
 		return unlessArchived(
-			() => inCompetition(comp.id, rotate, { lock: 'edit' }),
+			() => inCompetition(right, rotate, { lock: 'edit' }),
 			(message) => fail(409, { message })
 		);
 	},
 
 	/** Disconnects one phone: no more patrol list or messages, and its reports go to HQ's review. */
 	disconnect: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { right } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const id = String((await event.request.formData()).get('device') ?? '');
 		if (!UUID.test(id)) return fail(400, { phoneMessage: 'Okänd telefon' });
 		const disconnect = () =>
-			inCompetition(comp.id, async (c) => {
+			inCompetition(right, async (c) => {
 				const [d] = await c.tx
 					.update(schema.device)
 					.set({ revokedAt: new Date() })
@@ -133,7 +133,7 @@ export const actions = {
 
 	/** Gives a phone the role of station lead, or removes it. */
 	lead: async (event) => {
-		const { comp, user, access } = await requireCompetition(event, event.params.slug);
+		const { comp, user, access, right } = await requireCompetition(event, event.params.slug);
 		const form = await event.request.formData();
 		const id = String(form.get('device') ?? '');
 		const give = form.get('lead') === '1';
@@ -145,7 +145,7 @@ export const actions = {
 			.innerJoin(schema.invite, eq(schema.invite.id, schema.device.inviteId))
 			.where(and(eq(schema.device.id, id), eq(schema.device.competitionId, comp.id)));
 		const r = await unlessArchived(
-			() => setLead(comp.id, id, give, actor),
+			() => setLead(right, id, give, actor),
 			(message) => ({ ok: false as const, status: 409 as const, message })
 		);
 		if (!r.ok) return fail(r.status, { phoneMessage: r.message });

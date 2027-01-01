@@ -21,6 +21,7 @@ describe.skipIf(!ok)('the distribution (database)', async () => {
 	const { and, asc, eq, gt, sql } = await import('drizzle-orm');
 	const { latestSeq } = await import('#lib/server/changes.ts');
 	const { inCompetition } = await import('#lib/server/inCompetition.ts');
+	const { withoutAccount } = await import('#lib/server/right.ts');
 	const { createPatrol } = await import('#lib/server/patrols.ts');
 	const { randomToken, sha256 } = await import('#lib/server/auth.ts');
 	const { redeemInvite } = await import('#lib/server/field/join.ts');
@@ -44,7 +45,7 @@ describe.skipIf(!ok)('the distribution (database)', async () => {
 	const by = (w: World) => ({ via: 'organiser' as const, userId: w.organiser });
 	const addPatrols = (w: World, n: number) =>
 		inCompetition(
-			w.comp.id,
+			withoutAccount(w.comp.id),
 			async (c) => {
 				for (let i = 0; i < n; i++) await createPatrol(c, { name: `Extra ${i}`, trackId: w.trackId }, by(w));
 			},

@@ -1,8 +1,9 @@
 import { error, redirect, type Cookies, type RequestEvent } from '@sveltejs/kit';
 import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
 import { db, schema } from './db';
-import { ARCHIVED } from './inCompetition.ts';
+import { ARCHIVED, inTime } from './inCompetition.ts';
 import type { KeptReason } from './keptReason.ts';
+import { ACCOUNT_SUSPENDED, COMPETITION_SUSPENDED, NOT_YOUR_COMPETITION, asMember } from './right.ts';
 
 /**
  * Organiser sessions (BFF pattern, contract C5): the browser only ever holds an
@@ -53,11 +54,11 @@ export interface SessionUser {
 
 export async function createSession(cookies: Cookies, url: URL, userId: string) {
 	const [u] = await db.select({ suspendedAt: schema.appUser.suspendedAt }).from(schema.appUser).where(eq(schema.appUser.id, userId)).limit(1);
-	if (u?.suspendedAt) error(403, 'Ditt konto är tillfälligt avstängt. Kontakta den som arrangerar tävlingen eller info@scouttavling.se.');
+	if (u?.suspendedAt) error(403, ACCOUNT_SUSPENDED);
 	const token = randomToken();
 	// Expired sessions are useless and say who logged in when: cleared on every login.
 	await db.delete(schema.session).where(lt(schema.session.expiresAt, new Date()));
-	await db.update(schema.appUser).set({ lastLoginAt: new Date() }).where(eq(schema.appUser.id, userId));
+	await inTime(db.update(schema.appUser).set({ lastLoginAt: new Date() }).where(eq(schema.appUser.id, userId)));
 	await db.insert(schema.session).values({
 		idHash: await sha256(token),
 		userId,
@@ -103,11 +104,13 @@ export async function upsertUser(u: {
 	phone?: string | null;
 	groups: { groupNo: string; name: string }[];
 }) {
-	const [row] = await db
-		.insert(schema.appUser)
-		.values({ memberNo: u.memberNo, name: u.name, email: u.email ?? null, phone: u.phone ?? null, groups: u.groups })
-		.onConflictDoUpdate({ target: schema.appUser.memberNo, set: { name: u.name, email: u.email ?? null, groups: u.groups } })
-		.returning();
+	const [row] = await inTime(
+		db
+			.insert(schema.appUser)
+			.values({ memberNo: u.memberNo, name: u.name, email: u.email ?? null, phone: u.phone ?? null, groups: u.groups })
+			.onConflictDoUpdate({ target: schema.appUser.memberNo, set: { name: u.name, email: u.email ?? null, groups: u.groups } })
+			.returning()
+	);
 	return row;
 }
 
@@ -156,8 +159,9 @@ export async function activeAccess(userId: string, competitionId: string): Promi
  * Loads a competition by slug and checks the user holds one of `roles` in it. Role sources:
  * competition_member rows, and, for a site admin, an active temporary access (role with expiry,
  * see #lib/server/siteAdmin.ts). A site admin without one is treated like anyone else (403).
- */
-/**
+ *
+ * `right`: pass it to `inCompetition`.
+ *
  * `readOnly`: the caller only reads (a layout load, which also re-runs after a POST to any page
  * below it, e.g. the next-edition form of an archived edition), so write-only refusals don't apply.
  */
@@ -180,13 +184,14 @@ export async function requireCompetition(
 		access = await activeAccess(user.id, comp.id);
 		if (access) mine = [...new Set([...mine, access.role])];
 	}
-	if (!mine.some((r) => roles.includes(r))) error(403, 'Du har inte behörighet till den här tävlingen');
+	if (!mine.some((r) => roles.includes(r))) error(403, NOT_YOUR_COMPETITION);
 	const write = !opts.readOnly && event.request.method !== 'GET' && event.request.method !== 'HEAD';
 	// A competition suspended by a site admin can be looked at, never changed.
-	if (comp.suspendedAt && write) error(423, 'Tävlingen är tillfälligt avstängd av plattformsadministratören och kan inte ändras.');
+	if (comp.suspendedAt && write) error(423, COMPETITION_SUSPENDED);
 	// An archived (anonymised) edition is read-only: no write of any kind goes through. (The
 	// next-edition form only reads it: requireNextEditionSource, and the layout passes readOnly.)
 	// Answered early here; the rule itself is in inCompetition.ts.
 	if (comp.anonymisedAt && write) error(409, ARCHIVED);
-	return { user, comp, roles: mine, access };
+	const right = asMember(comp.id, { userId: user.id, roles, accessId: access?.id ?? null });
+	return { user, comp, roles: mine, access, right };
 }

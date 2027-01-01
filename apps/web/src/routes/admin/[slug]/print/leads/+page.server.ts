@@ -18,8 +18,8 @@ export async function load(event) {
 export const actions = {
 	/** Creates codes for stations that have none (or whose code can no longer be shown). */
 	createMissing: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
-		await createMissingInvites(comp.id, { lead: true });
+		const { right } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		await createMissingInvites(right, { lead: true });
 		return { created: true };
 	}
 };

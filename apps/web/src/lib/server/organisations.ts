@@ -6,8 +6,8 @@
  * A representative is stored by member number, before or after the person has logged in, and the account is found
  * through the number each time. The audit log can't be changed, so no number may reach it, also not in the reason.
  *
- * Whoever represents an organisation is changed with its row held `for update`, and then the accounts of those who
- * represent it `for share` (lock order: owningOrganisation.ts). Whether the actor may do it is checked after that.
+ * Whoever represents an organisation is changed with the account of whoever asks held, then the organisation's row
+ * `for update`, and then the accounts of those who represent it `for share` (lock order: owningOrganisation.ts).
  */
 import { asc, eq, inArray, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -19,7 +19,8 @@ import { writeAudit, type Actor } from './audit.ts';
 import { inTime } from './inCompetition.ts';
 import { parseForm, requiredText, type FieldErrors } from './forms.ts';
 import { keptReason, noNul } from './keptReason.ts';
-import { adminActor, isSiteAdmin } from './siteAdmin.ts';
+import { holdAccount, isSiteAdmin, notFound } from './right.ts';
+import { adminActor } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
 
 /** A field with a check of its own, which gives the value to store or what to say. */
@@ -46,7 +47,10 @@ const AddOrganisation = v.object({
 	memberNo: entered('memberNo', enteredMemberNo)
 });
 
-/** Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. */
+/**
+ * Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. Throws 404 when
+ * `admin` no longer is a site admin, and 503 when somebody who adds the same number takes too long.
+ */
 export async function addOrganisation(admin: SessionUser, form: Record<string, unknown>): Promise<{ id: string } | { errors: FieldErrors }> {
 	const r = parseForm(AddOrganisation, form);
 	const errors: FieldErrors = r.ok ? {} : r.errors;
@@ -61,7 +65,7 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 	const { name, orgNo, memberNo } = r.data;
 
 	return db.transaction(async (tx) => {
-		// Waits for somebody who is adding the same number, and then finds it taken, without a database error.
+		if (!(await inTime(isSiteAdmin(tx, admin.id)))) notFound();
 		const [added] = await inTime(
 			tx
 				.insert(schema.organisation)
@@ -103,6 +107,8 @@ export interface RepresentativeChanger {
 
 async function holdOrganisationFor(by: RepresentativeChanger, tx: Tx, id: string) {
 	if (!UUID.test(id)) return null;
+	const mayAsk = by.kind === 'site_admin' ? isSiteAdmin : holdAccount;
+	if (!(await inTime(mayAsk(tx, by.userId)))) return null;
 	const [organisation] = await inTime(tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update'));
 	if (!organisation) return null;
 	const r = schema.organisationRepresentative;
@@ -118,9 +124,7 @@ async function holdOrganisationFor(by: RepresentativeChanger, tx: Tx, id: string
 			.for('share')
 	);
 	const self = accounts.find((a) => a.id === by.userId);
-	if (!self || self.suspendedAt) return null;
-	const mayChange = by.kind === 'site_admin' ? await isSiteAdmin(tx, self.id) : numbers.includes(self.memberNo);
-	if (!mayChange) return null;
+	if (!self || (by.kind === 'user' && !numbers.includes(self.memberNo))) return null;
 	const people: Person[] = rows.map((p) => {
 		const a = accounts.find((x) => x.memberNo === p.memberNo);
 		return { ...p, userId: a?.id ?? null, name: a?.name ?? null, suspended: !!a?.suspendedAt };

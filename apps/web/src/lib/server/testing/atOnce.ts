@@ -1,6 +1,7 @@
 /** Running things at the same time without waiting times. Uses the database: import it the way the test imports `db`. */
 import { eq, sql } from 'drizzle-orm';
 import { db, schema, type Tx } from '../db/index.ts';
+import { waitForAccount } from '../right.ts';
 
 /**
  * Holds something, starts `runs` one by one, each when the one before has got as far as it can (it waits for a lock,
@@ -38,6 +39,12 @@ export const holding = (competitionId: string) => (tx: Tx) =>
 /** For `inTurn`: holds the competition as a phone that is saving does, so that only what needs it alone has to wait. */
 export const sharing = (competitionId: string) => (tx: Tx) =>
 	tx.select({ id: schema.competition.id }).from(schema.competition).where(eq(schema.competition.id, competitionId)).for('key share');
+
+/** For `inTurn`: suspends the person as `setUserSuspended` does, so that whatever they save has to wait and then sees it. */
+export const suspending = (userId: string) => async (tx: Tx) => {
+	await waitForAccount(tx, userId, 'alone');
+	await tx.update(schema.appUser).set({ suspendedAt: new Date() }).where(eq(schema.appUser.id, userId));
+};
 
 /** How many connections wait for `pid`, also through each other. Other tests' are not counted. */
 export async function waitingFor(pid: number): Promise<number> {

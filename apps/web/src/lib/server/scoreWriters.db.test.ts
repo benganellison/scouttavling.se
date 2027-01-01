@@ -33,6 +33,7 @@ describe.skipIf(!ok)('writers of scores and phones (database)', async () => {
 	const { pageEvent } = await import('./testing/pageEvent.ts');
 	const { holding, inTurn } = await import('./testing/atOnce.ts');
 	const { BUSY } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { asPhone } = await import('./field/device.ts');
 	const { newWorld, testWriters } = await import('./testing/writers.ts');
 	const patrolPage = await import('../../routes/admin/[slug]/patrol/[nr]/+page.server.ts');
@@ -228,7 +229,7 @@ describe.skipIf(!ok)('writers of scores and phones (database)', async () => {
 					if (++n === 2) {
 						expect((await reportsAbout(w.patrols[0].id)).map((r) => r.points).sort()).toEqual([15, 4]);
 						await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, w.comp.id));
-						await anonymiseCompetition(w.comp.id, { kind: 'user', userId: w.owner });
+						await anonymiseCompetition(withoutAccount(w.comp.id), { kind: 'user', userId: w.owner });
 					}
 					return deps.atomic!(fn);
 				}
@@ -290,7 +291,7 @@ describe.skipIf(!ok)('writers of scores and phones (database)', async () => {
 			w.phones.lea = lead;
 			const [ctx, leadCtx] = [await letIn(w, phone), await letIn(w, lead)];
 			const jws = await signed(w, phone, 'SetScore', setScore(w, 9, { patrol: 1 }));
-			expect(await deleteStation(w.comp.id, station.id)).toBeNull();
+			expect(await deleteStation(withoutAccount(w.comp.id), station.id)).toBeNull();
 			for (const [name, ask] of Object.entries(asks))
 				expect(await ask(name === 'lead' ? leadCtx : ctx, w, jws).catch((e: unknown) => e), name).toMatchObject(UNKNOWN_PHONE);
 			expect(await reportsAbout(w.patrols[1].id)).toEqual([]);
@@ -302,7 +303,7 @@ describe.skipIf(!ok)('writers of scores and phones (database)', async () => {
 			const { inCompetition, recordChange } = await import('./inCompetition.ts');
 			const rename = (name: string) =>
 				inCompetition(
-					w.comp.id,
+					withoutAccount(w.comp.id),
 					async (c) => {
 						await c.tx.update(schema.competition).set({ name, backupMode: true }).where(eq(schema.competition.id, c.id));
 						recordChange(c, 'competition', c.id);
@@ -373,8 +374,8 @@ describe.skipIf(!ok)('writers of scores and phones (database)', async () => {
 			const { rotateInvite } = await import('./invites.ts');
 			const { inCompetition } = await import('./inCompetition.ts');
 			const ends: ((w: World) => Promise<unknown>)[] = [
-				(w) => deleteStation(w.comp.id, w.stations[0]),
-				(w) => inCompetition(w.comp.id, (c) => rotateInvite(c, w.stations[0], { lead: false }), { lock: 'edit' })
+				(w) => deleteStation(withoutAccount(w.comp.id), w.stations[0]),
+				(w) => inCompetition(withoutAccount(w.comp.id), (c) => rotateInvite(c, w.stations[0], { lead: false }), { lock: 'edit' })
 			];
 			for (const end of ends) {
 				const w = await newWorld();

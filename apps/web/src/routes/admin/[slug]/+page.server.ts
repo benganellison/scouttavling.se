@@ -97,12 +97,12 @@ export async function load(event) {
 
 export const actions = {
 	status: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { right } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const f = await event.request.formData();
 		const to = String(f.get('to') ?? '');
 		if (!['draft', 'live', 'closed'].includes(to)) return fail(400, { statusError: 'Okänd status' });
 		await inCompetition(
-			comp.id,
+			right,
 			async (c) => {
 				await c.tx
 					.update(schema.competition)

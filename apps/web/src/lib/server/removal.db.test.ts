@@ -16,6 +16,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('removing and restoring (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { inCompetition } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const p = await import('./patrols.ts');
 	const { registerPatrol, updateRegistration, patrolByManageToken } = await import('./registration.ts');
 	const reports = await import('./reports.ts');
@@ -90,14 +91,14 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 
 	const scout = (firstName: string, isLeader = false, troopText = '') => ({ firstName, lastName: 'Påhittad', isLeader, troopText });
 	const create = (values: Partial<Parameters<typeof p.createPatrol>[1]> = {}) =>
-		inCompetition(comp.id, (c) => p.createPatrol(c, { name: 'Ekorrarna', trackId, ...values }, organiser()), { lock: 'edit' });
+		inCompetition(withoutAccount(comp.id), (c) => p.createPatrol(c, { name: 'Ekorrarna', trackId, ...values }, organiser()), { lock: 'edit' });
 	const update = (id: string, values: Parameters<typeof p.updatePatrol>[2], by: Parameters<typeof p.updatePatrol>[3] = organiser()) =>
-		inCompetition(comp.id, (c) => p.updatePatrol(c, id, values, by));
-	const remove = (id: string) => inCompetition(comp.id, (c) => p.removePatrol(c, id, organiser()));
-	const restore = (id: string) => inCompetition(comp.id, (c) => p.restorePatrol(c, id), { lock: 'edit' });
-	const restoreMember = (id: string) => inCompetition(comp.id, (c) => p.restoreMember(c, id));
-	const deleteForever = (id: string) => inCompetition(comp.id, (c) => p.deletePatrolForever(c, id, owner()), { lock: 'edit' });
-	const deleteMemberForever = (id: string) => inCompetition(comp.id, (c) => p.deleteMemberForever(c, id, owner()));
+		inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, values, by));
+	const remove = (id: string) => inCompetition(withoutAccount(comp.id), (c) => p.removePatrol(c, id, organiser()));
+	const restore = (id: string) => inCompetition(withoutAccount(comp.id), (c) => p.restorePatrol(c, id), { lock: 'edit' });
+	const restoreMember = (id: string) => inCompetition(withoutAccount(comp.id), (c) => p.restoreMember(c, id));
+	const deleteForever = (id: string) => inCompetition(withoutAccount(comp.id), (c) => p.deletePatrolForever(c, id, owner()), { lock: 'edit' });
+	const deleteMemberForever = (id: string) => inCompetition(withoutAccount(comp.id), (c) => p.deleteMemberForever(c, id, owner()));
 	const rowOf = async (id: string) => (await db.select().from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)))[0];
 	const present = async () =>
 		(await db.select({ n: schema.patrol.number }).from(schema.patrol).where(eq(schema.patrol.competitionId, comp.id))).map((r) => r.n).sort();
@@ -124,7 +125,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 		let running!: Promise<B>;
 		let waited = false;
 		const a = await inCompetition(
-			comp.id,
+			withoutAccount(comp.id),
 			async (c) => {
 				const r = await first(c);
 				running = second().finally(() => (done = true));
@@ -178,10 +179,10 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const wrong = randomUUID();
 			await db.insert(schema.competition).values({ ...comp, id: wrong, slug: `${comp.slug}-annan` });
 			comps.push(wrong);
-			expect(await inCompetition(wrong, (c) => p.removePatrol(c, id, organiser()))).toBe('gone');
+			expect(await inCompetition(withoutAccount(wrong), (c) => p.removePatrol(c, id, organiser()))).toBe('gone');
 			await remove(id);
-			expect(await inCompetition(wrong, (c) => p.restorePatrol(c, id), { lock: 'edit' })).toEqual({ result: 'gone', overFull: false });
-			expect(await inCompetition(wrong, (c) => p.deletePatrolForever(c, id, owner()), { lock: 'edit' })).toBe('gone');
+			expect(await inCompetition(withoutAccount(wrong), (c) => p.restorePatrol(c, id), { lock: 'edit' })).toEqual({ result: 'gone', overFull: false });
+			expect(await inCompetition(withoutAccount(wrong), (c) => p.deletePatrolForever(c, id, owner()), { lock: 'edit' })).toBe('gone');
 			expect((await rowOf(id)).removedAt).not.toBeNull();
 		});
 
@@ -494,7 +495,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const { id } = await create();
 			const r = await during(
 				(c) => p.removePatrol(c, id, organiser()),
-				() => inCompetition(comp.id, (c) => p.removePatrol(c, id, link))
+				() => inCompetition(withoutAccount(comp.id), (c) => p.removePatrol(c, id, link))
 			);
 			expect(r).toEqual({ first: 'removed', second: 'already', waited: true });
 			expect((await rowOf(id)).removedVia).toBe('organiser');
@@ -518,7 +519,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 				await update(id, { members: [scout('Alva', true)] });
 				members.push(await memberId(id, 'Bo'));
 			}
-			const restoreAll = (ids: string[]) => inCompetition(comp.id, (c) => p.restoreMembers(c, ids));
+			const restoreAll = (ids: string[]) => inCompetition(withoutAccount(comp.id), (c) => p.restoreMembers(c, ids));
 			const [one, two] = await Promise.all([restoreAll(members), restoreAll(members.toReversed())]);
 			expect([one.map((r) => r.id), two.map((r) => r.id)]).toEqual([members, members.toReversed()]);
 			expect([one, two].map((all) => new Set(all.map((r) => r.result)).size)).toEqual([1, 1]);
@@ -624,7 +625,7 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 			const jobs = [
 				...ids.slice(0, 4).map((id) => restore(id)),
 				...ids.slice(4).map((id) => remove(id)),
-				anonymiseCompetition(comp.id, owner()),
+				anonymiseCompetition(withoutAccount(comp.id), owner()),
 				...ids.map((id) => remove(id)),
 				...ids.map((id) => restore(id))
 			];
@@ -644,11 +645,11 @@ describe.skipIf(!ok)('removing and restoring (database)', async () => {
 				const f = new FormData();
 				const fields = { name: 'Ekorrarna', number: String(numbers.get(id)), trackId, status: 'registered', statusWas: 'registered', leader: '0' };
 				for (const [k, v] of Object.entries({ ...fields, memberFirst: 'Alva', memberLast: 'Påhittad' })) f.set(k, v);
-				return savePatrol(comp.id, id, f, user);
+				return savePatrol(withoutAccount(comp.id), id, f, user);
 			};
 			const importAll = (restore: boolean) =>
 				inCompetition(
-					comp.id,
+					withoutAccount(comp.id),
 					(c) =>
 						p.savePatrols(
 							c,

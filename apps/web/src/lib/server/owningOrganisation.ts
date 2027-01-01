@@ -6,10 +6,10 @@
  * A kår is the person's from the latest login. An organisation outside Scoutnet is theirs as long as they represent it
  * (organisations.ts), which is read each time.
  *
- * Lock order: the competition (inCompetition.ts), the organisation, and then people's accounts. `chooseOwner` holds the
- * organisation's row `for share` until the choice is saved. Whatever stops or renames an organisation, or removes
- * somebody who represents it (organisations.ts), must hold that row with an ordinary update or `for update`: then it is
- * either seen by the choice or waits for it.
+ * Lock order: the competition and the account of whoever asks (inCompetition.ts), the organisation, and then other
+ * people's accounts, in id order and by their rows only. `chooseOwner` holds the organisation's row `for share` until the
+ * choice is saved. Whatever stops or renames an organisation, or removes somebody who represents it (organisations.ts),
+ * must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
  * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
  * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
  *

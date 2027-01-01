@@ -17,8 +17,12 @@ export interface SiteAdminActor {
 	userId: string;
 	reason: KeptReason;
 }
+export interface UserActor {
+	kind: 'user';
+	userId: string;
+}
 export type Actor =
-	| { kind: 'user'; userId: string }
+	| UserActor
 	| SiteAdminActor
 	/** `label`: "cli:<os user>" etc. Stored in details. */
 	| { kind: 'cli'; userId: null; label?: string };

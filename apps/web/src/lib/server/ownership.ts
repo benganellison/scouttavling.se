@@ -1,20 +1,21 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { MEMBER_NO, withoutSpaces } from '#lib/identityNumbers.ts';
 import { db, schema, type Queryable, type Tx } from './db/index.ts';
-import { inCompetition, recordChange } from './inCompetition.ts';
-import { writeAudit, type Actor, type SiteAdminActor } from './audit.ts';
+import { inCompetition, inTime, recordChange } from './inCompetition.ts';
+import { asMember, asSeriesOrganiser, asSeriesSiteAdmin, asSiteAdmin, checkSeriesRight } from './right.ts';
+import { writeAudit, type SiteAdminActor, type UserActor } from './audit.ts';
 
 /**
  * Owners and organisers of a competition (edition) or a series: the ONE write path.
  *
  * Invariant: a competition and a series always keep at least one owner. Every change runs in one
- * transaction that first locks the competition/series row (`FOR UPDATE`), so concurrent changes are
+ * transaction that first locks the competition/series row, so concurrent changes are
  * serialised and the owner count is checked against committed data before commit. The last owner can
  * therefore never leave, be demoted or be removed, also not by two requests at the same time
  * (tested in ownership.db.test.ts). A list of operations is applied atomically, so a site admin can
  * replace the last owner in one step: [set new → owner, remove old].
  *
- * Who may do what (checked inside the lock):
+ * Who may do what (checked inside the lock, with the account held as for every change: right.ts):
  * - owner: everything (add/remove/change owners and organisers, transfer, leave unless last owner)
  * - organiser: add/remove organisers and leave; never touches an owner or grants owner
  * - site admin (from /site-admin, reason required): everything, still ≥ 1 owner
@@ -25,8 +26,8 @@ import { writeAudit, type Actor, type SiteAdminActor } from './audit.ts';
 export type ManagedRole = 'owner' | 'organiser';
 export type Scope = { kind: 'competition'; id: string } | { kind: 'series'; id: string };
 export type MemberOp = { op: 'set'; userId: string; role: ManagedRole } | { op: 'remove'; userId: string; onlyIf?: 'owner' };
-/** `accessRole`: from a site admin's temporary access, when acting inside the admin pages. */
-export type OwnershipActor = Actor & { accessRole?: ManagedRole };
+/** `access`: a site admin's temporary access (site_admin_access), when acting inside the admin pages. */
+export type OwnershipActor = UserActor | (SiteAdminActor & { access?: { id: string; role: ManagedRole } });
 
 export class OwnershipError extends Error {
 	constructor(
@@ -47,18 +48,22 @@ const MANAGED: ManagedRole[] = ['owner', 'organiser'];
  * its owner may be gone.
  */
 async function holdScope(scope: Scope, actor: OwnershipActor, change: (tx: Tx, seriesId: string | null) => Promise<void>): Promise<void> {
+	const access = actor.kind === 'site_admin' ? actor.access : undefined;
+	const forThePlatform = actor.kind === 'site_admin' && !access;
+	const person = { id: actor.userId };
 	if (scope.kind === 'competition')
 		return inCompetition(
-			scope.id,
+			forThePlatform ? asSiteAdmin(scope.id, person) : asMember(scope.id, { userId: actor.userId, roles: MANAGED, accessId: access?.id ?? null }),
 			async (c) => {
 				await change(c.tx, c.comp.seriesId);
 				recordChange(c, 'competition', c.id);
 			},
-			{ lock: 'alone', archived: actor.kind === 'site_admin' && !actor.accessRole ? 'allow' : 'refuse' }
+			{ lock: 'alone', archived: forThePlatform ? 'allow' : 'refuse' }
 		);
 	await db.transaction(async (tx) => {
-		const [series] = await tx.select({ id: schema.series.id }).from(schema.series).where(eq(schema.series.id, scope.id)).for('update');
+		const [series] = await inTime(tx.select({ id: schema.series.id }).from(schema.series).where(eq(schema.series.id, scope.id)).for('no key update'));
 		if (!series) throw new OwnershipError('not_found', 'Serien finns inte.');
+		await inTime(checkSeriesRight(tx, forThePlatform ? asSeriesSiteAdmin(series.id, person) : asSeriesOrganiser(series.id, person)));
 		await ensureSeriesMembers(tx, series.id);
 		await change(tx, series.id);
 	});
@@ -123,7 +128,11 @@ async function writeRole(tx: Tx, scope: Scope, userId: string, role: ManagedRole
 		if (role) await tx.insert(schema.competitionMember).values({ competitionId: scope.id, userId, role });
 	} else {
 		await tx.delete(schema.seriesMember).where(and(eq(schema.seriesMember.seriesId, scope.id), eq(schema.seriesMember.userId, userId)));
-		if (role) await tx.insert(schema.seriesMember).values({ seriesId: scope.id, userId, role });
+		if (role)
+			await tx
+				.insert(schema.seriesMember)
+				.values({ seriesId: scope.id, userId, role })
+				.onConflictDoUpdate({ target: [schema.seriesMember.seriesId, schema.seriesMember.userId], set: { role } });
 	}
 }
 
@@ -139,8 +148,7 @@ export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: Me
 	if (!ops.length) throw new OwnershipError('no_change', 'Inget att ändra.');
 	await holdScope(scope, actor, async (tx, seriesId) => {
 		const before = await currentRoles(tx, scope, true);
-		const power: ManagedRole | 'platform' | null =
-			actor.accessRole ?? (actor.kind === 'user' ? (actor.userId ? (before.get(actor.userId) ?? null) : null) : 'platform');
+		const power: ManagedRole | 'platform' | null = actor.kind === 'user' ? (before.get(actor.userId) ?? null) : (actor.access?.role ?? 'platform');
 		if (!power) throw new OwnershipError('forbidden', 'Du är inte ägare eller arrangör här.');
 
 		const now = new Map(before);
@@ -194,7 +202,7 @@ export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: Me
 
 /** The actor (an owner) hands ownership to `toUserId` and becomes organiser. */
 export async function transferOwnership(scope: Scope, actor: OwnershipActor, toUserId: string) {
-	if (!actor.userId || actor.userId === toUserId) throw new OwnershipError('no_change', 'Välj någon annan än dig själv.');
+	if (actor.userId === toUserId) throw new OwnershipError('no_change', 'Välj någon annan än dig själv.');
 	await changeMembers(
 		scope,
 		actor,

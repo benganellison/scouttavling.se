@@ -1,6 +1,7 @@
 import { and, count, eq, isNotNull, isNull } from 'drizzle-orm';
 import { db, schema, type Queryable } from './db/index.ts';
 import { inCompetition, recordChange } from './inCompetition.ts';
+import type { Right } from './right.ts';
 import { sha256 } from './auth.ts';
 import { writeAudit, type Actor } from './audit.ts';
 import { patrolHoldsContact, personalDataLeftIn, removePersonalData, type PersonalDataLeft } from './personalData.ts';
@@ -52,9 +53,9 @@ export class NotClosed extends Error {
  * data that has come since, such as from a restored backup, is removed and logged like the first time.
  * It holds the competition alone: one run at a time, and nothing else is saved at the same time.
  */
-export async function anonymiseCompetition(competitionId: string, actor: Actor): Promise<{ patrols: number; changed: boolean }> {
+export async function anonymiseCompetition(right: Right, actor: Actor): Promise<{ patrols: number; changed: boolean }> {
 	return inCompetition(
-		competitionId,
+		right,
 		async (c) => {
 			const { tx, comp } = c;
 			if (comp.status !== 'closed') throw new NotClosed();

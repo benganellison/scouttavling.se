@@ -59,7 +59,7 @@ export async function load(event) {
 
 export const actions = {
 	send: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug);
+		const { user, right } = await requireCompetition(event, event.params.slug);
 		const input = formInput(await event.request.formData(), ['audience']);
 		const r = parseForm(MessageSchema, input);
 		const refused = (status: 400 | 409, message: string) =>
@@ -68,7 +68,7 @@ export const actions = {
 		const { title, body, important, audience: to } = r.data;
 		return unlessArchived(
 			() =>
-				inCompetition(comp.id, async (c) => {
+				inCompetition(right, async (c) => {
 					const stations = new Set((await stationsOf(c.id, c.tx)).map((s) => s.id));
 					const audience = to.includes('all') ? ['all'] : to.filter((a) => a === 'startfinish' || stations.has(a));
 					const [m] = await c.tx.insert(schema.message).values({ competitionId: c.id, title, body, important, audience, createdBy: user.id }).returning();

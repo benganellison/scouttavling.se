@@ -3,6 +3,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.ts';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { inCompetition, recordChange, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import type { Right } from '#lib/server/right.ts';
 import { ASSET_KINDS, removeImage, uploadImage } from '#lib/server/assets.ts';
 import { MAX_BYTES } from '#lib/server/imageValidate.ts';
 import { parseHex } from '#lib/brand/colors.ts';
@@ -75,7 +76,7 @@ const archivedIn = (section: string, field: string) => (text: string) => fail(40
  * nothing) when it doesn't allow what was asked. One at a time. `field`: where the form shows why it was refused.
  */
 const saveSection = (
-	competitionId: string,
+	right: Right,
 	section: string,
 	change: (c: HeldCompetition<'edit'>) => Promise<Errors | void>,
 	field = 'form',
@@ -84,7 +85,7 @@ const saveSection = (
 	unlessArchived(
 		() =>
 			inCompetition(
-				competitionId,
+				right,
 				async (c) => {
 					const errors = await change(c);
 					if (errors) return fail(400, { section, errors });
@@ -131,7 +132,7 @@ export async function load(event) {
 
 export const actions = {
 	basics: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const input = formInput(await event.request.formData());
 		const r = parseForm(BasicsSchema, input);
 		const errors: Errors = r.ok ? {} : r.errors;
@@ -140,7 +141,7 @@ export const actions = {
 			const bad = checkField(isoDate(), input.date);
 			if (bad) errors.date = bad;
 		}
-		return saveSection(comp.id, 'basics', async (c) => {
+		return saveSection(right, 'basics', async (c) => {
 			// Checked even when another field is wrong, so every error shows at once.
 			const choice = await ownerFromSettings(c, user.id, sent('owner'), sent('ownerWhenLoaded'));
 			if ('error' in choice) errors.owner = choice.error;
@@ -163,11 +164,11 @@ export const actions = {
 	},
 
 	registration: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const r = parseForm(RegistrationSchema, formInput(await event.request.formData()));
 		if (!r.ok) return fail(400, { section: 'registration', errors: r.errors });
 		const d = r.data;
-		return saveSection(comp.id, 'registration', async (c) => {
+		return saveSection(right, 'registration', async (c) => {
 			await c.tx
 				.update(schema.competition)
 				.set({
@@ -186,10 +187,10 @@ export const actions = {
 	},
 
 	days: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		return saveSection(
-			comp.id,
+			right,
 			'days',
 			async (c) => {
 				const errors: Errors = {};
@@ -233,9 +234,9 @@ export const actions = {
 	},
 
 	addDay: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		return saveSection(
-			comp.id,
+			right,
 			'days',
 			async (c) => {
 				if (!c.comp.multiDay) return { days: 'Tävlingen är på en dag.' };
@@ -256,11 +257,11 @@ export const actions = {
 	},
 
 	removeDay: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const id = String(f.get('id') ?? '');
 		return saveSection(
-			comp.id,
+			right,
 			'days',
 			async (c) => {
 				const days = await daysOf(c);
@@ -285,10 +286,10 @@ export const actions = {
 	},
 
 	tracks: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		return saveSection(
-			comp.id,
+			right,
 			'tracks',
 			async (c) => {
 				const tracks = await tracksOf(c.id, c.tx);
@@ -319,11 +320,11 @@ export const actions = {
 	},
 
 	removeTrack: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const id = String(f.get('id') ?? '');
 		return saveSection(
-			comp.id,
+			right,
 			'tracks',
 			async (c) => {
 				const t = (await tracksOf(c.id, c.tx)).find((t) => t.id === id);
@@ -345,21 +346,21 @@ export const actions = {
 
 	/** Utseende: the event's accent colour ("" = Scouterna base). */
 	appearance: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const text = String(f.get('accentColor') ?? '').trim();
 		const accent = parseHex(text);
 		const fitRaw = String(f.get('coverFit') ?? '');
 		const coverFit = fitRaw === 'contain' || fitRaw === 'cover' ? fitRaw : null;
 		if (text && !accent) return fail(400, { section: 'appearance', errors: { accentColor: 'Skriv en hexkod, t.ex. #003660, eller välj en färg.' } as Errors });
-		return saveSection(comp.id, 'appearance', async (c) => {
+		return saveSection(right, 'appearance', async (c) => {
 			await c.tx.update(schema.competition).set({ accentColor: accent, coverFit }).where(eq(schema.competition.id, c.id));
 		});
 	},
 
 	/** Upload or replace an event logo, organiser logo or cover (PNG/JPEG/WebP ≤ 2 MB, checked by content). */
 	upload: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { user, right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const kind = String(f.get('kind') ?? '') as AssetKind;
 		if (!ASSET_KINDS.includes(kind)) return fail(400, { section: 'appearance', errors: { upload: 'Okänd bildtyp.' } as Errors });
@@ -370,7 +371,7 @@ export const actions = {
 		const image = new Uint8Array(await file.arrayBuffer());
 		return unlessArchived(
 			async () => {
-				const r = await uploadImage({ competitionId: comp.id }, kind, image, user.id);
+				const r = await uploadImage(right, kind, image, user.id);
 				if (!r.ok) return fail(400, { section: 'appearance', errors: { [kind]: r.reason } as Errors });
 				return { section: 'appearance', ok: true, uploaded: kind };
 			},
@@ -379,13 +380,13 @@ export const actions = {
 	},
 
 	removeImage: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT]);
 		const f = await event.request.formData();
 		const kind = String(f.get('kind') ?? '') as AssetKind;
 		if (!ASSET_KINDS.includes(kind)) return fail(400, { section: 'appearance', errors: { upload: 'Okänd bildtyp.' } as Errors });
 		return unlessArchived(
 			async () => {
-				await removeImage({ competitionId: comp.id }, kind);
+				await removeImage(right, kind);
 				return { section: 'appearance', ok: true };
 			},
 			archivedIn('appearance', 'form')
@@ -408,7 +409,7 @@ async function members(event: RequestEvent<{ slug: string }>, kind: MemberAction
 	const { comp, user, access } = await requireCompetition(event, event.params.slug, [...EDIT]);
 	const f = await event.request.formData();
 	const actor: OwnershipActor = access
-		? { kind: 'site_admin', userId: user.id, reason: access.reason, accessRole: 'organiser' }
+		? { kind: 'site_admin', userId: user.id, reason: access.reason, access: { id: access.id, role: 'organiser' } }
 		: { kind: 'user', userId: user.id };
 	const list = await listMembers({ kind: 'competition', id: comp.id });
 	return memberAction(kind, f, { kind: 'competition', id: comp.id }, actor, new Map(list.map((m) => [m.userId, m.name])));

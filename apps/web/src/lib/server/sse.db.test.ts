@@ -1,5 +1,5 @@
 /** Where a live stream starts. All data is invented and removed afterwards. */
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
@@ -14,18 +14,22 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('a live stream (database)', async () => {
 	const { db, schema, closeDb } = await import('./db/index.ts');
 	const { inCompetition, recordChange } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { hub } = await import('./sse.ts');
 	const { GET } = await import('../../routes/api/v1/live/[slug]/results/+server.ts');
 	const slug = `stream-start-${randomBytes(4).toString('hex')}`;
-	const [comp] = await db
-		.insert(schema.competition)
-		.values({ slug, name: 'Testtävling', startDate: '2027-05-15', endDate: '2027-05-15', status: 'live', patrolCodeKey: 'k', publicResults: true })
-		.returning();
-	for (let i = 0; i < 3; i++) await inCompetition(comp.id, async (c) => recordChange(c, 'score'));
 	const LATEST = 3;
 
+	beforeAll(async () => {
+		const [comp] = await db
+			.insert(schema.competition)
+			.values({ slug, name: 'Testtävling', startDate: '2027-05-15', endDate: '2027-05-15', status: 'live', patrolCodeKey: 'k', publicResults: true })
+			.returning();
+		for (let i = 0; i < LATEST; i++) await inCompetition(withoutAccount(comp.id), async (c) => recordChange(c, 'score'));
+	});
+
 	afterAll(async () => {
-		await db.delete(schema.competition).where(eq(schema.competition.id, comp.id));
+		await db.delete(schema.competition).where(eq(schema.competition.slug, slug));
 		await hub.close();
 		await closeDb();
 	});

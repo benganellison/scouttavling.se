@@ -42,14 +42,14 @@ export async function load(event) {
 
 export const actions = {
 	save: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
+		const { right } = await requireCompetition(event, event.params.slug, ['owner', 'organiser']);
 		const form = await event.request.formData();
 		const strategy = String(form.get('strategy')) as Strategy;
 		const seed = Number(form.get('seed'));
 		if (!STRATEGIES.includes(strategy) || !Number.isInteger(seed) || seed < 0 || seed > 2 ** 31) return fail(400, { message: 'Ogiltig fördelning' });
 		const save = () =>
 			inCompetition(
-				comp.id,
+				right,
 				async (c) => {
 					await lockPatrols(c);
 					const { distStations, distPatrols } = await inputs(c.id, c.tx);

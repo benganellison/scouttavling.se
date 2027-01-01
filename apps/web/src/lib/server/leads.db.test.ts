@@ -17,6 +17,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('station leads (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { inCompetition } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { and, eq, gt } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { redeemInvite, inviteInfo } = await import('./field/join.ts');
@@ -79,7 +80,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			.returning();
 		const items = rows.sort((a, b) => a.sort - b.sort).map((r) => r.id);
 		const invite = async (stationId: string | null, lead = false) =>
-			(await inCompetition(comp.id, (c) => rotateInvite(c, stationId, { lead }), { lock: 'edit' })).secret;
+			(await inCompetition(withoutAccount(comp.id), (c) => rotateInvite(c, stationId, { lead }), { lock: 'edit' })).secret;
 		const secrets = { volunteer: await invite(s1.id), lead: await invite(s1.id, true) };
 		return { comp, slug, s1: s1.id, s2: s2.id, items, invite, secrets };
 	}
@@ -304,7 +305,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 
 		it('a former lead, from the next request', async () => {
 			const who = await join(c.slug, c.secrets.lead, 'Lars');
-			await setLead(c.comp.id, who.id, false, organiser());
+			await setLead(withoutAccount(c.comp.id), who.id, false, organiser());
 			await refusesAll(who, 403, 'not_lead');
 		});
 
@@ -432,7 +433,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		const deciding = p.decide(who, pick(erik));
 		await new Promise((r) => setTimeout(r, 200));
 		// Not held up by the waiting decision.
-		expect(await setLead(c.comp.id, who.id, false, organiser())).toEqual({ ok: true, changed: true });
+		expect(await setLead(withoutAccount(c.comp.id), who.id, false, organiser())).toEqual({ ok: true, changed: true });
 		release();
 		await other;
 		expect(await deciding).toMatchObject(refusal(403, 'not_lead'));
@@ -442,9 +443,9 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		for (let n = 0; n < 5; n++) {
 			const q = await newPatrol();
 			await q.differ();
-			await setLead(c.comp.id, who.id, true, organiser());
+			await setLead(withoutAccount(c.comp.id), who.id, true, organiser());
 			const a = await q.decideAct(pick(erik));
-			const [d, removed] = await Promise.all([act(who, a), setLead(c.comp.id, who.id, false, organiser())]);
+			const [d, removed] = await Promise.all([act(who, a), setLead(withoutAccount(c.comp.id), who.id, false, organiser())]);
 			expect(removed).toEqual({ ok: true, changed: true });
 			expect([200, 403]).toContain(d.status);
 			expect(await q.score(1)).toBe(d.answer.ok ? 5 : 8);
@@ -875,14 +876,14 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await pull(who);
 			let cursor = await latestSeq(c.comp.id);
 			expect(await pull(who, cursor)).toBeNull();
-			await setLead(c.comp.id, who.id, true, organiser());
+			await setLead(withoutAccount(c.comp.id), who.id, true, organiser());
 			expect((await pull(who, cursor))!.lead).toBeDefined();
 			expect(await pull(cia, cursor)).toBeNull();
 			const p = await newPatrol();
 			await p.differ();
 			expect(await p.decide(who, pick(anna))).toMatchObject(accepted);
 			cursor = await latestSeq(c.comp.id);
-			await setLead(c.comp.id, who.id, false, organiser());
+			await setLead(withoutAccount(c.comp.id), who.id, false, organiser());
 			const after = (await pull(who, cursor))!;
 			expect(after.lead).toBeUndefined();
 			expect(after.device.revoked).toBe(false);
@@ -891,7 +892,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 		it('does not lose a role given between the request and the pack', async () => {
 			const who = await join(c.slug, c.secrets.volunteer, 'Precis');
 			const before = await ctx(who);
-			await setLead(c.comp.id, who.id, true, organiser());
+			await setLead(withoutAccount(c.comp.id), who.id, true, organiser());
 			expect(await buildSnapshot(before, null)).toMatchObject({ lead: {} });
 		});
 	});
@@ -948,9 +949,9 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await heard(second, at(3));
 			expect((await openDecisions(own.comp.id, at(5))).due).toEqual([]);
 			// A disconnected phone, and one that no longer is a lead, are none.
-			await setLead(own.comp.id, second.id, false, organiser());
+			await setLead(withoutAccount(own.comp.id), second.id, false, organiser());
 			expect((await openDecisions(own.comp.id, at(5))).due).toHaveLength(1);
-			await setLead(own.comp.id, second.id, true, organiser());
+			await setLead(withoutAccount(own.comp.id), second.id, true, organiser());
 			await db.update(schema.device).set({ revokedAt: new Date() }).where(eq(schema.device.id, second.id));
 			expect((await openDecisions(own.comp.id, at(5))).due).toHaveLength(1);
 		});
@@ -995,11 +996,11 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect(await alarm(at(20))).toBeUndefined();
 			const mine = async () => (await buildSnapshot(await ctx(lead), null)) as { lead?: { conflicts: { patrolId: string }[] } };
 			const old = await p.decideAct({ use: 'report', deviceId: a1.id });
-			await inCompetition(own.comp.id, (c) => removePatrol(c, p.id, { via: 'organiser', userId: null }));
+			await inCompetition(withoutAccount(own.comp.id), (c) => removePatrol(c, p.id, { via: 'organiser', userId: null }));
 			expect(await openDecisions(own.comp.id, at(20))).toEqual({ due: [], waiting: 0, nextCheckAt: null });
 			expect((await mine()).lead!.conflicts).toEqual([]);
 			expect(await act(lead, old, { competitionId: own.comp.id })).toMatchObject({ status: 404, answer: { ok: false, code: 'gone' } });
-			await inCompetition(own.comp.id, (c) => restorePatrol(c, p.id), { lock: 'edit' });
+			await inCompetition(withoutAccount(own.comp.id), (c) => restorePatrol(c, p.id), { lock: 'edit' });
 			forgetConflictAcks(own.comp.id);
 			expect(await alarm(at(20))).toMatchObject({ title: '1 öppen poängkonflikt' });
 			expect((await mine()).lead!.conflicts).toMatchObject([{ patrolId: p.id }]);
@@ -1089,9 +1090,9 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 	describe('the role', () => {
 		it('is in the history, by id, only when it changed', async () => {
 			const who = await join(c.slug, c.secrets.volunteer, 'Nils Påhittad');
-			expect(await setLead(c.comp.id, who.id, true, organiser())).toEqual({ ok: true, changed: true });
-			expect(await setLead(c.comp.id, who.id, true, organiser())).toEqual({ ok: true, changed: false });
-			expect(await setLead(c.comp.id, who.id, false, organiser())).toEqual({ ok: true, changed: true });
+			expect(await setLead(withoutAccount(c.comp.id), who.id, true, organiser())).toEqual({ ok: true, changed: true });
+			expect(await setLead(withoutAccount(c.comp.id), who.id, true, organiser())).toEqual({ ok: true, changed: false });
+			expect(await setLead(withoutAccount(c.comp.id), who.id, false, organiser())).toEqual({ ok: true, changed: true });
 			const log = (await listAudit({ competitionId: c.comp.id, action: 'lead.' })).filter((r) => r.details.deviceId === who.id);
 			expect(log.map((r) => [r.action, r.subjectName, r.details])).toEqual([
 				['lead.remove', 'Nils Påhittad', { deviceId: who.id, stationId: c.s1 }],
@@ -1106,12 +1107,12 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			const old = await join(c.slug, await c.invite(c.s2), 'Gammal');
 			await c.invite(c.s2);
 			for (const who of [desk, gone, old]) {
-				expect(await setLead(c.comp.id, who.id, true, organiser())).toMatchObject({ ok: false, status: 400 });
+				expect(await setLead(withoutAccount(c.comp.id), who.id, true, organiser())).toMatchObject({ ok: false, status: 400 });
 				await db.update(schema.device).set({ isLead: true }).where(eq(schema.device.id, who.id));
-				expect(await setLead(c.comp.id, who.id, false, organiser())).toEqual({ ok: true, changed: true });
+				expect(await setLead(withoutAccount(c.comp.id), who.id, false, organiser())).toEqual({ ok: true, changed: true });
 			}
 			const other = await competition('role');
-			expect(await setLead(other.comp.id, lea.id, false, organiser())).toMatchObject({ ok: false, status: 404 });
+			expect(await setLead(withoutAccount(other.comp.id), lea.id, false, organiser())).toMatchObject({ ok: false, status: 404 });
 		});
 	});
 
@@ -1173,7 +1174,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 
 			expect((await planNextEdition(own.comp)).counts).toMatchObject({ invites: 4, leadInvites: 1 });
 			const next = await createNextEdition(
-				own.comp,
+				withoutAccount(own.comp.id),
 				{ name: 'Nästa', slug: `leads-next2-${run}`, dates: ['2100-05-15'], registrationOpensOn: null, registrationClosesOn: null },
 				hqId
 			);

@@ -1,22 +1,32 @@
 /**
  * The one way to change something in a competition. `inCompetition` opens the transaction, locks the
- * competition, checks that its personal data has not been removed, and gives a handle (`HeldCompetition`).
- * Whatever writes takes the handle instead of a transaction, so it can't be called without the lock.
+ * competition, checks that its personal data has not been removed and that the person still may do it (right.ts), and
+ * gives a handle (`HeldCompetition`). Whatever writes takes the handle instead of a transaction, so it can't be called
+ * without the lock.
  *
- *     await inCompetition(comp.id, async (c) => {
+ *     const { right } = await requireCompetition(event, event.params.slug);
+ *     await inCompetition(right, async (c) => {
  *         await c.tx.update(…);
  *         recordChange(c, 'station', id);
  *     }, { lock: 'edit' });
  *
- * Lock order: the competition, the organisation that is chosen as its owner and then the accounts of those who choose
+ * Lock order: the competition, the account of whoever asks (its turn, not its row), and for a site admin their role
+ * and temporary access (right.ts), the organisation that is chosen as its owner and then the accounts of those who choose
  * (owningOrganisation.ts), its patrols in id order (`lockPatrols`), their members and other rows, and last the change
- * counter, which the entry takes itself when it writes what `recordChange` noted. A function that is called with a
- * handle passes it on, and never opens a second entry: that would wait for the first one.
+ * counter, which the entry takes itself when it writes what `recordChange` noted. For what a series' editions share:
+ * the editions in id order, the series, and then the account.
+ *
+ * Nobody waits for their turn with an account after taking anything that is further on in this order. A suspension
+ * (`setUserSuspended`) waits for two turns, in id order, before it takes a row, and nothing else holds an account's row
+ * `for update`. A function that is called with a handle passes it on, and never opens a second entry: that would wait
+ * for the first one.
  */
 import { error, isHttpError } from '@sveltejs/kit';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Change, ChangeKind } from './changes.ts';
 import { db, schema, type CompRow, type Tx } from './db/index.ts';
+import { GAVE_UP_WAITING } from './locks.ts';
+import { ACCOUNT_SUSPENDED, checkRight, checkSeriesRight, holdAccount, type Right, type SeriesRight } from './right.ts';
 
 /** Why nothing can be changed after "Ta bort personuppgifter". */
 export const ARCHIVED = 'Tävlingen är arkiverad och kan inte ändras. Personuppgifterna är borttagna, så inget sparades.';
@@ -122,33 +132,43 @@ async function transaction<T>(fn: (tx: Tx, held: Held<Lock>[]) => Promise<T>): P
 /** The competitions of each transaction that is running. */
 const opened = new WeakMap<Tx, Held<Lock>[]>();
 
-/** Runs something that waits for a lock, here or in a writer. Answers 503 (`BUSY`) when PostgreSQL gives up waiting for it. */
+/**
+ * Runs something that waits for a lock, here or in a writer. Answers 503 (`BUSY`), with PostgreSQL's error as its `cause`,
+ * when PostgreSQL gives up waiting for it.
+ */
 export async function inTime<T>(locking: PromiseLike<T>): Promise<T> {
 	try {
 		return await locking;
 	} catch (e) {
-		const { code } = ((e as Error).cause ?? {}) as { code?: string };
-		// lock_timeout and statement_timeout
-		if (code === '55P03' || code === '57014') error(503, BUSY);
-		throw e;
+		const cause = (e as Error).cause as { code?: string } | undefined;
+		if (!cause?.code || !GAVE_UP_WAITING.includes(cause.code)) throw e;
+		throw busy(cause);
+	}
+}
+function busy(cause: unknown): unknown {
+	try {
+		error(503, BUSY);
+	} catch (answer) {
+		return Object.assign(answer as object, { cause });
 	}
 }
 
 /**
  * Changes something in the competition: see the top of this file. Answers 409 (`ARCHIVED`) when its personal data has
  * been removed, unless `archived` is 'allow', which is for the few changes that are meant for an archived competition.
- * Answers 503 (`BUSY`) when others hold the competition for too long.
+ * Then answers what `checkRight` does, and 503 (`BUSY`) when others hold the competition or the account for too long.
  */
 export async function inCompetition<T, L extends Lock = 'share'>(
-	competitionId: string,
+	right: Right,
 	fn: (c: HeldCompetition<NoInfer<L>>) => Promise<T>,
 	{ lock, archived = 'refuse' }: { lock?: L; archived?: 'refuse' | 'allow' } = {}
 ): Promise<T> {
 	return transaction(async (tx, held) => {
 		const as: Lock = lock ?? 'share';
-		const [comp] = await inTime(tx.select().from(schema.competition).where(eq(schema.competition.id, competitionId)).for(STRENGTH[as]));
+		const [comp] = await inTime(tx.select().from(schema.competition).where(eq(schema.competition.id, right.competitionId)).for(STRENGTH[as]));
 		if (!comp) error(404, 'Tävlingen finns inte');
 		if (comp.anonymisedAt && archived === 'refuse') error(409, ARCHIVED);
+		await inTime(checkRight(tx, right, comp));
 		const c = new Held(tx, comp, as as AtLeast<L>);
 		held.push(c);
 		return fn(c);
@@ -156,21 +176,36 @@ export async function inCompetition<T, L extends Lock = 'share'>(
 }
 
 /**
- * Changes something that all editions of a series share, such as its look. Archived editions are included. Two at
- * once don't deadlock: `editions` are locked in id order, and their changes are saved in that order.
+ * Changes something that all editions of a series share, such as its look, one at a time for the series. Archived
+ * editions are included. Two at once don't deadlock: `editions` are locked in id order, and their changes are saved in
+ * that order. Answers what `checkSeriesRight` does, and 503 (`BUSY`).
  */
-export async function inEditions<T>(seriesId: string, fn: (tx: Tx, editions: HeldCompetition[]) => Promise<T>): Promise<T> {
+export async function inEditions<T, L extends Exclude<Lock, 'alone'> = 'share'>(
+	right: SeriesRight,
+	fn: (tx: Tx, editions: HeldCompetition<NoInfer<L>>[]) => Promise<T>,
+	{ lock }: { lock?: L } = {}
+): Promise<T> {
 	return transaction(async (tx, held) => {
-		const c = schema.competition;
-		const rows = await inTime(tx.select().from(c).where(eq(c.seriesId, seriesId)).orderBy(asc(c.id)).for(STRENGTH.share));
-		held.push(...rows.map((comp) => new Held(tx, comp, 'share')));
-		return fn(tx, [...held]);
+		const as: Lock = lock ?? 'share';
+		const { competition: c, series: s } = schema;
+		const rows = await inTime(tx.select().from(c).where(eq(c.seriesId, right.seriesId)).orderBy(asc(c.id)).for(STRENGTH[as]));
+		await inTime(tx.select({ id: s.id }).from(s).where(eq(s.id, right.seriesId)).for('no key update'));
+		await inTime(checkSeriesRight(tx, right));
+		const editions = rows.map((comp) => new Held(tx, comp, as as AtLeast<L>));
+		held.push(...editions);
+		return fn(tx, editions);
 	});
 }
 
-/** Creates a competition with `create`, which returns its id, and gives `fn` the handle for the rest of its setup. */
-export async function inNewCompetition<T>(create: (tx: Tx) => Promise<string>, fn: (c: HeldCompetition<'alone'>) => Promise<T>): Promise<T> {
-	return transaction(async (tx, held) => fn(await made(tx, held, await create(tx))));
+/**
+ * Creates a competition for the person with `create`, which returns its id, and gives `fn` the handle for the rest of
+ * its setup. Answers 403 when their account is suspended, and 503 (`BUSY`).
+ */
+export async function inNewCompetition<T>(userId: string, create: (tx: Tx) => Promise<string>, fn: (c: HeldCompetition<'alone'>) => Promise<T>): Promise<T> {
+	return transaction(async (tx, held) => {
+		if (!(await inTime(holdAccount(tx, userId)))) error(403, ACCOUNT_SUSPENDED);
+		return fn(await made(tx, held, await create(tx)));
+	});
 }
 
 /** The handle for a competition that was created with `c.tx`, such as the next edition of `c`. */
@@ -191,16 +226,18 @@ async function made(tx: Tx, held: Held<Lock>[], id: string): Promise<Held<'alone
 	return handle;
 }
 
-/** Locks patrols, removed ones too, in id order, and reads them: those of `ids` that the competition has, or all of them. */
+/** Locks patrols, removed ones too, in id order, and reads them: those of `ids` that the competition has, or all of them. Answers 503 (`BUSY`). */
 export async function lockPatrols(c: HeldCompetition, ids?: readonly string[]): Promise<(typeof schema.patrolWithRemoved.$inferSelect)[]> {
 	if (ids && !ids.length) return [];
 	const p = schema.patrolWithRemoved;
-	return c.tx
-		.select()
-		.from(p)
-		.where(and(eq(p.competitionId, c.id), ids && inArray(p.id, [...ids])))
-		.orderBy(asc(p.id))
-		.for('update');
+	return inTime(
+		c.tx
+			.select()
+			.from(p)
+			.where(and(eq(p.competitionId, c.id), ids && inArray(p.id, [...ids])))
+			.orderBy(asc(p.id))
+			.for('update')
+	);
 }
 
 /**

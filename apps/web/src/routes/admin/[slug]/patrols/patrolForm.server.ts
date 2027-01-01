@@ -6,6 +6,7 @@ import { TRACK_GONE, isLeaderRow } from '#lib/registration/rules.ts';
 import { schema, type Tx } from '#lib/server/db/index.ts';
 import { inCompetition, lockPatrols, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
 import { PatrolNumberTaken, TrackGone, byOrganiser, createPatrol, updatePatrol } from '#lib/server/patrols.ts';
+import type { Right } from '#lib/server/right.ts';
 import { patrolMissing } from './removal.server.ts';
 
 /** Server side of the add/edit patrol form. No birth data is ever accepted. */
@@ -68,7 +69,7 @@ async function memberIds(tx: Tx, patrolId: string): Promise<string[]> {
 }
 
 /** Validates and saves; returns a `fail` on errors, or the patrol number and the ids of members that this save removed (`gone`). */
-export async function savePatrol(competitionId: string, patrolId: string | null, form: FormData, userId: string | null = null) {
+export async function savePatrol(right: Right, patrolId: string | null, form: FormData, userId: string | null = null) {
 	const values = readPatrolForm(form);
 	const statusWas = String(form.get('statusWas') ?? '');
 	const parsed = v.safeParse(PatrolFormSchema, values);
@@ -90,7 +91,7 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 	/** The ids of the members it removed, or null when there is no such patrol. */
 	const save = async (): Promise<string[] | null> => {
 		if (!patrolId) {
-			await inCompetition(competitionId, (c) => createPatrol(c, { ...patrol, status }, by), { lock: 'edit' });
+			await inCompetition(right, (c) => createPatrol(c, { ...patrol, status }, by), { lock: 'edit' });
 			return [];
 		}
 		const update = async (c: HeldCompetition<'edit'>) => {
@@ -105,13 +106,13 @@ export async function savePatrol(competitionId: string, patrolId: string | null,
 			return before.filter((id) => !after.includes(id));
 		};
 		// `edit`, since it can change the number: those who do take turns.
-		return inCompetition(competitionId, update, { lock: 'edit' });
+		return inCompetition(right, update, { lock: 'edit' });
 	};
 	let gone: string[];
 	try {
 		const saved = await unlessArchived(save, (text) => refused({ form: text }, 409));
 		if (saved && 'error' in saved) return saved;
-		gone = saved ?? (await patrolMissing(competitionId, { id: patrolId! }));
+		gone = saved ?? (await patrolMissing(right.competitionId, { id: patrolId! }));
 	} catch (e) {
 		if (e instanceof TrackGone) return refused({ trackId: TRACK_GONE });
 		if (!(e instanceof PatrolNumberTaken)) throw e;

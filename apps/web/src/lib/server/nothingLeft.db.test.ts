@@ -19,6 +19,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { inCompetition } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const p = await import('./patrols.ts');
 	const { registerPatrol, updateRegistration } = await import('./registration.ts');
 	const { listConflicts } = await import('./reports.ts');
@@ -154,7 +155,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	async function removedPatrol() {
 		const made = await register(MARK);
 		const { id } = made;
-		await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { contactMemberNo: MARK, paid: true }, organiser()));
+		await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { contactMemberNo: MARK, paid: true }, organiser()));
 		await score(volunteer, id, 12);
 		await score(other, id, 15);
 		await send(volunteer, 'SetNote', { patrolId: id, itemId, note: `${MARK} mår bättre` });
@@ -174,8 +175,8 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		});
 		// One that was refused: the station isn't theirs.
 		expect(await send(volunteer, 'SetScore', { patrolId: id, itemId: otherItem, value: 3, style: null, note: MARK })).toMatchObject({ result: 'rejected' });
-		await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { members: registration(MARK).members.slice(0, 1) }, organiser()));
-		expect(await inCompetition(comp.id, (c) => p.removePatrol(c, id, organiser()))).toBe('removed');
+		await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { members: registration(MARK).members.slice(0, 1) }, organiser()));
+		expect(await inCompetition(withoutAccount(comp.id), (c) => p.removePatrol(c, id, organiser()))).toBe('removed');
 		return made;
 	}
 	/** The organiser's form as the browser sends it, with a leader and a contact who have the mark. */
@@ -192,7 +193,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	async function during<A, B>(first: (c: HeldCompetition<'edit'>) => Promise<A>, second: () => Promise<B>): Promise<{ first: A; second: B }> {
 		let running!: Promise<B>;
 		const a = await inCompetition(
-			comp.id,
+			withoutAccount(comp.id),
 			async (c) => {
 				const r = await first(c);
 				running = second();
@@ -228,7 +229,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	describe('Radera permanent', () => {
 		it('of a patrol leaves its name in no table, and its id only in the audit log and the change log', async () => {
 			const { id } = await removedPatrol();
-			expect(await inCompetition(comp.id, (c) => p.deletePatrolForever(c, id, actor()), { lock: 'edit' })).toBe('deleted');
+			expect(await inCompetition(withoutAccount(comp.id), (c) => p.deletePatrolForever(c, id, actor()), { lock: 'edit' })).toBe('deleted');
 			expect(await stored()).toEqual([]);
 			expect(await stored(id)).toEqual(['audit_log.details', 'change_log.entity_id']);
 		});
@@ -247,11 +248,11 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 
 		it('of a member leaves their name in no table', async () => {
 			const { id } = await register('Kvar');
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { members: registration('Kvar', ['Alva', MARK]).members }, organiser()));
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { members: registration('Kvar', ['Alva']).members }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { members: registration('Kvar', ['Alva', MARK]).members }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { members: registration('Kvar', ['Alva']).members }, organiser()));
 			const [gone] = (await p.removedIn(comp.id)).members.filter((m) => m.firstName === MARK);
 			expect(await stored()).toEqual(['member.first_name']);
-			expect(await inCompetition(comp.id, (c) => p.deleteMemberForever(c, gone.id, actor()))).toBe('deleted');
+			expect(await inCompetition(withoutAccount(comp.id), (c) => p.deleteMemberForever(c, gone.id, actor()))).toBe('deleted');
 			expect(await stored()).toEqual([]);
 			expect(await stored(gone.id)).toEqual(['audit_log.details']);
 		});
@@ -266,16 +267,16 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 			});
 			if (!made.ok) throw new Error(made.reason);
 			const [{ id }] = await db.select().from(schema.patrol).where(eq(schema.patrol.competitionId, comp.id));
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { contactMemberNo: MARK }, organiser()));
-			await inCompetition(comp.id, (c) => p.removePatrol(c, id, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { contactMemberNo: MARK }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.removePatrol(c, id, organiser()));
 			const leader = (await p.removedIn(comp.id)).patrols[0].members.find((m) => m.isLeader)!;
-			expect(await inCompetition(comp.id, (c) => p.deleteMemberForever(c, leader.id, actor()))).toBe('deleted');
+			expect(await inCompetition(withoutAccount(comp.id), (c) => p.deleteMemberForever(c, leader.id, actor()))).toBe('deleted');
 			expect(await stored()).toEqual([]);
 			expect((await p.removedIn(comp.id)).patrols[0].members.map((m) => m.firstName)).toEqual(['Bo']);
 		});
 
 		describe('of a patrol leader who was the contact, whatever happened before', () => {
-			const edit = <T>(fn: (c: HeldCompetition<'edit'>) => Promise<T>) => inCompetition(comp.id, fn, { lock: 'edit' });
+			const edit = <T>(fn: (c: HeldCompetition<'edit'>) => Promise<T>) => inCompetition(withoutAccount(comp.id), fn, { lock: 'edit' });
 			const scout = (firstName: string, isLeader?: boolean) => ({ firstName, lastName: 'Påhittad', isLeader });
 			const importing = () => ({ via: 'import' as const, userId: helper });
 			/** The leader is the contact, by name or as "Samma som patrulledare". Everything about them has the mark. */
@@ -352,12 +353,12 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		it('of a member is not undone by a form or manage page that was open before', async () => {
 			const { id } = await register('Kvar');
 			const members = registration('Kvar', ['Alva', MARK]).members;
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { members }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { members }, organiser()));
 			const open = await db.select().from(schema.member).where(eq(schema.member.patrolId, id));
 			const page = open.map(({ id, firstName, lastName, isLeader }) => ({ id, firstName, lastName, isLeader }));
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { members: members.slice(0, 1) }, organiser()));
-			await inCompetition(comp.id, (c) => p.deleteMemberForever(c, page.find((m) => m.firstName === MARK)!.id, actor()));
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, id, { members: page }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { members: members.slice(0, 1) }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.deleteMemberForever(c, page.find((m) => m.firstName === MARK)!.id, actor()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, { members: page }, organiser()));
 			expect(await updateRegistration(comp.id, id, { ...managed('Kvar'), members: page })).toMatchObject({ ok: true });
 			expect(await stored()).toEqual([]);
 			expect((await db.select().from(schema.member).where(eq(schema.member.patrolId, id))).map((m) => [m.firstName, m.isLeader])).toEqual([['Alva', true]]);
@@ -365,7 +366,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	});
 
 	describe('Ta bort personuppgifter', () => {
-		const anonymise = () => anonymiseCompetition(comp.id, actor());
+		const anonymise = () => anonymiseCompetition(withoutAccount(comp.id), actor());
 
 		it('leaves nothing of a removed patrol but its number and that its links are archived, and the same results', async () => {
 			const left = await register('Kvar');
@@ -396,7 +397,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 			for (const t of [schema.device, schema.invite]) await db.delete(t).where(eq(t.competitionId, comp.id));
 			await db.update(schema.competition).set({ endDate: '2026-05-15', startDate: '2026-05-15' }).where(eq(schema.competition.id, comp.id));
 			const overdue = async () => (await personalDataOverdue()).find((r) => r.slug === comp.slug);
-			const { id } = await inCompetition(comp.id, (c) => p.createPatrol(c, { name: MARK }, organiser()), { lock: 'edit' });
+			const { id } = await inCompetition(withoutAccount(comp.id), (c) => p.createPatrol(c, { name: MARK }, organiser()), { lock: 'edit' });
 			expect([await personalDataLeft(comp.id), await overdue()]).toEqual([{ patrols: 0, other: false }, undefined]);
 			await db.execute(sql`update patrol set removed_at = now() where id = ${id}`);
 			expect([await personalDataLeft(comp.id), await overdue()]).toMatchObject([{ patrols: 1, other: false }, { patrols: 1 }]);
@@ -427,16 +428,16 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 
 		/** What can come from a page or a phone that was there before: each must save nothing about a person. */
 		const late = (r: { id: string; left: string; member: string }) => {
-			const edit = <T>(fn: (c: HeldCompetition<'edit'>) => Promise<T>) => inCompetition(comp.id, fn, { lock: 'edit' });
+			const edit = <T>(fn: (c: HeldCompetition<'edit'>) => Promise<T>) => inCompetition(withoutAccount(comp.id), fn, { lock: 'edit' });
 			const values = { members: registration(MARK).members, contactName: MARK, contactPhone: MARK };
 			const importing = { via: 'import' as const, userId: helper };
 			return {
 				'restoring the patrol': () => edit((c) => p.restorePatrol(c, r.id)),
 				'restoring a member': () => edit((c) => p.restoreMember(c, r.member)),
 				'removing a patrol': () => edit((c) => p.removePatrol(c, r.left, organiser())),
-				'the form of a patrol': () => savePatrol(comp.id, r.left, patrolForm(101), helper),
-				'the form of the removed patrol': () => savePatrol(comp.id, r.id, patrolForm(102), helper),
-				'the form of a new patrol': () => savePatrol(comp.id, null, patrolForm(103), helper),
+				'the form of a patrol': () => savePatrol(withoutAccount(comp.id), r.left, patrolForm(101), helper),
+				'the form of the removed patrol': () => savePatrol(withoutAccount(comp.id), r.id, patrolForm(102), helper),
+				'the form of a new patrol': () => savePatrol(withoutAccount(comp.id), null, patrolForm(103), helper),
 				'a registration': () => registerPatrol(comp.id, registration(MARK)),
 				'the manage page': () => updateRegistration(comp.id, r.left, managed(MARK)),
 				'an import that updates': () => edit((c) => p.savePatrols(c, [{ id: r.left, values }], importing)),
@@ -450,8 +451,8 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		async function setup() {
 			const left = (await register('Kvar')).id;
 			const { id } = await removedPatrol();
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, left, { members: registration('Kvar', ['Alva', MARK]).members }, organiser()));
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, left, { members: registration('Kvar', ['Alva']).members }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, left, { members: registration('Kvar', ['Alva', MARK]).members }, organiser()));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, left, { members: registration('Kvar', ['Alva']).members }, organiser()));
 			const member = (await p.removedIn(comp.id)).members.find((m) => m.firstName === MARK)!.id;
 			await close();
 			return { id, left, member };
@@ -494,8 +495,12 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		it('and a form saved at the same time: both go through, whichever comes first', async () => {
 			const { left } = await setup();
 			// The form holds what it holds before it writes, and the removal comes in between.
-			const saves = Array.from({ length: 6 }, () => savePatrol(comp.id, left, patrolForm(101), helper));
-			const done = await Promise.allSettled([...saves, anonymise(), ...Array.from({ length: 6 }, () => savePatrol(comp.id, left, patrolForm(101), helper))]);
+			const saves = Array.from({ length: 6 }, () => savePatrol(withoutAccount(comp.id), left, patrolForm(101), helper));
+			const done = await Promise.allSettled([
+				...saves,
+				anonymise(),
+				...Array.from({ length: 6 }, () => savePatrol(withoutAccount(comp.id), left, patrolForm(101), helper))
+			]);
 			// A form that comes after it is told that the competition is archived.
 			const failed = done.flatMap((r) => (r.status === 'rejected' && (r.reason as { status?: number }).status !== 409 ? [r.reason] : []));
 			expect(failed).toEqual([]);

@@ -35,7 +35,7 @@ export async function load(event) {
 
 export const actions = {
 	default: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug, [...REMOVERS]);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug, [...REMOVERS]);
 		const notClosed = () => fail(409, { error: 'Avsluta tävlingen först.' });
 		if (comp.status !== 'closed') return notClosed();
 		const typed = String((await event.request.formData()).get('confirm') ?? '').trim();
@@ -43,7 +43,7 @@ export const actions = {
 			return fail(400, { error: `Skriv tävlingens namn exakt: ${comp.name}`, typed });
 		}
 		try {
-			await anonymiseCompetition(comp.id, { kind: 'user', userId: user.id });
+			await anonymiseCompetition(right, { kind: 'user', userId: user.id });
 		} catch (e) {
 			if (e instanceof NotClosed) return notClosed();
 			throw e;

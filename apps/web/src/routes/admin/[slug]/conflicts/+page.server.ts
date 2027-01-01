@@ -3,6 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { requireCompetition } from '#lib/server/auth.ts';
 import { db, schema } from '#lib/server/db/index.ts';
 import { inCompetition, unlessArchived, type HeldCompetition } from '#lib/server/inCompetition.ts';
+import type { Right } from '#lib/server/right.ts';
 import { decideConflict, decideParked, listConflicts, listParked, type Choice, type DecideResult } from '#lib/server/reports.ts';
 import { loadStations } from '#lib/server/queries.ts';
 import { formatTime } from '#lib/time.ts';
@@ -56,16 +57,16 @@ export async function load(event) {
 type Event = RequestEvent<{ slug: string }>;
 
 async function read(event: Event) {
-	const { comp, user } = await requireCompetition(event, event.params.slug);
+	const { user, right } = await requireCompetition(event, event.params.slug);
 	const form = await event.request.formData();
 	const get = (k: string) => String(form.get(k) ?? '');
-	return { compId: comp.id, userId: user.id, id: get('id'), seen: get('seen'), get };
+	return { right, userId: user.id, id: get('id'), seen: get('seen'), get };
 }
 /** Saves the decision in the competition, and answers what the page shows. */
-const save = (compId: string, decision: (c: HeldCompetition) => Promise<DecideResult>) =>
+const save = (right: Right, decision: (c: HeldCompetition) => Promise<DecideResult>) =>
 	unlessArchived(
 		async () => {
-			const r = await inCompetition(compId, decision);
+			const r = await inCompetition(right, decision);
 			return r.ok ? { message: r.message } : fail(r.status, { message: r.message });
 		},
 		(message) => fail(409, { message })
@@ -74,13 +75,13 @@ const save = (compId: string, decision: (c: HeldCompetition) => Promise<DecideRe
 async function decide(event: Event, choiceOf: (get: (k: string) => string) => Choice) {
 	const f = await read(event);
 	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig konflikt' });
-	return save(f.compId, (c) => decideConflict(c, f.id, choiceOf(f.get), f.seen, { kind: 'hq', userId: f.userId }));
+	return save(f.right, (c) => decideConflict(c, f.id, choiceOf(f.get), f.seen, { kind: 'hq', userId: f.userId }));
 }
 
 async function park(event: Event, choice: 'use' | 'discard') {
 	const f = await read(event);
 	if (!UUID.test(f.id)) return fail(400, { message: 'Ogiltig rapport' });
-	return save(f.compId, (c) => decideParked(c, f.id, choice, f.seen, f.userId));
+	return save(f.right, (c) => decideParked(c, f.id, choice, f.seen, f.userId));
 }
 
 export const actions = {

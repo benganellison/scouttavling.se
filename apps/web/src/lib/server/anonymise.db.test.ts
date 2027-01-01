@@ -16,6 +16,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 
 describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { anonymiseCompetition, personalDataLeft, archivedLinkTarget } = await import('./anonymise.ts');
 	const { personalDataExport } = await import('./personalDataExport.ts');
 	const { personalDataOverdue } = await import('./siteAdmin.ts');
@@ -290,7 +291,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		const before = computeResults(await loadResultsInput(comp));
 		expect(before.flatMap((t) => t.rows).some((r) => r.tied)).toBe(true);
 
-		await anonymiseCompetition(comp.id, { kind: 'user', userId: owner.id });
+		await anonymiseCompetition(withoutAccount(comp.id), { kind: 'user', userId: owner.id });
 
 		const after = computeResults(await loadResultsInput(comp));
 		expect(after).toEqual(before);
@@ -370,7 +371,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 
 	it('refuses an edition that is not closed', async () => {
 		await db.update(schema.competition).set({ status: 'live' }).where(eq(schema.competition.id, compId));
-		await expect(anonymiseCompetition(compId, { kind: 'user', userId: userIds[0] })).rejects.toThrow(/avslutad/);
+		await expect(anonymiseCompetition(withoutAccount(compId), { kind: 'user', userId: userIds[0] })).rejects.toThrow(/avslutad/);
 	});
 
 	// ---------- one item at a time ----------
@@ -615,7 +616,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		// Nothing that opens a link or signs a command.
 		expect(JSON.stringify(file)).not.toMatch(new RegExp(`(key|hash|enc|jwk|prev|sha)-${b.mark}`));
 
-		await anonymiseCompetition(b.comp.id, b.actor);
+		await anonymiseCompetition(withoutAccount(b.comp.id), b.actor);
 		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
 		expect(await overdue(b.comp.slug)).toBeUndefined();
 	});
@@ -634,7 +635,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 			.set({ manageTokenHash: sha(token), removedAt: new Date(), removedBy: b.helper.id, removedVia: 'organiser' })
 			.where(eq(schema.patrolWithRemoved.id, b.patrol.id));
 
-		await anonymiseCompetition(b.comp.id, b.actor);
+		await anonymiseCompetition(withoutAccount(b.comp.id), b.actor);
 		expect(await db.select().from(schema.memberWithRemoved).where(eq(schema.memberWithRemoved.patrolId, b.patrol.id))).toEqual([]);
 		expect(await archivedLinkTarget(token)).toBe(`/arkiverad/${b.comp.slug}`);
 		const about = [
@@ -655,25 +656,25 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	it('can be run again: nothing happens when nothing is left, and new data is removed and logged', async () => {
 		const b = await bare();
 		await device(b);
-		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: true });
+		expect(await anonymiseCompetition(withoutAccount(b.comp.id), b.actor)).toEqual({ patrols: 1, changed: true });
 		const row = async () => (await db.select().from(schema.competition).where(eq(schema.competition.id, b.comp.id)))[0];
 		const feed = () => db.select().from(schema.changeLog).where(eq(schema.changeLog.competitionId, b.comp.id));
 		const [first, fed] = [await row(), await feed()];
 
-		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: false });
+		expect(await anonymiseCompetition(withoutAccount(b.comp.id), b.actor)).toEqual({ patrols: 1, changed: false });
 		expect(await row()).toEqual(first);
 		expect(await feed()).toEqual(fed);
 		expect(await logged(b.comp.id)).toHaveLength(1);
 
 		await db.insert(schema.message).values({ competitionId: b.comp.id, title: 'Hej', body: 'Från en säkerhetskopia' });
-		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: true });
+		expect(await anonymiseCompetition(withoutAccount(b.comp.id), b.actor)).toEqual({ patrols: 1, changed: true });
 		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
 		expect(await logged(b.comp.id)).toHaveLength(2);
 	});
 
 	it('marks a competition as done, and logs it, also when there was nothing to remove', async () => {
 		const b = await bare();
-		expect(await anonymiseCompetition(b.comp.id, b.actor)).toEqual({ patrols: 1, changed: true });
+		expect(await anonymiseCompetition(withoutAccount(b.comp.id), b.actor)).toEqual({ patrols: 1, changed: true });
 		expect((await db.select().from(schema.competition).where(eq(schema.competition.id, b.comp.id)))[0].anonymisedAt).toBeInstanceOf(Date);
 		expect(await logged(b.comp.id)).toHaveLength(1);
 	});

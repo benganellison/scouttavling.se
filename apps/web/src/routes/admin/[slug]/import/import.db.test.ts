@@ -17,6 +17,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('import (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
 	const { inCompetition } = await import('#lib/server/inCompetition.ts');
+	const { withoutAccount } = await import('#lib/server/right.ts');
 	const { asc, eq, inArray, isNotNull, sql } = await import('drizzle-orm');
 	const { randomBytes } = await import('node:crypto');
 	const { loadPatrols } = await import('#lib/server/prep.ts');
@@ -308,7 +309,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 	describe('a row that matches a removed patrol', () => {
 		const by = () => ({ via: 'organiser' as const, userId });
 		const idOf = async (name: string) => (await patrols()).find((p) => p.name === name)!.id;
-		const remove = (id: string) => inCompetition(comp.id, (c) => removePatrol(c, id, by()));
+		const remove = (id: string) => inCompetition(withoutAccount(comp.id), (c) => removePatrol(c, id, by()));
 		/** Everything the import could have touched. */
 		const everything = async () => ({
 			patrols: await db
@@ -402,11 +403,11 @@ describe.skipIf(!ok)('import (database)', async () => {
 			await remove(ekorrarna);
 			await stops(known);
 			const [restore, skip] = [await review(read(csv), 'restore'), await review(read(csv), 'skip')];
-			await inCompetition(comp.id, (c) => restorePatrol(c, ekorrarna), { lock: 'edit' });
+			await inCompetition(withoutAccount(comp.id), (c) => restorePatrol(c, ekorrarna), { lock: 'edit' });
 			await stops(restore);
 			await stops(skip);
 			await remove(ekorrarna);
-			await inCompetition(comp.id, (c) => deletePatrolForever(c, ekorrarna, { kind: 'user', userId }), { lock: 'edit' });
+			await inCompetition(withoutAccount(comp.id), (c) => deletePatrolForever(c, ekorrarna, { kind: 'user', userId }), { lock: 'edit' });
 			await stops(restore);
 			await stops(skip);
 		});
@@ -415,7 +416,7 @@ describe.skipIf(!ok)('import (database)', async () => {
 			const rows = await review(read(changedFile));
 			const before = await everything();
 			let sent!: ReturnType<typeof send>;
-			await inCompetition(comp.id, async (c) => {
+			await inCompetition(withoutAccount(comp.id), async (c) => {
 				await removePatrol(c, ekorrarna, by());
 				const [{ pid }] = await c.tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
 				// Doesn't see the uncommitted removal when it matches, and then waits for the patrol.

@@ -17,6 +17,7 @@
 import postgres from 'postgres';
 import { userInfo } from 'node:os';
 import { MEMBER_NO, numberInText, withoutInvisible } from '../src/lib/identityNumbers.ts';
+import { GAVE_UP_WAITING, accountLockKey } from '../src/lib/server/locks.ts';
 
 const USAGE = `Usage:
   site-admin grant <memberNo> --reason "<why, at least 10 characters>"
@@ -69,7 +70,7 @@ if (cmd !== 'list') {
 const url = process.env.DATABASE_URL;
 if (!url) fail('DATABASE_URL is not set.');
 
-const sql = postgres(url, { max: 1, onnotice: () => {} });
+const sql = postgres(url, { max: 1, onnotice: () => {}, connection: { lock_timeout: 5000, statement_timeout: 30000 } });
 try {
 	if (cmd === 'list') {
 		const rows = await sql`
@@ -95,6 +96,7 @@ try {
 					return;
 				}
 			} else {
+				await tx`select pg_advisory_xact_lock(${accountLockKey(u.id)}::bigint)`;
 				const del = await tx`delete from site_admin where user_id = ${u.id} returning user_id`;
 				if (!del.length) {
 					console.log(`${u.name} (${memberNo}) is not a site admin. Nothing changed.`);
@@ -109,6 +111,10 @@ try {
 			console.log(cmd === 'grant' ? `${u.name} (${memberNo}) is now a site admin (${by}).` : `${u.name} (${memberNo}) is no longer a site admin (${by}).`);
 		});
 	}
+} catch (e) {
+	if (!GAVE_UP_WAITING.includes((e as { code?: string }).code ?? '')) throw e;
+	console.error('Nothing was changed: others are saving at the same time. Try again in a moment.');
+	process.exitCode = 1;
 } finally {
 	await sql.end();
 }

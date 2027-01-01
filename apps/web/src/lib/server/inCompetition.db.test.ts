@@ -15,6 +15,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 }, async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const entry = await import('./inCompetition.ts');
+	const { asMember, asSeriesOrganiser, waitForAccount, withoutAccount } = await import('./right.ts');
 	const { ARCHIVED, BUSY, inCompetition, inEditions, inNewCompetition, lockPatrols, newCompetition, recordChange, unlessArchived } = entry;
 	const { holding, inTurn, waitingFor } = await import('./testing/atOnce.ts');
 	const { error, fail } = await import('@sveltejs/kit');
@@ -24,6 +25,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 
 	const comps: string[] = [];
 	const series: string[] = [];
+	const users: string[] = [];
 	let id: string;
 	const values = (over: Partial<typeof schema.competition.$inferInsert> = {}) => ({
 		slug: `entry-${randomBytes(5).toString('hex')}`,
@@ -37,6 +39,15 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 		const [c] = await q.insert(schema.competition).values(values(over)).returning();
 		comps.push(c.id);
 		return c.id;
+	}
+	async function person(role?: 'owner' | 'hq', competitionId = id) {
+		const [u] = await db
+			.insert(schema.appUser)
+			.values({ memberNo: `t-e-${randomBytes(5).toString('hex')}`, name: 'Påhittad' })
+			.returning();
+		users.push(u.id);
+		if (role) await db.insert(schema.competitionMember).values({ competitionId, userId: u.id, role });
+		return u.id;
 	}
 	const archived = () => create({ status: 'closed', anonymisedAt: new Date() });
 	const addPatrol = async (number: number, competitionId = id) =>
@@ -56,13 +67,14 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 	afterAll(async () => {
 		if (comps.length) await db.delete(schema.competition).where(inArray(schema.competition.id, comps));
 		if (series.length) await db.delete(schema.series).where(inArray(schema.series.id, series));
+		if (users.length) await db.delete(schema.appUser).where(inArray(schema.appUser.id, users));
 	});
 
 	describe('the entry', () => {
 		it('gives the competition as it is under the lock, and what the function returns', async () => {
 			const [result] = await inTurn(
 				(tx) => tx.update(schema.competition).set({ name: 'Nytt namn' }).where(eq(schema.competition.id, id)),
-				() => inCompetition(id, async (c) => [c.id, c.comp.name], { lock: 'edit' })
+				() => inCompetition(withoutAccount(id), async (c) => [c.id, c.comp.name], { lock: 'edit' })
 			);
 			expect(result).toEqual({ status: 'fulfilled', value: [id, 'Nytt namn'] });
 		});
@@ -71,7 +83,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			const old = await archived();
 			const fn = vi.fn(async () => {});
 			for (const lock of ['share', 'edit', 'alone'] as const)
-				await expect(inCompetition(old, fn, { lock })).rejects.toMatchObject({ status: 409, body: { message: ARCHIVED } });
+				await expect(inCompetition(withoutAccount(old), fn, { lock })).rejects.toMatchObject({ status: 409, body: { message: ARCHIVED } });
 			expect(fn).not.toHaveBeenCalled();
 		});
 
@@ -81,17 +93,17 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 					await holding(id)(tx);
 					await tx.update(schema.competition).set({ status: 'closed', anonymisedAt: new Date() }).where(eq(schema.competition.id, id));
 				},
-				() => inCompetition(id, async () => 'changed')
+				() => inCompetition(withoutAccount(id), async () => 'changed')
 			);
 			expect(result).toMatchObject({ status: 'rejected', reason: { status: 409 } });
 		});
 
 		it('lets those in who ask for an archived one', async () => {
-			expect(await inCompetition(await archived(), async (c) => !!c.comp.anonymisedAt, { archived: 'allow' })).toBe(true);
+			expect(await inCompetition(withoutAccount(await archived()), async (c) => !!c.comp.anonymisedAt, { archived: 'allow' })).toBe(true);
 		});
 
 		it('answers 404 for a competition that doesn’t exist', async () => {
-			await expect(inCompetition(randomUUID(), async () => {})).rejects.toMatchObject({ status: 404 });
+			await expect(inCompetition(withoutAccount(randomUUID()), async () => {})).rejects.toMatchObject({ status: 404 });
 		});
 
 		it('answers 503 when the competition can’t be had in time, and saves nothing', async () => {
@@ -108,7 +120,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 				try {
 					await original(async (tx) => {
 						await holding(id)(tx);
-						await expect(inCompetition(id, fn)).rejects.toMatchObject({ status: 503, body: { message: BUSY } });
+						await expect(inCompetition(withoutAccount(id), fn)).rejects.toMatchObject({ status: 503, body: { message: BUSY } });
 					});
 				} finally {
 					short.mockRestore();
@@ -117,8 +129,20 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			}
 		});
 
+		it('answers 503 when a patrol can’t be had in time', async () => {
+			const patrol = await addPatrol(101);
+			await db.transaction(async (tx) => {
+				await tx.select().from(schema.patrol).where(eq(schema.patrol.id, patrol)).for('update');
+				const change = inCompetition(withoutAccount(id), async (c) => {
+					await c.tx.execute(sql`select set_config('lock_timeout', '50', true)`);
+					await lockPatrols(c, [patrol]);
+				});
+				await expect(change).rejects.toMatchObject({ status: 503, body: { message: BUSY } });
+			});
+		});
+
 		it('passes on an error from the function, also one about a lock', async () => {
-			const change = inCompetition(id, async (c) => {
+			const change = inCompetition(withoutAccount(id), async (c) => {
 				await c.tx.execute(sql`select set_config('statement_timeout', '50', true)`);
 				await c.tx.execute(sql`select pg_sleep(1)`);
 			});
@@ -127,7 +151,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 
 		it('saves nothing when the function throws', async () => {
 			const change = inCompetition(
-				id,
+				withoutAccount(id),
 				async (c) => {
 					await rename(c, 'Ångrat');
 					recordChange(c, 'competition', id);
@@ -137,6 +161,51 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			);
 			await expect(change).rejects.toThrow('stop');
 			expect([await nameOf(), await changes()]).toEqual(['Låstest', []]);
+		});
+	});
+
+	describe('who asks', () => {
+		const renameAs = (right: Parameters<typeof inCompetition>[0]) => inCompetition(right, (c) => rename(c, 'Nytt'), { lock: 'edit' });
+		const member = (userId: string, roles: ('owner' | 'organiser' | 'hq')[]) => asMember(id, { userId, roles, accessId: null });
+
+		it('needs one of the roles', async () => {
+			const hq = await person('hq');
+			await expect(renameAs(member(hq, ['owner', 'organiser']))).rejects.toMatchObject({ status: 403 });
+			expect(await nameOf()).toBe('Låstest');
+			await renameAs(member(hq, ['owner', 'organiser', 'hq']));
+			expect(await nameOf()).toBe('Nytt');
+		});
+
+		it('hears that the competition is archived also when the removal took their role', async () => {
+			const old = await archived();
+			const right = asMember(old, { userId: await person(), roles: ['hq'], accessId: null });
+			await expect(inCompetition(right, async () => {})).rejects.toMatchObject({ status: 409, body: { message: ARCHIVED } });
+		});
+
+		it('keeps an account that can be used until the change is saved', async () => {
+			const owner = await person('owner');
+			await inCompetition(member(owner, ['owner']), async () => {
+				const suspension = db.transaction(async (tx) => {
+					await tx.execute(sql`select set_config('lock_timeout', '50', true)`);
+					await waitForAccount(tx, owner, 'alone');
+				});
+				await expect(suspension).rejects.toMatchObject({ cause: { code: '55P03' } });
+			});
+		});
+
+		it('is answered 503 when PostgreSQL ends a deadlock, and nothing is saved', async () => {
+			const owner = await person('owner');
+			const change = vi.fn(async () => {});
+			const [result] = await db.transaction(async (tx) => {
+				await waitForAccount(tx, owner, 'alone');
+				const [{ pid }] = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+				const entering = Promise.allSettled([inCompetition(member(owner, ['owner']), change)]);
+				await expect.poll(() => waitingFor(pid), { interval: 5, timeout: 4000 }).toBe(1);
+				await holding(id)(tx);
+				return entering;
+			});
+			expect(result).toMatchObject({ status: 'rejected', reason: { status: 503, body: { message: BUSY } } });
+			expect(change).not.toHaveBeenCalled();
 		});
 	});
 
@@ -152,10 +221,10 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 				holds(pid);
 				await released;
 			};
-			const one = inCompetition(id, hold, { lock: first });
+			const one = inCompetition(withoutAccount(id), hold, { lock: first });
 			const pid = await held;
 			let entered = false;
-			const two = inCompetition(id, async () => void (entered = true), { lock: second });
+			const two = inCompetition(withoutAccount(id), async () => void (entered = true), { lock: second });
 			await expect.poll(async () => entered || (await waitingFor(pid)) > 0, { interval: 5, timeout: 4000 }).toBe(true);
 			const waited = !entered;
 			release();
@@ -182,7 +251,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			const patrols = await Promise.all([1, 2, 3, 4].map((n) => addPatrol(n)));
 			const run = (lock: Lock, i: number) =>
 				inCompetition(
-					id,
+					withoutAccount(id),
 					async (c) => {
 						recordChange(c, 'competition', id);
 						await lockPatrols(c, i % 2 ? patrols : patrols.toReversed());
@@ -200,7 +269,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			const ids = await Promise.all([1, 2, 3].map((n) => addPatrol(n)));
 			await db.execute(sql`update patrol set removed_at = now() where id = ${ids[0]}`);
 			const sorted = ids.toSorted();
-			await inCompetition(id, async (c) => {
+			await inCompetition(withoutAccount(id), async (c) => {
 				const got = async (which?: string[]) => (await lockPatrols(c, which)).map((p) => p.id);
 				expect(await got()).toEqual(sorted);
 				expect(await got([sorted[2], other, sorted[0]])).toEqual([sorted[0], sorted[2]]);
@@ -212,7 +281,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 	describe('recorded changes', () => {
 		it('are saved last and once each, in the order they were noted', async () => {
 			const patrol = randomUUID();
-			await inCompetition(id, async (c) => {
+			await inCompetition(withoutAccount(id), async (c) => {
 				recordChange(c, 'patrol', patrol);
 				recordChange(c, 'score', patrol);
 				recordChange(c, 'patrol', patrol);
@@ -234,7 +303,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 				const it = JSON.parse(hint) as { c: string };
 				if (it.c === id) heard.push(it);
 			});
-			await inCompetition(id, async (c) => {
+			await inCompetition(withoutAccount(id), async (c) => {
 				recordChange(c, 'station', randomUUID());
 				recordChange(c, 'device');
 			});
@@ -249,7 +318,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 
 		it('can’t be noted when the transaction has ended', async () => {
 			let kept!: HeldCompetition;
-			await inCompetition(id, async (c) => void (kept = c));
+			await inCompetition(withoutAccount(id), async (c) => void (kept = c));
 			expect(() => recordChange(kept, 'patrol')).toThrow('This handle');
 			expect(() => kept.tx).toThrow('This handle');
 		});
@@ -264,12 +333,14 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			series.push(s.id);
 			const ids: string[] = [];
 			for (const e of editions) ids.push(await create({ ...e, seriesId: s.id }));
-			return { id: s.id, editions: ids.toSorted() };
+			const organiser = await person();
+			await db.insert(schema.seriesMember).values({ seriesId: s.id, userId: organiser, role: 'organiser' });
+			return { id: s.id, editions: ids.toSorted(), right: asSeriesOrganiser(s.id, { id: organiser }) };
 		}
 
 		it('come in id order, archived ones too, and each gets its changes', async () => {
 			const s = await newSeries({}, { status: 'closed', anonymisedAt: new Date() }, {});
-			await inEditions(s.id, async (tx, editions) => {
+			await inEditions(s.right, async (tx, editions) => {
 				expect(editions.map((c) => c.id)).toEqual(s.editions);
 				await tx.update(schema.series).set({ name: 'Ny' }).where(eq(schema.series.id, s.id));
 				for (const c of editions.toReversed()) recordChange(c, 'competition', c.id);
@@ -280,25 +351,26 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 		it('can be changed by many at once, together with the editions themselves', async () => {
 			const s = await newSeries({}, {}, {});
 			const all = Array.from({ length: 8 }, () =>
-				inEditions(s.id, async (_, editions) => {
+				inEditions(s.right, async (_, editions) => {
 					for (const c of editions) recordChange(c, 'competition', c.id);
 				})
 			);
 			const each = s.editions.flatMap((e) =>
-				(['share', 'edit', 'alone'] as const).map((lock) => inCompetition(e, async (c) => recordChange(c, 'competition', e), { lock }))
+				(['share', 'edit', 'alone'] as const).map((lock) => inCompetition(withoutAccount(e), async (c) => recordChange(c, 'competition', e), { lock }))
 			);
 			expect((await Promise.allSettled([...all, ...each])).filter((r) => r.status === 'rejected')).toEqual([]);
 			for (const e of s.editions) expect(await changes(e)).toHaveLength(11);
 		});
 
 		it('may be none', async () => {
-			expect(await inEditions((await newSeries()).id, async (_, editions) => editions.length)).toBe(0);
+			expect(await inEditions((await newSeries()).right, async (_, editions) => editions.length)).toBe(0);
 		});
 	});
 
 	describe('a new competition', () => {
 		it('is created and set up in one transaction', async () => {
 			const made = await inNewCompetition(
+				await person(),
 				(tx) => create({}, tx),
 				async (c) => {
 					await rename(c, 'Ny');
@@ -310,7 +382,7 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 		});
 
 		it('can be created from another, and both get their changes', async () => {
-			const made = await inCompetition(id, async (c) => {
+			const made = await inCompetition(withoutAccount(id), async (c) => {
 				const next = await newCompetition(c, await create({}, c.tx));
 				recordChange(next, 'competition', next.id);
 				recordChange(c, 'competition', c.id);
@@ -324,12 +396,13 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 			const created = 'was not created in this transaction';
 			await expect(
 				inNewCompetition(
+					await person(),
 					async () => other,
 					async () => {}
 				)
 			).rejects.toThrow(created);
-			await expect(inCompetition(id, (c) => newCompetition(c, other))).rejects.toThrow(created);
-			const own = inCompetition(id, async (c) => (await rename(c, 'Ändrad'), newCompetition(c, id)), { lock: 'edit' });
+			await expect(inCompetition(withoutAccount(id), (c) => newCompetition(c, other))).rejects.toThrow(created);
+			const own = inCompetition(withoutAccount(id), async (c) => (await rename(c, 'Ändrad'), newCompetition(c, id)), { lock: 'edit' });
 			await expect(own).rejects.toThrow(created);
 		});
 	});
@@ -337,11 +410,11 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 	it('an action that keeps what was typed answers the refusal its own way, and passes on other errors', async () => {
 		const old = await archived();
 		const refused = (text: string) => fail(409, { typed: 'kvar', text });
-		expect(await unlessArchived(() => inCompetition(old, async () => 'saved'), refused)).toMatchObject({
+		expect(await unlessArchived(() => inCompetition(withoutAccount(old), async () => 'saved'), refused)).toMatchObject({
 			status: 409,
 			data: { typed: 'kvar', text: ARCHIVED }
 		});
-		expect(await unlessArchived(() => inCompetition(id, async () => 'saved'), refused)).toBe('saved');
+		expect(await unlessArchived(() => inCompetition(withoutAccount(id), async () => 'saved'), refused)).toBe('saved');
 		await expect(unlessArchived(async () => error(409, 'Något annat'), refused)).rejects.toMatchObject({ body: { message: 'Något annat' } });
 	});
 
@@ -351,22 +424,27 @@ describe.skipIf(!ok)('changes in a competition (database)', { timeout: 30_000 },
 		const alone = async (_: HeldCompetition<'alone'>) => {};
 		/** Never called: `npm run check` fails when an expected error isn't there. */
 		const _compiles = async (tx: Tx) => {
-			await inCompetition(id, any);
-			await inCompetition(id, any, { archived: 'allow' });
-			await inCompetition(id, any, { lock: 'edit' });
-			await inCompetition(id, edits, { lock: 'edit' });
-			await inCompetition(id, edits, { lock: 'alone' });
-			await inCompetition(id, alone, { lock: 'alone' });
+			await inCompetition(withoutAccount(id), any);
+			await inCompetition(withoutAccount(id), any, { archived: 'allow' });
+			await inCompetition(withoutAccount(id), any, { lock: 'edit' });
+			await inCompetition(withoutAccount(id), edits, { lock: 'edit' });
+			await inCompetition(withoutAccount(id), edits, { lock: 'alone' });
+			await inCompetition(withoutAccount(id), alone, { lock: 'alone' });
 			// @ts-expect-error -- needs the lock `edit`
-			await inCompetition(id, edits);
+			await inCompetition(withoutAccount(id), edits);
 			// @ts-expect-error -- needs the lock `edit`
-			await inCompetition(id, (c) => edits(c), { lock: 'share' });
+			await inCompetition(withoutAccount(id), (c) => edits(c), { lock: 'share' });
 			// @ts-expect-error -- needs the lock `edit`
-			await inCompetition(id, (c: HeldCompetition<'edit'>) => edits(c));
+			await inCompetition(withoutAccount(id), (c: HeldCompetition<'edit'>) => edits(c));
 			// @ts-expect-error -- needs the lock `alone`
-			await inCompetition(id, (c) => alone(c), { lock: 'edit' });
+			await inCompetition(withoutAccount(id), (c) => alone(c), { lock: 'edit' });
 			// @ts-expect-error -- needs the lock `edit`
-			await inEditions(id, async (_, editions) => edits(editions[0]));
+			await inEditions(asSeriesOrganiser(id, { id }), async (_, editions) => edits(editions[0]));
+			await inEditions(asSeriesOrganiser(id, { id }), async (_, editions) => edits(editions[0]), { lock: 'edit' });
+			// @ts-expect-error -- an id says nothing about who asks
+			await inCompetition(id, any);
+			// @ts-expect-error -- nor does something that looks like a right
+			await inCompetition({ competitionId: id }, any);
 			// @ts-expect-error -- a transaction is no handle
 			recordChange(tx, 'patrol');
 			const lookalike = { tx, id, comp: {} as HeldCompetition['comp'], lock: 'alone' as const };

@@ -4,7 +4,8 @@ import { schema, type CompRow, type Queryable } from './db/index.ts';
 import { inCompetition, inTime, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { CHOOSE_OWNER, chooseOwner, holdChosen, loggedOwner, ownerChoices, ownerKey, type OwnerChoice, type OwnerColumns } from './owningOrganisation.ts';
 import { memberNosIn } from './ownership.ts';
-import { SiteAdminError, adminActor, isSiteAdmin, needReason, notFound } from './siteAdmin.ts';
+import { asSiteAdmin } from './right.ts';
+import { SiteAdminError, adminActor, needReason } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
 
 function ownersWhoCanLogIn(q: Queryable, competitionId: string) {
@@ -67,15 +68,13 @@ export async function choicesOnBehalf(q: Queryable, comp: CompRow): Promise<Owne
 }
 
 /**
- * Throws SiteAdminError when the reason or the choice is refused, 404 when the person no longer is a site admin, and
- * what `inCompetition` throws.
+ * Throws SiteAdminError when the reason or the choice is refused, and what `inCompetition` throws.
  */
 export async function changeOwnerOnBehalf(admin: SessionUser, competitionId: string, sent: string, typedReason: unknown): Promise<void> {
 	await inCompetition(
-		competitionId,
+		asSiteAdmin(competitionId, admin),
 		async (c) => {
 			const { chosen, owners } = await inTime(holdChosenAndOwners(c, sent));
-			if (!(await inTime(isSiteAdmin(c.tx, admin.id)))) notFound();
 			const reason = needReason(typedReason, { memberNos: await memberNosIn(c.tx, { kind: 'competition', id: c.id }), orgNo: chosen?.orgNo });
 			if (sent && sent === ownerKey(c.comp)) throw new SiteAdminError('Tävlingen har redan den organisationen. Välj en annan.');
 			const owner = await chooseOwner(c.tx, owners, sent, c.comp);

@@ -18,6 +18,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 describe.skipIf(!ok)('organisers at the same time (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { and, asc, eq, inArray, isNotNull, isNull } = await import('drizzle-orm');
 	const { randomBytes, randomInt } = await import('node:crypto');
 	const { DEFAULT_ITEM } = await import('@scouttavling/domain');
@@ -79,7 +80,7 @@ describe.skipIf(!ok)('organisers at the same time (database)', async () => {
 	const picture = (red: number) => new File([Buffer.from(encodePng(64, 64, () => [red, 54, 96, 255]))], 'bild.png', { type: 'image/png' });
 	async function archive(w: World) {
 		await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, w.comp.id));
-		await anonymiseCompetition(w.comp.id, { kind: 'user', userId: w.owner });
+		await anonymiseCompetition(withoutAccount(w.comp.id), { kind: 'user', userId: w.owner });
 	}
 	/** One series with three editions, of which the one with the lowest id is archived. */
 	async function series() {
@@ -163,6 +164,7 @@ describe.skipIf(!ok)('organisers at the same time (database)', async () => {
 			const w = await world();
 			const otherNo = String(randomInt(1e11, 1e12));
 			await db.update(schema.appUser).set({ memberNo: otherNo }).where(eq(schema.appUser.id, w.other));
+			await db.insert(schema.siteAdmin).values({ userId: w.other, grantedBy: 'cli:test', reason: 'Bara ett test' });
 			await db.update(schema.competitionMember).set({ role: 'owner' }).where(eq(schema.competitionMember.userId, w.organiser));
 			const answers = await inTurn(
 				holding(w.comp.id),
