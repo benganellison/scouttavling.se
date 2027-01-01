@@ -690,6 +690,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			expect((await p.row(2)).decidedBy).toBeNull();
 		});
 
+		// Slow because it is long: about forty reports, corrections and decisions, one after the other.
 		it('HQ decides a conflict: what a lead has typed on other items is HQ’s too', async () => {
 			for (const choice of [pick(anna), { use: 'current' }] as Choice[]) {
 				const p = await newPatrol();
@@ -727,7 +728,7 @@ describe.skipIf(!ok)('station leads (database)', async () => {
 			await q.differ();
 			await q.decide(lea, pick(anna));
 			expect(await q.row(2)).toMatchObject({ points: 7, decidedBy: 'lead' });
-		});
+		}, 15_000);
 	});
 
 	describe('what HQ has decided is HQ’s', () => {
