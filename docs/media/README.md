@@ -9,7 +9,7 @@
 | `09-patrulledare.mp4` | The patrol leader, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
 | `10-ta-bort-och-aterstall.mp4` | Removing and restoring a patrol, same style | **Not in git.** Uploaded the same way (2026-12-31) and linked from `docs/FEATURES.md` |
 | `11-skyltar-och-koder.mp4` | Station signs and code sheets, same style | **Not in git.** Uploaded the same way (2027-01-01) and linked from `docs/FEATURES.md` |
-| `12-organisation-utanfor-scoutnet.mp4` | An organisation outside Scoutnet, its representative's first competition, and another representative, same style | **Not in git.** Uploaded the same way (2027-01-01) and linked from `docs/FEATURES.md` |
+| `12-organisation-utanfor-scoutnet.mp4` | An organisation outside Scoutnet, its representative's first competition, and another representative, same style | **Not in git.** `docs/FEATURES.md` links an earlier recording, without the other representative; this one is not uploaded yet |
 | `13-byta-arrangerande-organisation.mp4` | Another owning organisation, by an owner and by a site admin, same style | **Not in git,** and not uploaded yet |
 | `features/*.png` | Pictures in `docs/FEATURES.md`: the top of screenshots from the e2e suites (`apps/web/e2e/screenshots/`), 390 px wide for phones and 1100 px for desktop, 128 colours | Committed here |
 
