@@ -291,7 +291,6 @@ for (const [name, clip] of [
 
 // 5: event branding. Desktop (settings + public page), phone (public pages), desktop (scorecards).
 // 11: station signs. Desktop (printing), phone (joining).
-// 12: an organisation outside Scoutnet. Desktop (the site admin), and desktop (two representatives).
 // Each on the same 1280×810 canvas with captions below, played one after the other.
 const band = 90;
 const canvas = (name: string, scale: string, x: string) =>

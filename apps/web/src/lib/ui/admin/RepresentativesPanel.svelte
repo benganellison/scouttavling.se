@@ -1,10 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 
-	/**
-	 * Who represents an organisation outside Scoutnet, for themselves and for site admins. Actions on both pages: `add`
-	 * and `remove` (#lib/server/representativeActions.ts). The server decides who must be left; this only explains it.
-	 */
 	interface Representative {
 		id: string;
 		memberNo: string;

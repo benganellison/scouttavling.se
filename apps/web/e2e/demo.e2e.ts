@@ -94,6 +94,13 @@ async function actor(browser: Browser, name: string, viewport: { width: number; 
 	return { ctx, page };
 }
 
+async function signIn(p: Page, who: string) {
+	await p.goto('/login');
+	await p.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
+	await p.waitForURL(/\/admin$/);
+}
+const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+
 const now = (page: Page) => (Date.now() - timing[actorOf.get(page)!]) / 1000;
 /** Marks the first frame worth showing (call once the first real page is on screen). */
 async function shown(page: Page) {
@@ -870,12 +877,6 @@ test('12 organisation utanför Scoutnet', async ({ browser }) => {
 		await sql`delete from app_user where member_no in (${KIM}, ${ANNA})`;
 		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
 	};
-	const signIn = async (p: Page, who: string) => {
-		await p.goto('/login');
-		await p.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
-		await p.waitForURL(/\/admin$/);
-	};
-	const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 	const type = (l: ReturnType<Page['getByRole']>, text: string) => l.pressSequentially(text, { delay: 55 });
 	await forgetEarlierRecordings();
 
@@ -989,20 +990,14 @@ test('13 byta arrangerande organisation', async ({ browser }) => {
 		{ name: 'Påhittshajken 2027', slug: 'pahittshajken-2027' }
 	];
 	const label = 'Arrangerande organisation';
-	const clear = async () => {
+	const forgetEarlierRecordings = async () => {
 		await sql`delete from competition where slug in (${FIRST.slug}, ${SECOND.slug})`;
 		await sql`delete from organisation where name = ${ORGANISATION}`;
 		await sql`delete from app_user where member_no = ${KIM}`;
 		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
 	};
-	const signIn = async (p: Page, who: string) => {
-		await p.goto('/login');
-		await p.getByRole('button', { name: new RegExp(`Logga in som ${who}`) }).click();
-		await p.waitForURL(/\/admin$/);
-	};
 	const settled = (p: Page) => p.waitForLoadState('networkidle').catch(() => undefined);
-	const middle = (l: ReturnType<Page['getByRole']>) => l.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-	await clear();
+	await forgetEarlierRecordings();
 	for (const who of ['Anna', 'Kim']) {
 		const p = await browser.newPage({ baseURL: BASE });
 		await signIn(p, who);
@@ -1096,6 +1091,6 @@ test('13 byta arrangerande organisation', async ({ browser }) => {
 		await pause(admin, 600);
 	} finally {
 		await sql`update app_user set name = ${me.name} where id = ${me.id}`;
-		await clear();
+		await forgetEarlierRecordings();
 	}
 });

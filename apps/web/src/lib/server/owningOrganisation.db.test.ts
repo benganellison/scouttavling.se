@@ -323,8 +323,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 
 	describe('the settings', () => {
 		const basics = (owner: string, more: Fields = {}): Fields => ({ name: 'Påhittstävlingen', date: '2099-05-16', owner, ...more });
-		/** A competition owned by EK, with a second owner who only belongs to ALM. */
-		async function competition() {
+		async function ekCompetitionWithSecondOwnerInAlm() {
 			const [owner, second] = [await person(EK), await person(ALM)];
 			const slug = freeSlug();
 			expect(await create(owner, slug, 'kar:901')).toBe('ok');
@@ -334,7 +333,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		}
 
 		it('offer the present one and the person’s own, and save either', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.second }))).toMatchObject({
 				owners: [
 					{ key: 'kar:901', name: 'Påhittsby scoutkår' },
@@ -349,7 +348,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('keep the present one that an older version saved, and give it its kind', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			await db.update(schema.competition).set({ ownerGroupKind: null }).where(eq(schema.competition.id, c.id));
 			expect(await settings.load(pageEvent({ slug: c.slug, userId: c.second }))).toMatchObject({ owner: 'kar:901' });
 			expect(await press(settings.actions.basics, c.slug, c.second, basics('kar:901'))).toBe('ok');
@@ -357,7 +356,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('refuse one that the person can’t choose, together with the other mistakes, and save nothing', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			for (const sent of ['kar:903', '902', ''])
 				expect(await press(settings.actions.basics, c.slug, c.second, basics(sent, { location: 'Skogen' }))).toMatchObject({
 					status: 400,
@@ -370,7 +369,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('check the choice when they save: what was taken away while it waited is refused', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const [saved] = await inTurn(
 				holding(c.id),
 				() => press(settings.actions.basics, c.slug, c.second, basics('kar:902')),
@@ -381,7 +380,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('let an owner who represents an organisation choose it, and nobody else', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const o = await organisation('Hittepåföreningen', c.second);
 			expect(await press(settings.actions.basics, c.slug, c.owner, basics(o.key, { location: 'Skogen' }))).toMatchObject({
 				status: 400,
@@ -393,7 +392,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('refuse an organisation that was taken from the person while the save waited', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const o = await organisation('Hittepåföreningen', c.second);
 			const [saved] = await inTurn(removing(o.id), () => press(settings.actions.basics, c.slug, c.second, basics(o.key)));
 			expect(saved).toMatchObject({ value: { status: 400, data: { errors: { owner: expect.any(String) } } } });
@@ -401,7 +400,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('say that many are saving when the organisation can’t be had in time, as a new competition does', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const o = await organisation('Hittepåföreningen', c.second);
 			const slug = freeSlug();
 			await db.transaction(async (tx) => {
@@ -418,7 +417,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		}, 20_000);
 
 		it('keep the organisation and its name when something else is saved, whoever saves and without waiting for it', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const o = await organisation('Gamla namnet', c.owner);
 			expect(await press(settings.actions.basics, c.slug, c.owner, basics(o.key))).toBe('ok');
 			await rename(o.id, 'Nya namnet');
@@ -437,7 +436,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 		});
 
 		it('are closed to somebody who only represents the organisation, and a role makes nobody a representative', async () => {
-			const c = await competition();
+			const c = await ekCompetitionWithSecondOwnerInAlm();
 			const representative = await person();
 			const o = await organisation('Hittepåföreningen', representative, c.owner);
 			expect(await press(settings.actions.basics, c.slug, c.owner, basics(o.key))).toBe('ok');
