@@ -12,6 +12,8 @@ What scouttavling.se does, feature by feature, with videos and pictures. All dat
 
 An association that isn't in Scoutnet, such as a cooperation between a few kårer, can arrange competitions too. A site admin adds it and names the first person who represents it. That person finds it in the list when creating a competition, also at their first login and without belonging to a kår.
 
+https://github.com/user-attachments/assets/3bcce1ec-ab67-4878-a702-2a78199c7b02
+
 The association is shown as arranger on the competition's pages, and as responsible for the participants' personal data in the privacy notice. Only those who represent it can choose it.
 
 ### Anmälan
