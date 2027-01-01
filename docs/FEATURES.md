@@ -48,7 +48,7 @@ Station signs, the volunteers' QR codes, score cards, start lists and paper prot
 
 The sign with the station's number and name is put up at the station. The QR code is on a sheet of its own, for those who will staff the station, and the station leads have another. Signs and codes are printed separately.
 
-VIDEO-LINK-STATION-SIGNS
+https://github.com/user-attachments/assets/dc1321be-925b-4499-8310-169f191c9be6
 
 <img src="media/features/poangkort.png" width="640" alt="Poängkort för utskrift, med patrullens nummer, QR-kod och en ruta per kontroll.">
 
@@ -64,7 +64,7 @@ https://github.com/user-attachments/assets/a90eeadc-7c25-4b93-9bdf-9043a9cea715
 
 The volunteer joins with a QR code, without an account. Scores are saved on the phone and sent when there is coverage.
 
-https://github.com/user-attachments/assets/f7b04113-e1a6-4daf-bc87-677b7a048de6
+https://github.com/user-attachments/assets/2e40cf91-ab10-459e-a3ca-e27b62998f0d
 
 If the volunteer has already reported the patrol, the app asks which report was for the wrong patrol.
 
@@ -74,7 +74,7 @@ If the volunteer has already reported the patrol, the app asks which report was 
 
 One scan, and all parts on one screen.
 
-https://github.com/user-attachments/assets/1e534450-c4d5-4695-b8cd-5e6ea453e462
+https://github.com/user-attachments/assets/0eba7865-9958-4d7c-a732-44559ae8ee7a
 
 ### När två rapporter skiljer sig
 

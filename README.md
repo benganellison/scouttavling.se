@@ -12,7 +12,7 @@ Recorded at a calm pace, with captions explaining each step. All data is invente
 
 **Funktionären på kontrollen, även utan täckning.** Join via QR, score, undo, two patrols scored offline, then everything syncs.
 
-https://github.com/user-attachments/assets/f7b04113-e1a6-4daf-bc87-677b7a048de6
+https://github.com/user-attachments/assets/2e40cf91-ab10-459e-a3ca-e27b62998f0d
 
 **Ledningscentralen live.** The volunteer saves a score and HQ sees it without reloading. HQ then corrects a score with a reason and sends a message that pops up on the phone.
 
@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/a2c7683a-e966-4c85-8ac7-046dacfbca13
 
 **Mål med flera delar.** One scan, all parts on one screen: finish registration, nödbrev, händighet and orientering.
 
-https://github.com/user-attachments/assets/1e534450-c4d5-4695-b8cd-5e6ea453e462
+https://github.com/user-attachments/assets/0eba7865-9958-4d7c-a732-44559ae8ee7a
 
 **Prisutdelning på storbild.** Places are revealed one at a time; tied patrols share a place.
 
