@@ -3,8 +3,8 @@ import { writeAudit, type Actor } from './audit.ts';
 import { schema, type CompRow, type Queryable } from './db/index.ts';
 import { inCompetition, inTime, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { CHOOSE_OWNER, chooseOwner, holdChosen, loggedOwner, ownerChoices, ownerKey, type OwnerChoice, type OwnerColumns } from './owningOrganisation.ts';
-import { wrongReason } from './keptReason.ts';
-import { SiteAdminError, adminActor, isSiteAdmin, notFound } from './siteAdmin.ts';
+import { memberNosIn } from './ownership.ts';
+import { SiteAdminError, adminActor, isSiteAdmin, needReason, notFound } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
 
 function ownersWhoCanLogIn(q: Queryable, competitionId: string) {
@@ -66,24 +66,17 @@ export async function choicesOnBehalf(q: Queryable, comp: CompRow): Promise<Owne
 	return ownerChoices(q, idsOf(await ownersWhoCanLogIn(q, comp.id)), comp);
 }
 
-async function memberNosIn(c: HeldCompetition): Promise<string[]> {
-	const { appUser: u, competitionMember: m } = schema;
-	const rows = await c.tx.select({ memberNo: u.memberNo }).from(m).innerJoin(u, eq(u.id, m.userId)).where(eq(m.competitionId, c.id));
-	return rows.map((r) => r.memberNo);
-}
-
 /**
  * Throws SiteAdminError when the reason or the choice is refused, 404 when the person no longer is a site admin, and
  * what `inCompetition` throws.
  */
-export async function changeOwnerOnBehalf(admin: SessionUser, competitionId: string, sent: string, reason: string): Promise<void> {
+export async function changeOwnerOnBehalf(admin: SessionUser, competitionId: string, sent: string, typedReason: unknown): Promise<void> {
 	await inCompetition(
 		competitionId,
 		async (c) => {
 			const { chosen, owners } = await inTime(holdChosenAndOwners(c, sent));
 			if (!(await inTime(isSiteAdmin(c.tx, admin.id)))) notFound();
-			const wrong = wrongReason(reason, { memberNos: await memberNosIn(c), orgNo: chosen?.orgNo });
-			if (wrong) throw new SiteAdminError(wrong);
+			const reason = needReason(typedReason, { memberNos: await memberNosIn(c.tx, { kind: 'competition', id: c.id }), orgNo: chosen?.orgNo });
 			if (sent && sent === ownerKey(c.comp)) throw new SiteAdminError('Tävlingen har redan den organisationen. Välj en annan.');
 			const owner = await chooseOwner(c.tx, owners, sent, c.comp);
 			if (!owner) throw new SiteAdminError(CHOOSE_OWNER);

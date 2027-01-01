@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import postgres from 'postgres';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
+import { aReason } from './testing/reason.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -140,9 +141,7 @@ describe.skipIf(!ok)('owners, site admin and audit (database)', async () => {
 
 	it('a site admin replaces a gone owner in one step, with a reason', async () => {
 		const [cur] = (await own.listMembers(scope())).filter((m) => m.role === 'owner');
-		const adminActor = { kind: 'site_admin' as const, userId: u.admin.id, reason: 'kort' };
-		await expect(own.changeMembers(scope(), adminActor, [{ op: 'set', userId: u.cia.id, role: 'owner' }])).rejects.toMatchObject({ code: 'reason' });
-		const actor = { ...adminActor, reason: 'Ägaren har slutat, ärende från distriktet' };
+		const actor = sa.adminActor({ id: u.admin.id }, aReason('Ägaren har slutat, ärende från distriktet'));
 		// Removing first alone would leave zero owners.
 		await expect(own.changeMembers(scope(), actor, [{ op: 'remove', userId: cur.userId }])).rejects.toMatchObject({ code: 'last_owner' });
 		await own.changeMembers(scope(), actor, [

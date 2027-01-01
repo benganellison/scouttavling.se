@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { Tx } from './db/index.ts';
 import type { Fields } from './testing/pageEvent.ts';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
+import { aReason } from './testing/reason.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -91,7 +92,7 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 				form: { name: 'Påhittstävlingen', date: '2099-05-16', location: 'Skogen', ...(owner === undefined ? {} : { owner }), ...more }
 			})
 		);
-	const REASON = 'Ägaren har bett om det';
+	const REASON = aReason('Ägaren har bett om det');
 	const onBehalf = (c: C, admin: string, owner: string, reason: Fields[string] = REASON) =>
 		adminPage.actions.owningOrganisation(pageEvent({ slug: c.slug, userId: admin, siteAdmin: true, form: { owner, reason } }));
 	const holdingOrganisation = (id: string) => (tx: Tx) => tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update');

@@ -82,9 +82,9 @@
 				rows="2"
 				bind:value={reason}
 				aria-invalid={errors.reason ? 'true' : undefined}
-				aria-describedby="mp-reason-help"
+				aria-describedby={errors.reason ? 'err-reason mp-reason-help' : 'mp-reason-help'}
 				placeholder="t.ex. Ärende från distriktet: ägaren har slutat"></textarea>
-			<span id="mp-reason-help" class="muted small">Sparas i händelseloggen. Skriv inte namn på patrullmedlemmar.</span>
+			<span id="mp-reason-help" class="muted small">Sparas i händelseloggen. Skriv inte medlemsnummer eller namn på patrullmedlemmar.</span>
 			{#if errors.reason}<span class="error-text" role="alert" id="err-reason">{errors.reason}</span>{/if}
 		</div>
 	{/if}

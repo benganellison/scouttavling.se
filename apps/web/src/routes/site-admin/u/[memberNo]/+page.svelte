@@ -41,7 +41,7 @@
 		<div class="field">
 			<label for="u-reason">Anledning (krävs, minst 10 tecken)</label>
 			<textarea id="u-reason" name="reason" rows="2"></textarea>
-			<span class="muted small">Sparas i händelseloggen. Skriv inte namn på patrullmedlemmar.</span>
+			<span class="muted small">Sparas i händelseloggen. Skriv inte medlemsnummer eller namn på patrullmedlemmar.</span>
 		</div>
 		<div><button class="btn btn-primary">{p.suspendedAt ? 'Öppna användaren igen' : 'Stäng av användaren'}</button></div>
 	</form>

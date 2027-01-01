@@ -6,6 +6,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { databaseReady, databaseUrl } from '#lib/server/testing/dbTestEnv.ts';
+import { aReason } from '#lib/server/testing/reason.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -146,7 +147,7 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			userId: users.admin,
 			competitionId: comp.id,
 			role: 'organiser',
-			reason: 'Hjälper till på plats',
+			reason: aReason('Hjälper till på plats'),
 			expiresAt: new Date(Date.now() + 3600_000)
 		});
 		[{ id: trackId }] = await db.insert(schema.track).values({ competitionId: comp.id, name: 'Spårare', sort: 1 }).returning();

@@ -81,6 +81,7 @@ describe('a number in free text', () => {
 		['Kim har 300 \n\n 0001', MEMBER_NO],
 		['Kim har 3000\u200b001', MEMBER_NO],
 		['Kim har 3000\u034f001', MEMBER_NO],
+		['Kim har 300\u3164\uffa0\u1160\u115f0001', MEMBER_NO],
 		['Kim har \uff13\uff10\uff10\uff10\uff10\uff10\uff11', MEMBER_NO],
 		['nr3000001x', MEMBER_NO],
 		['En annan: 3000009', LONG],
@@ -102,7 +103,18 @@ describe('a number in free text', () => {
 		['Född 12/5 2010 1234', PERSONNUMMER],
 		// The last four look like a year or a time.
 		['Född 2010-05-12: 1985', PERSONNUMMER],
-		['Född 2010-05-12 12:34', PERSONNUMMER],
+		['Född 2010-05-12 12.34', PERSONNUMMER],
+		['Född 2010-05-12 12:60', PERSONNUMMER],
+		['Född 2010-05-12 24:34', PERSONNUMMER],
+		['Född 2010-05-12 1234:56', PERSONNUMMER],
+		['Född 2010-05-12 12:34:56:78', PERSONNUMMER],
+		['Född 2010-05-12 12:34, 1234', PERSONNUMMER],
+		['Född 2010-05-12 12:34-56:78', PERSONNUMMER],
+		['Född 2010-05-12 12:34-1234', PERSONNUMMER],
+		['Född 2010-05-12 12:34, 12 34', PERSONNUMMER],
+		['Född 10-05-12 12:34', PERSONNUMMER],
+		['Född 3 april 2010\u31641234', PERSONNUMMER],
+		['En annan: 300, 2027-01-15 12:30, 009', PERSONNUMMER],
 		['Född 10.05.12 1985', PERSONNUMMER],
 		['Född 12/5 2010-1985', PERSONNUMMER],
 		['Född 12 maj 2010-1234', PERSONNUMMER],
@@ -135,6 +147,14 @@ describe('a number in free text', () => {
 		'Mejl 15 januari 2027, 12 personer',
 		'Möte 2027-01-15, 12 kårer',
 		'Möte 2027-01-15 kl. 10:30',
+		'Möte 2027-01-15 10:30',
+		'Möte 2027-01-15 9:30',
+		'Möte 2027-01-15, 10:30, 12 kårer',
+		'Mejl 2027-01-15 10:30:05',
+		'Möte 2027-01-15 09:00-16:00',
+		'Möte 2027-01-15 09:00 – 16:00',
+		'Möte 15/1 2027 09:00:00–16:00:00',
+		'Stängd 2027-01-15 21:00 – 2027-01-16 06:30',
 		'Mötet 15/1-2027',
 		'Mötet 15-01-2027',
 		'Mötet 2027/01/15',
@@ -160,7 +180,7 @@ describe('a number in free text', () => {
 	});
 
 	it('is found where an ordinary text looks the same as a personnummer', () => {
-		for (const s of ['Möte 2027-01-15, 2027', 'Möte 2027-01-15 10:30']) expect(numberInText(s, typed), s).toContain(PERSONNUMMER);
+		for (const s of ['Möte 2027-01-15, 2027', 'Möte 2027-01-15 10.30']) expect(numberInText(s, typed), s).toContain(PERSONNUMMER);
 	});
 
 	it('is never repeated in what is said about it', () => {
@@ -173,7 +193,8 @@ describe('a number in free text', () => {
 
 	it('is looked for in a long text without delay', () => {
 		const start = performance.now();
-		for (const s of ['1 ', '1' + ' '.repeat(50), '2027-', '12.']) numberInText(`${s.repeat(200_000 / s.length)}x`, typed);
+		for (const s of ['1 ', '1' + ' '.repeat(50), '2027-', '12.', '2027-01-15 12:30 – ', 'x 2027-01-15 12:30 x'])
+			numberInText(`${s.repeat(200_000 / s.length)}x`, typed);
 		numberInText('1' + ' '.repeat(200_000), typed);
 		expect(performance.now() - start).toBeLessThan(2000);
 	});

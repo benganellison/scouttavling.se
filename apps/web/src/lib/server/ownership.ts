@@ -1,8 +1,8 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { MEMBER_NO, withoutSpaces } from '#lib/identityNumbers.ts';
-import { db, schema, type Tx } from './db/index.ts';
+import { db, schema, type Queryable, type Tx } from './db/index.ts';
 import { inCompetition, recordChange } from './inCompetition.ts';
-import { reasonError, writeAudit, type Actor } from './audit.ts';
+import { writeAudit, type Actor, type SiteAdminActor } from './audit.ts';
 
 /**
  * Owners and organisers of a competition (edition) or a series: the ONE write path.
@@ -24,15 +24,13 @@ import { reasonError, writeAudit, type Actor } from './audit.ts';
 
 export type ManagedRole = 'owner' | 'organiser';
 export type Scope = { kind: 'competition'; id: string } | { kind: 'series'; id: string };
-export type MemberOp = { op: 'set'; userId: string; role: ManagedRole } | { op: 'remove'; userId: string };
-export interface OwnershipActor extends Actor {
-	/** Role from a site admin's temporary access when acting inside the admin pages. */
-	accessRole?: ManagedRole;
-}
+export type MemberOp = { op: 'set'; userId: string; role: ManagedRole } | { op: 'remove'; userId: string; onlyIf?: 'owner' };
+/** `accessRole`: from a site admin's temporary access, when acting inside the admin pages. */
+export type OwnershipActor = Actor & { accessRole?: ManagedRole };
 
 export class OwnershipError extends Error {
 	constructor(
-		public code: 'last_owner' | 'forbidden' | 'not_found' | 'no_change' | 'reason',
+		public code: 'last_owner' | 'forbidden' | 'not_found' | 'no_change',
 		message: string
 	) {
 		super(message);
@@ -139,7 +137,6 @@ export interface ChangeOptions {
 /** Applies `ops` atomically. Throws OwnershipError (nothing changed) when not allowed. */
 export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: MemberOp[], opts: ChangeOptions = {}): Promise<void> {
 	if (!ops.length) throw new OwnershipError('no_change', 'Inget att ändra.');
-	if (actor.kind !== 'user' && !actor.accessRole && reasonError(actor.reason)) throw new OwnershipError('reason', reasonError(actor.reason)!);
 	await holdScope(scope, actor, async (tx, seriesId) => {
 		const before = await currentRoles(tx, scope, true);
 		const power: ManagedRole | 'platform' | null =
@@ -151,6 +148,8 @@ export async function changeMembers(scope: Scope, actor: OwnershipActor, ops: Me
 		for (const op of ops) {
 			const from = now.get(op.userId) ?? null;
 			const to = op.op === 'set' ? op.role : null;
+			if (op.op === 'remove' && op.onlyIf && from !== op.onlyIf)
+				throw new OwnershipError('no_change', 'Den som skulle ersättas är inte ägare nu. Ladda om sidan och välj igen.');
 			if (from === to) continue;
 			const touchesOwner = from === 'owner' || to === 'owner';
 			if (touchesOwner && power === 'organiser') throw new OwnershipError('forbidden', 'Bara en ägare kan ändra ägare.');
@@ -205,6 +204,29 @@ export async function transferOwnership(scope: Scope, actor: OwnershipActor, toU
 		],
 		{ summary: { action: 'owner.transfer', details: { userId: toUserId } } }
 	);
+}
+
+/** Replaces one owner with another in one transaction. */
+export async function replaceOwnership(scope: Scope, actor: SiteAdminActor, oldUserId: string, newUserId: string) {
+	await changeMembers(
+		scope,
+		actor,
+		[
+			{ op: 'set', userId: newUserId, role: 'owner' },
+			{ op: 'remove', userId: oldUserId, onlyIf: 'owner' }
+		],
+		{ summary: { action: 'owner.replace', details: { userId: newUserId, replaced: oldUserId } } }
+	);
+}
+
+export async function memberNosIn(q: Queryable, scope: Scope): Promise<string[]> {
+	const { appUser: u, competitionMember: c, seriesMember: s } = schema;
+	const numbers = q.select({ memberNo: u.memberNo }).from(u);
+	const rows =
+		scope.kind === 'competition'
+			? await numbers.innerJoin(c, eq(c.userId, u.id)).where(eq(c.competitionId, scope.id))
+			: await numbers.innerJoin(s, eq(s.userId, u.id)).where(eq(s.seriesId, scope.id));
+	return rows.map((r) => r.memberNo);
 }
 
 export interface MemberRow {

@@ -6,6 +6,7 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { Fields } from './testing/pageEvent.ts';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
+import { aReason } from './testing/reason.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -217,7 +218,7 @@ describe.skipIf(!ok)('organisers at the same time (database)', async () => {
 				userId: w.organiser,
 				competitionId: w.comp.id,
 				role: 'organiser',
-				reason: 'Hjälper till på distans',
+				reason: aReason('Hjälper till på distans'),
 				expiresAt: new Date(Date.now() + 3600_000)
 			});
 			const members = async () =>

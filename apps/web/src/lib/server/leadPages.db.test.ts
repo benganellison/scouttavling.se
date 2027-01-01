@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
+import { aReason } from './testing/reason.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -82,7 +83,7 @@ describe.skipIf(!ok)('pages for station leads (database)', async () => {
 			userId: users.admin,
 			competitionId: comp.id,
 			role: 'organiser',
-			reason: 'Hjälper till på plats',
+			reason: aReason('Hjälper till på plats'),
 			expiresAt: new Date(Date.now() + 3600_000)
 		});
 		const st = await db

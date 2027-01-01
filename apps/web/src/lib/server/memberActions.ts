@@ -1,7 +1,20 @@
 import { fail } from '@sveltejs/kit';
-import { OwnershipError, changeMembers, transferOwnership, userByMemberNo, type ManagedRole, type OwnershipActor, type Scope } from './ownership.ts';
-import { reasonError } from './audit.ts';
+import {
+	OwnershipError,
+	changeMembers,
+	memberNosIn,
+	replaceOwnership,
+	transferOwnership,
+	userByMemberNo,
+	type ManagedRole,
+	type OwnershipActor,
+	type Scope
+} from './ownership.ts';
+import type { SessionUser } from './auth.ts';
+import { db } from './db/index.ts';
 import { unlessArchived } from './inCompetition.ts';
+import { keptReason } from './keptReason.ts';
+import { adminActor } from './siteAdmin.ts';
 
 /**
  * Form actions behind the "Ägare och arrangörer" panel (#lib/ui/admin/MembersPanel.svelte), shared by
@@ -16,17 +29,27 @@ const role = (v: FormDataEntryValue | null): ManagedRole | null => (v === 'owner
 export const memberAction = (kind: MemberAction, f: FormData, scope: Scope, actor: OwnershipActor, names: Map<string, string> = new Map()) =>
 	unlessArchived(
 		() => act(kind, f, scope, actor, names),
-		(text) => fail(409, { section: 'members', errors: { members: text } as Record<string, string>, memberNo: String(f.get('memberNo') ?? '') })
+		(text) => fail(409, { section: 'members', errors: { members: text } as Record<string, string>, memberNo: typedMemberNo(f) })
 	);
+
+export async function memberActionOnBehalf(kind: MemberAction, f: FormData, scope: Scope, admin: SessionUser, names: Map<string, string>) {
+	const kept = await reasonIn(f, scope);
+	if ('error' in kept) return refusedReason(f, kept.error);
+	return memberAction(kind, f, scope, adminActor(admin, kept.reason), names);
+}
+
+const typedMemberNo = (f: FormData) => String(f.get('memberNo') ?? '');
+
+async function reasonIn(f: FormData, scope: Scope) {
+	return keptReason(f.get('reason'), { memberNos: [typedMemberNo(f), ...(await memberNosIn(db, scope))] });
+}
+
+const refusedReason = (f: FormData, reason: string) =>
+	fail(400, { section: 'members', errors: { reason } as Record<string, string>, memberNo: typedMemberNo(f) });
 
 async function act(kind: MemberAction, f: FormData, scope: Scope, actor: OwnershipActor, names: Map<string, string>) {
 	const userId = String(f.get('userId') ?? '');
-	const memberNo = String(f.get('memberNo') ?? '');
-	if (actor.kind === 'site_admin' && !actor.accessRole) {
-		actor = { ...actor, reason: String(f.get('reason') ?? '').trim() };
-		const e = reasonError(actor.reason);
-		if (e) return fail(400, { section: 'members', errors: { reason: e } as Record<string, string>, memberNo });
-	}
+	const memberNo = typedMemberNo(f);
 	try {
 		switch (kind) {
 			case 'add': {
@@ -69,26 +92,17 @@ async function act(kind: MemberAction, f: FormData, scope: Scope, actor: Ownersh
  * "Ersätt ägare" for a site admin: add `memberNo` as owner and remove the old owner in ONE
  * transaction, so a competition whose only owner is gone never has zero owners.
  */
-export async function replaceOwner(f: FormData, scope: Scope, actor: OwnershipActor) {
-	const memberNo = String(f.get('memberNo') ?? '');
+export async function replaceOwner(f: FormData, scope: Scope, admin: SessionUser) {
+	const memberNo = typedMemberNo(f);
 	const oldUserId = String(f.get('userId') ?? '');
-	const reason = String(f.get('reason') ?? '').trim();
-	const e = reasonError(reason);
-	if (e) return fail(400, { section: 'members', errors: { reason: e } as Record<string, string>, memberNo });
+	const kept = await reasonIn(f, scope);
+	if ('error' in kept) return refusedReason(f, kept.error);
 	const found = await userByMemberNo(memberNo);
 	if ('error' in found) return fail(400, { section: 'members', errors: { replace: found.error } as Record<string, string>, memberNo });
 	if (found.user.id === oldUserId)
 		return fail(400, { section: 'members', errors: { replace: 'Välj en annan person än den nuvarande ägaren.' } as Record<string, string>, memberNo });
 	try {
-		await changeMembers(
-			scope,
-			{ ...actor, reason },
-			[
-				{ op: 'set', userId: found.user.id, role: 'owner' },
-				{ op: 'remove', userId: oldUserId }
-			],
-			{ summary: { action: 'owner.replace', details: { userId: found.user.id, replaced: oldUserId } } }
-		);
+		await replaceOwnership(scope, adminActor(admin, kept.reason), oldUserId, found.user.id);
 	} catch (err) {
 		if (err instanceof OwnershipError) return fail(400, { section: 'members', errors: { replace: err.message } as Record<string, string>, memberNo });
 		throw err;

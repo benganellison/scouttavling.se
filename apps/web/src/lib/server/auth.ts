@@ -2,6 +2,7 @@ import { error, redirect, type Cookies, type RequestEvent } from '@sveltejs/kit'
 import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
 import { db, schema } from './db';
 import { ARCHIVED } from './inCompetition.ts';
+import type { KeptReason } from './keptReason.ts';
 
 /**
  * Organiser sessions (BFF pattern, contract C5): the browser only ever holds an
@@ -123,7 +124,7 @@ export type CompetitionRole = (typeof schema.competitionRole.enumValues)[number]
 export interface TemporaryAccess {
 	id: string;
 	role: CompetitionRole;
-	reason: string;
+	reason: KeptReason;
 	expiresAt: Date;
 }
 
