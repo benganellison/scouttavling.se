@@ -129,11 +129,11 @@ export const hub: Hub = (g.__liveHub ??= new Hub());
 const HEARTBEAT_MS = 20_000;
 const MAX_STREAM_MS = 55 * 60_000;
 
-/** Cursor from Last-Event-ID (reconnect) or ?since=, else "from now". */
+const wholeNumber = (text: string | null) => (text !== null && /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null);
+
+/** Cursor from Last-Event-ID (reconnect) or ?since=, when it is a whole number, else "from now". */
 export async function cursorFrom(request: Request, url: URL, competitionId: string): Promise<number> {
-	const raw = request.headers.get('last-event-id') ?? url.searchParams.get('since');
-	const n = raw !== null ? Number(raw) : NaN;
-	return Number.isFinite(n) && n >= 0 ? n : latestSeq(competitionId);
+	return wholeNumber(request.headers.get('last-event-id')) ?? wholeNumber(url.searchParams.get('since')) ?? latestSeq(competitionId);
 }
 
 /**
