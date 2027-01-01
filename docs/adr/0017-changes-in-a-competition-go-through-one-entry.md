@@ -8,7 +8,7 @@ Everything that changes something in a competition goes through one function, `i
 - **Many can save at the same time.** Everybody takes the same things in the same order, and holds the competition only as firmly as the change needs. What somebody saves and a suspension of their account are taken in the order they came. Phones can report while organisers change the setup or distribute start stations.
 - **The compiler checks it.** The change feed, and the functions that save patrols, scores and the rest, ask for the handle, and only the entry can make one. The entry asks for a right, which an id can't stand in for. A lint rule points out writes to the database that don't go through it.
 
-**The exceptions are few and listed,** each with its reason: in the lint rule's list of files, at the line itself, or where the code says that an archived competition is allowed. Examples are site admins, who may give an archived competition another owner, and the next edition, which is copied from one.
+**The exceptions are few and listed,** each with its reason: in the lint rule's list of files, at the line itself, or where the code says that an archived or a suspended competition is allowed. Examples are site admins, who may give an archived competition another owner, the next edition, which is copied from one, and the personal-data export.
 
 The cost is one more query for each change, and three or four when somebody with an account makes it, and that a function which writes can't be called on its own: it needs somebody who holds the competition. We accept that, since it is also what makes the rule easy to follow.
 

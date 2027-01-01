@@ -176,7 +176,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	/** Must have the removed ones too. */
 	const includes: Record<string, Read> = {
 		'the import review’s question about removed patrols': async () => (await importPage()).removed,
-		'export of personal data': async () => (await import('./personalDataExport.ts')).personalDataExport(comp.id),
+		'export of personal data': async () => (await import('./testing/personalDataFile.ts')).personalDataFile(comp.id),
 		Borttagna: page('admin/[slug]/patrols/removed'),
 		'the removed members in their patrol’s form': async () => ((await form101()) as { removedMembers: unknown }).removedMembers,
 		'“Ångra” right after a removal': async () => {

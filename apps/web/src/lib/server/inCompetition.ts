@@ -43,7 +43,7 @@ export const BUSY = 'Många sparar just nu, så ändringen sparades inte. Förs�
  *   `share` don't wait.
  * - `alone`: the only one that changes anything, phones included: personal-data removal, ownership, suspension, and what
  *   depends on there being no scores or patrols (deleting a station or a class, and saving a station where an item goes
- *   or counts in another way).
+ *   or counts in another way). Also the personal-data export, which reads everything as it is at one moment.
  */
 export type Lock = 'share' | 'edit' | 'alone';
 const STRENGTH = { share: 'key share', edit: 'no key update', alone: 'update' } as const;
@@ -160,19 +160,20 @@ function busy(cause: unknown): unknown {
 /**
  * Changes something in the competition: see the top of this file. Answers 409 (`ARCHIVED`) when its personal data has
  * been removed, unless `archived` is 'allow', which is for the few changes that are meant for an archived competition.
+ * `suspended: 'allow'` is for what its owners may still do in a suspended one.
  * Then answers what `checkRight` does, and 503 (`BUSY`) when others hold the competition or the account for too long.
  */
 export async function inCompetition<T, L extends Lock = 'share'>(
 	right: Right,
 	fn: (c: HeldCompetition<NoInfer<L>>) => Promise<T>,
-	{ lock, archived = 'refuse' }: { lock?: L; archived?: 'refuse' | 'allow' } = {}
+	{ lock, archived = 'refuse', suspended = 'refuse' }: { lock?: L; archived?: 'refuse' | 'allow'; suspended?: 'refuse' | 'allow' } = {}
 ): Promise<T> {
 	return transaction(async (tx, held) => {
 		const as: Lock = lock ?? 'share';
 		const [comp] = await inTime(tx.select().from(schema.competition).where(eq(schema.competition.id, right.competitionId)).for(STRENGTH[as]));
 		if (!comp) error(404, 'Tävlingen finns inte');
 		if (comp.anonymisedAt && archived === 'refuse') error(409, ARCHIVED);
-		await inTime(checkRight(tx, right, comp));
+		await inTime(checkRight(tx, right, comp, suspended));
 		const c = new Held(tx, comp, as as AtLeast<L>);
 		held.push(c);
 		return fn(c);

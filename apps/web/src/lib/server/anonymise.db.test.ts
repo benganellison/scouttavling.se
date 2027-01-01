@@ -18,7 +18,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { withoutAccount } = await import('./right.ts');
 	const { anonymiseCompetition, personalDataLeft, archivedLinkTarget } = await import('./anonymise.ts');
-	const { personalDataExport } = await import('./personalDataExport.ts');
+	const { personalDataFile } = await import('./testing/personalDataFile.ts');
 	const { personalDataOverdue } = await import('./siteAdmin.ts');
 	const { setNote } = await import('./testing/reports.ts');
 	const { computeResults, loadResultsInput } = await import('./results.ts');
@@ -271,7 +271,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 
 		expect(await personalDataLeft(comp.id)).toEqual({ patrols: 6, other: true });
 		expect(await overdue(slug)).toMatchObject({ patrols: 6, owners: 'Ägare Påhittad' });
-		const file = JSON.stringify(await personalDataExport(comp.id));
+		const file = JSON.stringify(await personalDataFile(comp.id));
 		for (const said of [
 			'Scout',
 			'"contact":{"name":"Ledande Påhittad"',
@@ -361,7 +361,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		const dump = JSON.stringify({ ps, scores, revs, conflict, cmd, sts, events });
 		expect(dump).not.toMatch(/Påhittad|example\.org/);
 		// The export has only the owner left, who keeps the account.
-		const { organisers, ...rest } = await personalDataExport(comp.id);
+		const { organisers, ...rest } = await personalDataFile(comp.id);
 		expect(organisers).toMatchObject([{ name: 'Ägare Påhittad', role: 'owner' }]);
 		expect(JSON.stringify(rest)).not.toMatch(/Påhittad|example\.org|070-/);
 		// Old links now point to the archived page.
@@ -611,7 +611,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 		await add(b);
 		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols, other: patrols === 0 });
 		expect(await overdue(b.comp.slug)).toMatchObject({ patrols, owners: 'Ägare Påhittad' });
-		const file = JSON.parse(JSON.stringify(await personalDataExport(b.comp.id)));
+		const file = JSON.parse(JSON.stringify(await personalDataFile(b.comp.id)));
 		expect(file).toMatchObject(exported as object);
 		// Nothing that opens a link or signs a command.
 		expect(JSON.stringify(file)).not.toMatch(new RegExp(`(key|hash|enc|jwk|prev|sha)-${b.mark}`));
@@ -649,7 +649,7 @@ describe.skipIf(!ok)('anonymiseCompetition (database)', async () => {
 	it('does not count the owners, and exports them all the same', async () => {
 		const b = await bare();
 		expect(await personalDataLeft(b.comp.id)).toEqual({ patrols: 0, other: false });
-		const { organisers } = await personalDataExport(b.comp.id);
+		const { organisers } = await personalDataFile(b.comp.id);
 		expect(organisers).toEqual([{ name: 'Ägare Påhittad', memberNo: `t-${b.mark}-1`, email: null, role: 'owner' }]);
 	});
 

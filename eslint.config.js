@@ -35,8 +35,6 @@ const OUTSIDE_THE_ENTRY = [
 	'apps/web/src/lib/server/siteAdmin.ts',
 	// Organisations outside Scoutnet and who represents them, which belong to no competition.
 	'apps/web/src/lib/server/organisations.ts',
-	// Reads everything as it was at one moment, also in an archived competition.
-	'apps/web/src/lib/server/personalDataExport.ts',
 	// Run by hand: makes a new competition, which nobody else sees until it is done.
 	'apps/web/src/lib/server/gokappImport.ts'
 ];

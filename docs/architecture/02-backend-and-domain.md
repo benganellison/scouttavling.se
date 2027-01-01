@@ -651,7 +651,7 @@ Why it works this way: [ADR-0016](../adr/0016-removed-patrols-are-kept-until-per
 
 Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-through-one-entry.md). Code: `lib/server/inCompetition.ts`, whose comments are the reference, also for which change takes which lock (`Lock`).
 
-- **The entry:** `inCompetition(right, fn, { lock, archived })` opens the transaction, locks the competition's row, checks that its personal data has not been removed, checks the right, and calls `fn` with a handle (`HeldCompetition`). The handle has the transaction (`c.tx`) and the competition as it was when it was locked (`c.comp`).
+- **The entry:** `inCompetition(right, fn, { lock, archived, suspended })` opens the transaction, locks the competition's row, checks that its personal data has not been removed, checks the right, and calls `fn` with a handle (`HeldCompetition`). The handle has the transaction (`c.tx`) and the competition as it was when it was locked (`c.comp`).
 - **The right** (`lib/server/right.ts`) says which competition, who asks, and by what. `requireCompetition` and `requireNextEditionSource` return it as `right`, and a page passes it on to whatever saves. The entry answers as the page does when it lets somebody in, after the 409 for an archived competition:
 
   | Made by | For | Checked | Otherwise |
@@ -678,7 +678,7 @@ Why it works this way: [ADR-0017](../adr/0017-changes-in-a-competition-go-throug
 - **Roles** in a competition need no lock of their own, since they change only under `alone`.
 - **The change feed:** `recordChange(c, kind, id)` notes a change. The entry saves what was noted last in the transaction, each change once.
 - **After the personal-data removal** a change is answered with 409 and the reason (`ARCHIVED`). A form that keeps what was typed shows it there (`unlessArchived`). A phone gets the answer it would get to its next request (`asPhone`, `field/device.ts`), also when it went with its station. `archived: 'allow'` is for the few changes meant for an archived competition.
-- **In a suspended competition** the entry refuses what organisers and links change.
+- **In a suspended competition** the entry refuses what organisers and links change. `suspended: 'allow'` is for the personal-data export, which reads and is logged in one transaction.
 - **Several competitions:** `inEditions` takes all editions of a series, for what they share, and then the series. An edition is changed with its own handle, which answers 423 when it is suspended. What the editions share, and the other editions, can still be changed. It asks for a `SeriesRight`, which `requireSeries` returns. `changeLook` (`assets.ts`) uses it for the look of a series, and the ordinary entry for an edition's own. A competition made in the same transaction gets its handle from `inNewCompetition`, which checks the account of whoever creates it, or `newCompetition`.
 - **The distribution** locks all patrols before it reads what it calculates from, and is one change without an id. Phones then fetch their pack, which has every patrol's start.
 - **Checked by** the types, lint rules that list the files that write outside the entry and those that use `withoutAccount` or `byLink`, tests that run each writer before, during and after the removal, and a test that runs every action of the organisers' and site admins' pages with and without the right (CONTRIBUTING "Shared code").

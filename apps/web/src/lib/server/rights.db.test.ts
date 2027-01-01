@@ -2,7 +2,7 @@
  * Integration test against the dev/CI database. Every action on the organisers' and site admins' pages, with and
  * without the right.
  *
- * A NEW ACTION under routes/admin or routes/site-admin, or a POST, PUT, PATCH or DELETE in a +server.ts there: add it to `ACTIONS`, or to
+ * A NEW ACTION under routes/admin or routes/site-admin, or a method in a +server.ts there: add it to `ACTIONS`, or to
  * `NOTHING_TO_CHECK` with the reason.
  * All data is invented and removed afterwards.
  */
@@ -40,7 +40,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		for (const [name, action] of Object.entries((await page()).actions ?? {})) actions.set(`${folder} ${name}`, action);
 	for (const [folder, endpoint] of [...routeModules<Record<string, Action>>('+server.ts')].filter(forOrganisersOrSiteAdmins))
 		for (const [method, handler] of Object.entries(await endpoint()))
-			if (['POST', 'PUT', 'PATCH', 'DELETE', 'fallback'].includes(method)) actions.set(`${folder} ${method}`, handler);
+			if (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'fallback'].includes(method)) actions.set(`${folder} ${method}`, handler);
 
 	const made = { users: [] as string[], comps: [] as string[], series: [] as string[], organisations: [] as string[] };
 	afterAll(async () => {
@@ -185,6 +185,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 	const restorePatrol: Row = { form: (w) => ({ id: w.removed.id }) };
 	const restoreMembers: Row = { form: (w) => ({ id: w.removedMember }) };
 
+	const EXPORT = 'admin/[slug]/personuppgifter.json GET';
 	const SHOW_YEAR = 'admin/series/[slug] archive';
 	const ACTIONS: Record<string, Row> = {
 		'admin/[slug] status': { form: () => ({ to: 'draft' }) },
@@ -238,6 +239,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 			form: (w) => ({ name: 'Påhittade 2100', slug: `${w.comp.slug}-2100`, date_0: '2100-05-15', date_1: '2100-05-16', date_2: '2100-05-17' })
 		},
 		'admin/[slug]/anonymise default': { form: (w) => ({ confirm: w.comp.name }), closedFirst: true },
+		[EXPORT]: {},
 		'admin/series/[slug] appearance': { form: () => ({ accentColor: '#003660' }) },
 		'admin/series/[slug] upload': { form: () => ({ kind: 'event_logo', file: picture() }) },
 		'admin/series/[slug] removeImage': { form: () => ({ kind: 'cover' }) },
@@ -269,6 +271,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		'site-admin/o/[id] remove': { form: (w) => ({ representative: w.representative, reason }), params: (w) => ({ id: w.organisation.id }) }
 	};
 	const NOTHING_TO_CHECK: Record<string, string> = {
+		'admin/[slug]/results.csv GET': 'saves nothing: the results, without personal data',
 		'admin/[slug]/live ack': 'saves nothing: remembers who has seen an alarm until the server restarts',
 		'admin/[slug]/live/paper go': 'saves nothing: leads to the patrol',
 		'admin/o/[id] add': 'for those who represent the organisation: representatives.db.test.ts',
@@ -283,13 +286,13 @@ describe.skipIf(!ok)('rights (database)', async () => {
 
 	const isPlatforms = (name: string) => name.startsWith('site-admin/');
 	const isSeries = (name: string) => name.startsWith('admin/series/');
-	const alsoInASuspendedCompetition = (name: string) => isSeries(name) && name !== SHOW_YEAR;
+	const alsoInASuspendedCompetition = (name: string) => name === EXPORT || (isSeries(name) && name !== SHOW_YEAR);
 	const signedIn = (w: W, name: string) => (isPlatforms(name) ? w.admin : w[ACTIONS[name].insteadOfOwner ?? 'owner']);
 
 	async function act(w: W, name: string, userId: string) {
 		const { form, params } = ACTIONS[name];
 		const { slug } = isSeries(name) || name.startsWith('site-admin/s/') ? w.series : w.comp;
-		const event = pageEvent({ slug, userId, siteAdmin: userId === w.admin, form: form?.(w) ?? {}, params: params?.(w) });
+		const event = pageEvent({ slug, userId, siteAdmin: userId === w.admin, form: name.endsWith(' GET') ? undefined : (form?.(w) ?? {}), params: params?.(w) });
 		return actions.get(name)!(event);
 	}
 	const hold = async (tx: Tx, w: W) => {
@@ -372,6 +375,16 @@ describe.skipIf(!ok)('rights (database)', async () => {
 	it.each(Object.keys(ACTIONS).filter(alsoInASuspendedCompetition))('%s is saved also in a suspended competition', (name) =>
 		expectSavedAfter(suspendCompetition, name)
 	);
+
+	it('an export of personal data is logged', async () => {
+		const w = await somethingToChangeForEveryAction();
+		const file = await ((await act(w, EXPORT, w.owner)) as Response).json();
+		const logged = await db.select().from(schema.auditLog).where(eq(schema.auditLog.competitionId, w.comp.id));
+		expect(logged).toMatchObject([
+			{ actorUserId: w.owner, actorKind: 'user', action: 'competition.export_personal_data', seriesId: w.series.id, details: { patrols: file.patrols.length } }
+		]);
+		expect(file.patrols).toHaveLength(3);
+	});
 
 	it('a year is shown or hidden although another year in the series is suspended', async () => {
 		const w = await somethingToChangeForEveryAction();

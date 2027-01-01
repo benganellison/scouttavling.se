@@ -24,7 +24,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 	const { registerPatrol, updateRegistration } = await import('./registration.ts');
 	const { listConflicts } = await import('./reports.ts');
 	const { anonymiseCompetition, archivedLinkTarget, personalDataLeft } = await import('./anonymise.ts');
-	const { personalDataExport } = await import('./personalDataExport.ts');
+	const { personalDataFile } = await import('./testing/personalDataFile.ts');
 	const { personalDataOverdue } = await import('./siteAdmin.ts');
 	const { computeResults, loadResultsInput } = await import('./results.ts');
 	const { redeemInvite } = await import('./field/join.ts');
@@ -409,7 +409,7 @@ describe.skipIf(!ok)('what is deleted for good (database)', async () => {
 		it('comes after an export that says what is removed, when, by whom and which way', async () => {
 			await register('Kvar');
 			await removedPatrol();
-			const file = await personalDataExport(comp.id);
+			const file = await personalDataFile(comp.id);
 			const removed = { at: expect.any(Date), by: 'Hjälpare Påhittad', via: 'organiser' };
 			const none = { at: null, by: null, via: null };
 			expect(file.patrols).toMatchObject([

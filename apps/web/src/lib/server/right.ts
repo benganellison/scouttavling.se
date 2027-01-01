@@ -155,19 +155,23 @@ async function organisesSeriesOrEdition(tx: Tx, seriesId: string, userId: string
 
 /**
  * Throws what the person is answered at the door when the right is gone: 403, or 404 for a site admin, and 423 in a
- * suspended competition. Call it with the competition locked, and `comp` as it then is.
+ * suspended competition unless `suspended` is 'allow'. Call it with the competition locked, and `comp` as it then is.
  */
-export async function checkRight(tx: Tx, right: Right, comp: CompRow): Promise<void> {
+export async function checkRight(tx: Tx, right: Right, comp: CompRow, suspended: 'refuse' | 'allow'): Promise<void> {
 	const who = CompetitionRight.who(right);
 	if (who.as === 'no account') return;
-	if (who.as === 'link') return refuseIfSuspended(comp);
+	const closed = suspended === 'refuse' && !!comp.suspendedAt;
+	if (who.as === 'link') {
+		if (closed) refuseIfSuspended(comp);
+		return;
+	}
 	if (who.as === 'site admin') {
 		if (!(await isSiteAdmin(tx, who.userId))) notFound();
 		return;
 	}
 	const may = who.temporaryAccess ? await hasAccess(tx, comp.id, who) : (await holdAccount(tx, who.userId)) && (await hasRole(tx, comp.id, who));
 	if (!may) error(403, NOT_YOUR_COMPETITION);
-	if (comp.suspendedAt) error(423, COMPETITION_SUSPENDED);
+	if (closed) error(423, COMPETITION_SUSPENDED);
 }
 
 /** Throws 403, or 404 for a site admin. Call it with the series locked, after its editions when they are needed too. */
