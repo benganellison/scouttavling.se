@@ -40,8 +40,8 @@ export const BUSY = 'Många sparar just nu, så ändringen sparades inte. Förs�
  *   wait for each other, only for `alone`.
  * - `edit`: changes the competition's own row, creates, restores or permanently deletes patrols, saves the organisers'
  *   patrol form, or edits the setup (stations, classes, days, codes, distribution). One at a time; phones and other
- *   `share` don't wait. Also the personal-data export: what is reported while it reads can be in one of its lists and
- *   not in another.
+ *   `share` don't wait. Also the personal-data export: what others save with `share` while it reads can be in one of
+ *   its lists and not in another.
  * - `alone`: the only one that changes anything, phones included: personal-data removal, ownership, suspension, and what
  *   depends on there being no scores or patrols (deleting a station or a class, and saving a station where an item goes
  *   or counts in another way).
