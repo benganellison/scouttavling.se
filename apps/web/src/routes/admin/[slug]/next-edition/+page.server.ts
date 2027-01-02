@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { createNextEdition, EditionExists, planNextEdition, requireNextEditionSource, slugTaken } from '#lib/server/series.ts';
-import { askForNextYear, OwnerRefused, refusedForNextYear } from '#lib/server/owningOrganisation.ts';
+import { askForNextYear, openAgainForNextYear, OwnerRefused, refusedForNextYear } from '#lib/server/owningOrganisation.ts';
 import { db } from '#lib/server/db/index.ts';
 import * as v from 'valibot';
 import { checkField, formInput, isoDate, optionalIsoDate, parseForm, requiredText, type FieldErrors } from '#lib/server/forms.ts';
@@ -60,10 +60,14 @@ export const actions = {
 		});
 		const ownerRefused = await refusedForNextYear(db, user.id, comp, values.owner);
 		if (ownerRefused) errors.owner = ownerRefused;
-		if (!r.ok || Object.keys(errors).length) return fail(400, { errors, values });
+		const asked = input.ownerAsked !== undefined;
+		if (!r.ok || Object.keys(errors).length) {
+			const openAgain = asked && !errors.owner ? await openAgainForNextYear(db, comp) : null;
+			return fail(400, { errors: openAgain ? { ...errors, owner: openAgain } : errors, values });
+		}
 		const { name, registrationOpensOn: opens, registrationClosesOn: closes } = r.data;
 		const { dates } = values;
-		const owner = { sent: values.owner, asked: input.ownerAsked !== undefined };
+		const owner = { sent: values.owner, asked };
 		let created;
 		try {
 			created = await createNextEdition(right, { name, slug, dates, registrationOpensOn: opens || null, registrationClosesOn: closes || null, owner }, user.id);

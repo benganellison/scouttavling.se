@@ -201,6 +201,23 @@ export async function refusedForNextYear(q: Queryable, userId: string, from: Own
 		: `Organisationen ${ask.stopped} är stoppad, och du har ingen annan organisation att välja. Tävlingen kan inte skapas.`;
 }
 
+const openAgain = (name: string | null) => `Organisationen ${name} är öppen igen, och blir arrangerande organisation om du skapar tävlingen nu.`;
+
+/**
+ * What to say beside the other errors when the form for next year's competition asked, and doesn't when it comes back: the
+ * choice is then gone. null when the organisation isn't one outside Scoutnet that is open. Never a reason to refuse by itself.
+ */
+export async function openAgainForNextYear(q: Queryable, from: OwnerColumns): Promise<string | null> {
+	const present = fromColumns(from);
+	if (present?.kind !== 'organisation') return null;
+	const o = schema.organisation;
+	const [open] = await q
+		.select({ name: o.name })
+		.from(o)
+		.where(and(eq(o.id, present.no), isNull(o.stoppedAt)));
+	return open ? openAgain(open.name) : null;
+}
+
 /** What the form for next year's competition sent. */
 export interface NextYearChoice {
 	/** The key of the chosen organisation, or ''. */
@@ -221,10 +238,7 @@ export async function ownerForNextYear(tx: Tx, userId: string, from: OwnerColumn
 	if (!stopped && !openedSinceAsked) return owner;
 	const chosen = sent && (await chooseOwner(tx, userId, sent));
 	if (chosen) return chosen;
-	throw new OwnerRefused(
-		(await refusedForNextYear(tx, userId, from, sent)) ??
-			`Organisationen du valde kan inte användas. Organisationen ${owner.ownerGroupName} är öppen igen, och blir arrangerande organisation om du skapar tävlingen nu.`
-	);
+	throw new OwnerRefused((await refusedForNextYear(tx, userId, from, sent)) ?? `Organisationen du valde kan inte användas. ${openAgain(owner.ownerGroupName)}`);
 }
 
 /** What an organisation outside Scoutnet owns, and never what a kår with the same number does. */

@@ -753,6 +753,37 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 				expect(await nextOf(other)).toBeUndefined();
 			});
 
+			it('says that the organisation is open again when the form must be corrected, and then gets it', async () => {
+				const o = await stopped();
+				await inKar(o.who);
+				const c = await competition(o, { ownerGroupName: 'Ännu äldre föreningen' });
+				await reopen(o);
+				expect(await sendNext(o, c, { name: 'x', owner: 'kar:901', ownerAsked: '1' })).toMatchObject({
+					status: 400,
+					data: {
+						errors: {
+							name: expect.any(String),
+							owner: 'Organisationen Gamla föreningen är öppen igen, och blir arrangerande organisation om du skapar tävlingen nu.'
+						}
+					}
+				});
+				expect(await nextForm(o, c)).toMatchObject({ askOwner: null });
+				await redirected(sendNext(o, c));
+				expect(await nextOf(c)).toMatchObject(o.owner);
+			});
+
+			it('says nothing of the organisation when the form must be corrected but didn’t ask, or when that is a kår', async () => {
+				const o = await organisation();
+				for (const [owner, sent] of [
+					[o.owner, {}],
+					[KAR, { owner: 'kar:901', ownerAsked: '1' }]
+				] as const) {
+					const answer = await sendNext(o, await competition(o, owner), { name: 'x', ...sent });
+					expect(answer).toMatchObject({ status: 400, data: { errors: { name: expect.any(String) } } });
+					expect(answer).not.toHaveProperty('data.errors.owner');
+				}
+			});
+
 			it('keeps its owning organisation when a choice is sent that the form didn’t ask for, and always when that is a kår', async () => {
 				const o = await organisation();
 				await inKar(o.who);
