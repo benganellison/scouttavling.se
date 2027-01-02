@@ -20,6 +20,8 @@ If the association changes its name, a site admin renames it. Its series and its
 
 An association that no longer arranges competitions can be stopped. It can't be chosen for new competitions or series, but those it already has work as before and still show its name. Whoever creates next year's competition from one of them is told why, and chooses another organisation from their own list. A site admin can open it again, and its representatives can then choose it at once.
 
+https://github.com/user-attachments/assets/b5258384-51ba-4b15-b09c-8aa23e72839c
+
 ### Byta arrangerande organisation
 
 If the wrong organisation is shown as arranger, an owner of the competition changes it in the settings, to one of their own kårer or an organisation they represent. Organisers see which it is and whom to ask, and can still save the other settings. If the owners can't do it themselves, a site admin can do it for them, with a reason. The audit log shows every change, with the organisation before and after.

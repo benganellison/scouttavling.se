@@ -11,7 +11,7 @@
 | `11-skyltar-och-koder.mp4` | Station signs and code sheets, same style | **Not in git.** Uploaded the same way (2027-01-01) and linked from `docs/FEATURES.md` |
 | `12-organisation-utanfor-scoutnet.mp4` | An organisation outside Scoutnet, its representative's first competition, and another representative, same style | **Not in git.** Uploaded the same way (2027-01-01) and linked from `docs/FEATURES.md` |
 | `13-byta-arrangerande-organisation.mp4` | Another owning organisation, by an owner and by a site admin, same style | **Not in git.** Uploaded the same way (2027-01-01) and linked from `docs/FEATURES.md` |
-| `14-byta-namn-och-stoppa.mp4` | An organisation that changes its name and is stopped, and next year's competition with another, same style | **Not in git.** Linked from `docs/FEATURES.md` |
+| `14-byta-namn-och-stoppa.mp4` | An organisation that changes its name and is stopped, and next year's competition with another, same style | **Not in git.** Uploaded the same way (2027-01-02) and linked from `docs/FEATURES.md` |
 | `features/*.png` | Pictures in `docs/FEATURES.md`: the top of screenshots from the e2e suites (`apps/web/e2e/screenshots/`), 390 px wide for phones and 1100 px for desktop, 128 colours | Committed here |
 
 All data shown is invented (seed data and UAT fixtures).
