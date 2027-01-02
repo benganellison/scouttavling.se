@@ -25,7 +25,7 @@ export async function GET(event) {
 			});
 			return file;
 		},
-		{ lock: 'alone', archived: 'allow', suspended: 'allow' }
+		{ lock: 'edit', archived: 'allow', suspended: 'allow' }
 	);
 	return new Response(JSON.stringify(body, null, 2), {
 		headers: {

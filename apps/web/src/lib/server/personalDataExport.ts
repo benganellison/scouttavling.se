@@ -23,7 +23,7 @@ export interface PersonalDataFile {
  * before "Ta bort personuppgifter"), with the owners. Worked out from the list in personalData.ts. Link
  * tokens and keys are never part of it. The caller logs it.
  */
-export async function personalDataExport({ tx, id }: HeldCompetition<'alone'>): Promise<PersonalDataFile> {
+export async function personalDataExport({ tx, id }: HeldCompetition<'edit'>): Promise<PersonalDataFile> {
 	const loaded: { table: PersonalTable; rows: Row[] }[] = [];
 	for (const table of PERSONAL_DATA) if (table.section) loaded.push({ table, rows: await rowsOf(tx, table, id) });
 	const names = await loadNames(tx, id, userIdsIn(loaded));
