@@ -14,6 +14,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('saving a patrol (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { inCompetition } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { PatrolNumberTaken, createPatrol, savePatrols, updatePatrol } = await import('./patrols.ts');
 	const { registerPatrol, updateRegistration } = await import('./registration.ts');
 	const { savePatrol } = await import('../../routes/admin/[slug]/patrols/patrolForm.server.ts');
@@ -64,8 +65,8 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 	const leading = (firstName: string, lastName = 'Påhittad') => ({ firstName, lastName, isLeader: true });
 	const following = (firstName: string, lastName = 'Påhittad') => ({ firstName, lastName, isLeader: false });
 	const by = { via: 'organiser' as const, userId: null };
-	const create = (values: Parameters<typeof createPatrol>[1]) => inCompetition(comp.id, (c) => createPatrol(c, values, by), { lock: 'edit' });
-	const update = (id: string, values: Parameters<typeof updatePatrol>[2]) => inCompetition(comp.id, (c) => updatePatrol(c, id, values, by));
+	const create = (values: Parameters<typeof createPatrol>[1]) => inCompetition(withoutAccount(comp.id), (c) => createPatrol(c, values, by), { lock: 'edit' });
+	const update = (id: string, values: Parameters<typeof updatePatrol>[2]) => inCompetition(withoutAccount(comp.id), (c) => updatePatrol(c, id, values, by));
 	const scout = (firstName: string, lastName = 'Påhittad', troopText?: string) => ({ firstName, lastName, ...(troopText === undefined ? {} : { troopText }) });
 	const registration = (patrolName: string) => ({
 		patrolName,
@@ -216,7 +217,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		it("does nothing to another competition's patrol, or one that is gone", async () => {
 			const { id } = await create({ name: 'Ekorrarna' });
 			const other = await newCompetition();
-			expect(await inCompetition(other.id, (c) => updatePatrol(c, id, { name: 'Kapad', members: [] }, by))).toBe(false);
+			expect(await inCompetition(withoutAccount(other.id), (c) => updatePatrol(c, id, { name: 'Kapad', members: [] }, by))).toBe(false);
 			expect((await patrolOf(id)).name).toBe('Ekorrarna');
 			await db.delete(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id));
 			expect(await update(id, { name: 'Borta', members: [scout('Alva')] })).toBe(false);
@@ -472,7 +473,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		it('by an edit under way: a registration waits for it and takes the next number', async () => {
 			const { id } = await create({ name: 'Ettan' });
 			let registered: ReturnType<typeof registerPatrol> | undefined;
-			await inCompetition(comp.id, async (c) => {
+			await inCompetition(withoutAccount(comp.id), async (c) => {
 				await updatePatrol(c, id, { number: 102 }, by);
 				registered = registerPatrol(comp.id, registration('Tvåan'));
 				await new Promise((r) => setTimeout(r, 300));
@@ -487,7 +488,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			const creating = async () => {
 				expect(await update(id, { name: 'Ändrad' })).toBe(true); // would time out if it waited
 			};
-			await inCompetition(comp.id, creating, { lock: 'edit' });
+			await inCompetition(withoutAccount(comp.id), creating, { lock: 'edit' });
 		});
 	});
 
@@ -495,7 +496,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		it('creates and updates them, and tells phones once', async () => {
 			const { id } = await create(full);
 			const { ids: saved } = await inCompetition(
-				comp.id,
+				withoutAccount(comp.id),
 				(c) =>
 					savePatrols(
 						c,
@@ -525,7 +526,7 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			const ids = (await Promise.all(Array.from({ length: 6 }, (_, i) => create({ name: `Patrull ${i}` })))).map((p) => p.id);
 			const save = (list: string[], troop: string) =>
 				inCompetition(
-					comp.id,
+					withoutAccount(comp.id),
 					(c) =>
 						savePatrols(
 							c,
@@ -560,19 +561,19 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 		const saved = async () => (await loadPatrols(comp.id))[0];
 
 		it('a patrol may be saved without a patrol leader, also when the contact is to be that person', async () => {
-			expect(await savePatrol(comp.id, null, withMembers(form({}), [{ first: 'Alva' }]))).toEqual({ number: 7 });
+			expect(await savePatrol(withoutAccount(comp.id), null, withMembers(form({}), [{ first: 'Alva' }]))).toEqual({ number: 7 });
 			expect(await saved()).toMatchObject({ leaderName: null, contactName: null, contactIsLeader: false });
 			const { id } = await saved();
-			await savePatrol(comp.id, id, withMembers(form({ contactIsLeader: 'on', contactName: 'Kvar i fältet' }), [{ first: 'Alva' }]));
+			await savePatrol(withoutAccount(comp.id), id, withMembers(form({ contactIsLeader: 'on', contactName: 'Kvar i fältet' }), [{ first: 'Alva' }]));
 			expect(await saved()).toMatchObject({ leaderName: null, contactName: null, contactIsLeader: true });
 		});
 
 		it('the marked member leads, keeps leading under a new name, and the contact follows', async () => {
-			await savePatrol(comp.id, null, withMembers(form({ contactIsLeader: 'on' }), [{ first: 'Alva' }, { first: 'Bo' }], 1));
+			await savePatrol(withoutAccount(comp.id), null, withMembers(form({ contactIsLeader: 'on' }), [{ first: 'Alva' }, { first: 'Bo' }], 1));
 			const { id } = await saved();
 			const [alva, bo] = await membersOf(id);
 			await savePatrol(
-				comp.id,
+				withoutAccount(comp.id),
 				id,
 				withMembers(
 					form({ contactIsLeader: 'on' }),
@@ -585,15 +586,15 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 			);
 			expect(await saved()).toMatchObject({ leaderName: 'Bosse Påhittad', contactName: 'Bosse Påhittad' });
 			expect((await membersOf(id)).find((m) => m.firstName === 'Bosse')?.id).toBe(bo.id);
-			await savePatrol(comp.id, id, withMembers(form({ contactName: 'Kim Testsson' }), [{ id: bo.id, first: 'Bosse' }], 0));
+			await savePatrol(withoutAccount(comp.id), id, withMembers(form({ contactName: 'Kim Testsson' }), [{ id: bo.id, first: 'Bosse' }], 0));
 			expect(await saved()).toMatchObject({ leaderName: 'Bosse Påhittad', contactName: 'Kim Testsson', contactIsLeader: false });
 		});
 
 		it('a number in use gives an error at the field, for a new patrol and an edit', async () => {
-			await savePatrol(comp.id, null, form({}));
+			await savePatrol(withoutAccount(comp.id), null, form({}));
 			const { id } = await create({ name: 'Åttan', number: 8 });
 			for (const patrolId of [null, id]) {
-				const res = await savePatrol(comp.id, patrolId, form({ name: 'Ny' }));
+				const res = await savePatrol(withoutAccount(comp.id), patrolId, form({ name: 'Ny' }));
 				expect(res.error?.data.errors).toEqual({ number: 'Nummer 7 används redan' });
 			}
 			expect((await patrolOf(id)).name).toBe('Åttan');
@@ -601,9 +602,9 @@ describe.skipIf(!ok)('saving a patrol (database)', async () => {
 
 		it('a status a phone has changed since the form was opened is kept, unless the organiser changed it too', async () => {
 			const { id } = await create({ name: 'Ekorrarna', number: 7, status: 'active' });
-			await savePatrol(comp.id, id, form({ statusWas: 'registered', status: 'registered' }));
+			await savePatrol(withoutAccount(comp.id), id, form({ statusWas: 'registered', status: 'registered' }));
 			expect((await patrolOf(id)).status).toBe('active');
-			await savePatrol(comp.id, id, form({ statusWas: 'registered', status: 'resigned' }));
+			await savePatrol(withoutAccount(comp.id), id, form({ statusWas: 'registered', status: 'resigned' }));
 			expect((await patrolOf(id)).status).toBe('resigned');
 		});
 	});

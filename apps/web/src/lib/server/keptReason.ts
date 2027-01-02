@@ -1,23 +1,22 @@
-/** A site admin's reason where it is easy to write somebody's number: what the audit log must never hold is refused. */
+/**
+ * A site admin's reason is kept in the audit log for ever. `keptReason` is the only way to get one that can be stored: it
+ * refuses what the log must never hold (docs/architecture/04-security-and-operations.md §10.3).
+ */
 import * as v from 'valibot';
 import { numberInText } from '#lib/identityNumbers.ts';
-import { reasonError } from './audit.ts';
+import { MAX_REASON, MIN_REASON, isTooLong, isTooShort } from '#lib/reasonLength.ts';
 import { checkField } from './forms.ts';
+
+declare const checked: unique symbol;
+export type KeptReason = string & { readonly [checked]: true };
 
 /** A NUL: PostgreSQL can't store it, and would answer with an error. */
 export const noNul = v.check<string, string>((s) => !s.includes('\0'), 'Texten innehåller ett tecken som inte går att spara.');
 
-const withoutInvisible = (s: string) => s.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
-const lengthError = (s: string) => reasonError(s) ?? reasonError(withoutInvisible(s));
-
-/** The field alone. What numbers it holds is `numberInReason`, which needs to know whose they could be. */
-export const reasonField = v.pipe(
-	v.optional(v.string(), ''),
-	v.trim(),
-	v.check(
-		(s) => !lengthError(s),
-		(issue) => lengthError(issue.input)!
-	),
+const reasonField = v.pipe(
+	v.string(),
+	v.check((s) => !isTooShort(s), `Skriv en anledning (minst ${MIN_REASON} tecken).`),
+	v.check((s) => !isTooLong(s), `Anledningen får vara högst ${MAX_REASON} tecken.`),
 	noNul
 );
 
@@ -26,10 +25,15 @@ interface KnownNumbers {
 	orgNo?: string;
 }
 
-/** What to say when the reason holds a number that mustn't be stored, or null. */
-export function numberInReason(text: string, { memberNos, orgNo = '' }: KnownNumbers): string | null {
+/**
+ * `typed` is what the form sent: a missing field or a file counts as empty. `memberNos` are those that have to do with it,
+ * also one typed beside it that its own field refuses. `orgNo` is the one number that the reason may hold.
+ */
+export function keptReason(typed: unknown, { memberNos, orgNo = '' }: KnownNumbers): { reason: KeptReason } | { error: string } {
+	const text = typeof typed === 'string' ? typed.trim() : '';
+	const wrong = checkField(reasonField, text);
+	if (wrong) return { error: wrong };
 	const found = numberInText(text, { memberNos, orgNo });
-	return found ? `Anledningen innehåller ${found}. Ta bort det, för anledningen sparas för alltid.` : null;
+	if (found) return { error: `Anledningen innehåller ${found}. Ta bort det, för anledningen sparas för alltid.` };
+	return { reason: text as KeptReason };
 }
-
-export const wrongReason = (text: string, known: KnownNumbers): string | null => checkField(reasonField, text) ?? numberInReason(text, known);

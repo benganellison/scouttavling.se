@@ -9,6 +9,9 @@ export const MEMBER_NO = /^\d{3,12}$/;
 /** What was typed without the spaces, also those from a paste (no-break spaces). */
 export const withoutSpaces = (s: string) => s.replace(/\s+/g, '');
 
+/** What shows of the text: zero-width characters, blank letters and the like are left out. */
+export const withoutInvisible = (s: string) => s.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '');
+
 /** What may stand between the digits of one number: anything but letters and digits. */
 const GAP = String.raw`[^\p{L}\p{Nd}]*`;
 
@@ -64,6 +67,11 @@ const MONTH_NAME = String.raw`(?:jan|feb|mar|apr|maj|jun|jul|aug|sep|okt|nov|dec
 const BIRTH_DATE_AND_FOUR = new RegExp(String.raw`(?<!\d)(?:${DATE}|${DAY}${GAP}${MONTH_NAME}${GAP}${YEAR})${GAP}(?!${DATE})\d{4}(?!\d)`, 'iu');
 /** Dates that can't be the start of a personnummer: day first, or two in a row, with no four digits after them. */
 const WHOLE_DATES = new RegExp(String.raw`(?<!\d${GAP})(?:${DAY_FIRST}|${DATE}${GAP}${DATE})(?!\d|${GAP}\d{4}(?!\d))`, 'gu');
+const TIME_WITH_COLON = String.raw`(?:[01]?\d|2[0-3])(?::[0-5]\d){1,2}(?![.:]?\d)`;
+const DATE_AND_TIMES = new RegExp(
+	String.raw`(?<!\d${GAP})${DATE},? {1,2}${TIME_WITH_COLON}(?: ?\p{Pd} ?(?:${DATE},? {1,2})?${TIME_WITH_COLON})?(?!(?:${GAP}\d){4})`,
+	'gu'
+);
 /** Digits that say what they are: a date, a time, an amount in kronor and a year. */
 const HARMLESS = new RegExp(String.raw`(?<!\d)(?:${DATE}(?!\d)|(?<!\d[.:])${CLOCK}(?![.:]?\d)|\d{1,3}(?: \d{3})+ ?kr(?!\p{L})|${YEAR}(?!\d))`, 'gu');
 const LONG_NUMBER = new RegExp(String.raw`\d(?:${GAP}\d){5,}`, 'u');
@@ -94,12 +102,13 @@ function holdsPersonnummer(t: string): boolean {
  * than six digits, or one that is written as if some of it were a date, a time, an amount or a year.
  */
 export function numberInText(text: string, known: { memberNos: readonly string[]; orgNo: string }): string | null {
-	const t = text.normalize('NFKC');
+	const t = withoutInvisible(withoutInvisible(text).normalize('NFKC'));
 	if (/(?!\d)\p{Nd}/u.test(t)) return 'siffror med andra skrifttecken än 0–9';
 	const memberNos = known.memberNos.map((no) => no.normalize('NFKC').replace(/\D/g, ''));
 	if (memberNos.some((no) => no.length >= 3 && no.length <= 12 && alone(no).test(t))) return 'ett medlemsnummer';
 	const org = enteredOrgNo(known.orgNo);
 	const rest = 'orgNo' in org ? t.replace(alone(org.orgNo), ' ') : t;
-	if (BIRTH_DATE_AND_FOUR.test(rest) || holdsPersonnummer(rest.replace(WHOLE_DATES, ' x '))) return 'något som ser ut som ett personnummer';
-	return LONG_NUMBER.test(rest.replace(HARMLESS, ' ')) ? 'sex siffror eller fler i rad' : null;
+	if (BIRTH_DATE_AND_FOUR.test(rest) || holdsPersonnummer(rest.replace(DATE_AND_TIMES, ' x ').replace(WHOLE_DATES, ' x ')))
+		return 'något som ser ut som ett personnummer (skriv klockslag med kolon)';
+	return LONG_NUMBER.test(rest.replace(DATE_AND_TIMES, ' ').replace(HARMLESS, ' ')) ? 'sex siffror eller fler i rad' : null;
 }

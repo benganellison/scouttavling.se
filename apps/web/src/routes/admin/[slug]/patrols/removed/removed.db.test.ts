@@ -6,6 +6,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { databaseReady, databaseUrl } from '#lib/server/testing/dbTestEnv.ts';
+import { aReason } from '#lib/server/testing/reason.ts';
 
 const URL_ = databaseUrl();
 const ok = await databaseReady(URL_);
@@ -16,6 +17,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('pages for removed patrols and members (database)', async () => {
 	const { db, schema } = await import('#lib/server/db/index.ts');
 	const { inCompetition } = await import('#lib/server/inCompetition.ts');
+	const { withoutAccount } = await import('#lib/server/right.ts');
 	const p = await import('#lib/server/patrols.ts');
 	const { registerPatrol } = await import('#lib/server/registration.ts');
 	const { listAudit } = await import('#lib/server/audit.ts');
@@ -71,9 +73,10 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 	const scout = (firstName: string, isLeader = false) => ({ firstName, lastName: 'Påhittad', isLeader });
 	const by = () => ({ via: 'organiser' as const, userId: users.organiser });
 	const create = (name: string, members = [scout('Alva', true), scout('Bo')]) =>
-		inCompetition(comp.id, (c) => p.createPatrol(c, { name, trackId, members }, by()), { lock: 'edit' });
-	const remove = (id: string) => inCompetition(comp.id, (c) => p.removePatrol(c, id, by()));
-	const update = (id: string, values: Parameters<typeof p.updatePatrol>[2]) => inCompetition(comp.id, (c) => p.updatePatrol(c, id, values, by()));
+		inCompetition(withoutAccount(comp.id), (c) => p.createPatrol(c, { name, trackId, members }, by()), { lock: 'edit' });
+	const remove = (id: string) => inCompetition(withoutAccount(comp.id), (c) => p.removePatrol(c, id, by()));
+	const update = (id: string, values: Parameters<typeof p.updatePatrol>[2]) =>
+		inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, id, values, by()));
 	const state = async () => ({
 		patrols: await db
 			.select()
@@ -146,7 +149,7 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			userId: users.admin,
 			competitionId: comp.id,
 			role: 'organiser',
-			reason: 'Hjälper till på plats',
+			reason: aReason('Hjälper till på plats'),
 			expiresAt: new Date(Date.now() + 3600_000)
 		});
 		[{ id: trackId }] = await db.insert(schema.track).values({ competitionId: comp.id, name: 'Spårare', sort: 1 }).returning();
@@ -163,7 +166,7 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			await remove(id);
 			const wolves = (await state()).patrols.find((x) => x.name === 'Vargarna')!.id;
 			await update(wolves, { members: [scout('Cleo', true), scout('Eva')] });
-			await inCompetition(comp.id, (c) => p.updatePatrol(c, wolves, { members: [scout('Cleo', true)] }, { via: 'manage_link', userId: null }));
+			await inCompetition(withoutAccount(comp.id), (c) => p.updatePatrol(c, wolves, { members: [scout('Cleo', true)] }, { via: 'manage_link', userId: null }));
 
 			const page = await removed('organiser');
 			expect(page.patrols).toMatchObject([
@@ -394,7 +397,10 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			const { savePatrol } = await import('../patrolForm.server.ts');
 			const form = new FormData();
 			for (const [k, v] of Object.entries({ name: 'Ny', number: '101', status: 'registered' })) form.set(k, v);
-			expect(await answer(() => savePatrol(comp.id, id, form))).toMatchObject({ status: 404, body: { message: expect.stringContaining('Borttagna') } });
+			expect(await answer(() => savePatrol(withoutAccount(comp.id), id, form))).toMatchObject({
+				status: 404,
+				body: { message: expect.stringContaining('Borttagna') }
+			});
 		});
 	});
 
@@ -437,7 +443,7 @@ describe.skipIf(!ok)('pages for removed patrols and members (database)', async (
 			const { id, manageToken } = await register();
 			const params = { token: manageToken };
 			let saving!: Promise<unknown>;
-			await inCompetition(comp.id, async (c) => {
+			await inCompetition(withoutAccount(comp.id), async (c) => {
 				await p.removePatrol(c, id, by());
 				// The page still finds the patrol, and then has to wait for the removal.
 				saving = answer(() => managePage.actions.save(event('nobody', { params, form })));

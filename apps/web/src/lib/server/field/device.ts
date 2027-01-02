@@ -7,6 +7,7 @@ import { calculateJwkThumbprint, compactVerify, decodeProtectedHeader, type JWK 
 import { db, schema, type CompRow } from '#lib/server/db/index.ts';
 import { GRANT_TYP, type GrantClaims } from '#lib/field/protocol.ts';
 import { inCompetition, recordChange, type HeldCompetition } from '../inCompetition.ts';
+import { withoutAccount } from '../right.ts';
 import { signingKey, GRANT_ISSUER } from './keys.ts';
 
 export interface DeviceContext {
@@ -71,7 +72,7 @@ export async function authenticateDevice(request: Request, slug: string): Promis
 export async function inPhonesCompetition<T>(competitionId: string, fn: (c: HeldCompetition) => Promise<T>, gone: () => never): Promise<T> {
 	let entered = false;
 	try {
-		return await inCompetition(competitionId, (c) => {
+		return await inCompetition(withoutAccount(competitionId), (c) => {
 			entered = true;
 			return fn(c);
 		});

@@ -4,7 +4,7 @@ import { db } from '#lib/server/db/index.ts';
 import { organisationWithRepresentatives } from '#lib/server/organisations.ts';
 import { ownedByOrganisation } from '#lib/server/owningOrganisation.ts';
 import { representativeAction } from '#lib/server/representativeActions.ts';
-import { adminActor, requireSiteAdmin } from '#lib/server/siteAdmin.ts';
+import { requireSiteAdmin } from '#lib/server/siteAdmin.ts';
 
 function noSuchOrganisation(): never {
 	error(404, 'Organisationen finns inte');
@@ -20,6 +20,6 @@ export async function load(event) {
 }
 
 export const actions = {
-	add: (event) => representativeAction('add', event, adminActor(requireSiteAdmin(event), ''), noSuchOrganisation),
-	remove: (event) => representativeAction('remove', event, adminActor(requireSiteAdmin(event), ''), noSuchOrganisation)
+	add: (event) => representativeAction('add', event, { kind: 'site_admin', userId: requireSiteAdmin(event).id }, noSuchOrganisation),
+	remove: (event) => representativeAction('remove', event, { kind: 'site_admin', userId: requireSiteAdmin(event).id }, noSuchOrganisation)
 };

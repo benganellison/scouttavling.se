@@ -4,7 +4,7 @@
 
 	const HELP: Record<number, string> = {
 		404: 'Kontrollera adressen, eller gå till startsidan.',
-		403: 'Du är inloggad men har inte behörighet här.',
+		403: 'Kontrollera att du är inloggad med rätt konto.',
 		423: 'Arrangören och plattformen arbetar med saken. Försök igen senare.'
 	};
 	const status = $derived(page.status);

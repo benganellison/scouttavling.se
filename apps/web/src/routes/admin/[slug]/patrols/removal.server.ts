@@ -54,7 +54,7 @@ const orArchived =
 /** Brings patrols and members back. For every page that offers it. */
 export const restoreActions = {
 	restorePatrol: orArchived(async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug!, RESTORERS);
+		const { comp, right } = await requireCompetition(event, event.params.slug!, RESTORERS);
 		const form = parseForm(RestorePatrolSchema, formInput(await event.request.formData()));
 		if (!form.ok) return warn(PATROL_GONE);
 		const { id, anyway } = form.data;
@@ -62,7 +62,7 @@ export const restoreActions = {
 		const name = which ? `${which.number} ${which.name}` : '';
 		try {
 			const { result, overFull } = await inCompetition(
-				comp.id,
+				right,
 				async (c) => {
 					const res = await restorePatrol(c, id);
 					if (res.overFull && !anyway) throw new Full();
@@ -85,12 +85,12 @@ export const restoreActions = {
 	}),
 	/** One or several `id`, all brought back or, where the patrol is full, said not to be. */
 	restoreMembers: orArchived(async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug!, RESTORERS);
+		const { comp, right } = await requireCompetition(event, event.params.slug!, RESTORERS);
 		const form = parseForm(RestoreMembersSchema, formInput(await event.request.formData(), ['id']));
 		if (!form.ok) return warn(MEMBER_GONE);
 		const ids = form.data.id;
 		const removed = new Map((await removedIn(comp.id)).members.map((m) => [m.id, m]));
-		const results = await inCompetition(comp.id, (c) => restoreMembers(c, ids));
+		const results = await inCompetition(right, (c) => restoreMembers(c, ids));
 		const names = (result: string) => results.filter((r) => r.result === result && removed.has(r.id)).map((r) => fullName(removed.get(r.id)!));
 		const [back, full] = [names('restored'), names('full')];
 		const patrol = removed.get(ids[0]);
@@ -108,25 +108,25 @@ export const restoreActions = {
 /** "Radera permanent": only on Borttagna. */
 export const deleteActions = {
 	deletePatrol: orArchived(async (event) => {
-		const { comp, user, id } = await toDelete(event);
+		const { right, user, id } = await toDelete(event);
 		const result: DeletedForever = id
-			? await inCompetition(comp.id, (c) => deletePatrolForever(c, id, { kind: 'user', userId: user.id }), { lock: 'edit' })
+			? await inCompetition(right, (c) => deletePatrolForever(c, id, { kind: 'user', userId: user.id }), { lock: 'edit' })
 			: 'gone';
 		if (result === 'deleted') return ok('Patrullen är raderad permanent.');
 		return warn(result === 'present' ? 'Patrullen är återställd av någon annan, och raderades inte.' : 'Patrullen är redan raderad permanent.');
 	}),
 	deleteMember: orArchived(async (event) => {
-		const { comp, user, id } = await toDelete(event);
-		const result: DeletedForever = id ? await inCompetition(comp.id, (c) => deleteMemberForever(c, id, { kind: 'user', userId: user.id })) : 'gone';
+		const { right, user, id } = await toDelete(event);
+		const result: DeletedForever = id ? await inCompetition(right, (c) => deleteMemberForever(c, id, { kind: 'user', userId: user.id })) : 'gone';
 		if (result === 'deleted') return ok('Medlemmen är raderad permanent.');
 		return warn(result === 'present' ? 'Medlemmen är återställd av någon annan, och raderades inte.' : 'Medlemmen är redan raderad permanent.');
 	})
 };
 
 async function toDelete(event: RequestEvent) {
-	const { comp, user } = await requireCompetition(event, event.params.slug!, DELETERS);
+	const { right, user } = await requireCompetition(event, event.params.slug!, DELETERS);
 	const form = parseForm(DeleteSchema, formInput(await event.request.formData()));
-	return { comp, user, id: form.ok ? form.data.id : null };
+	return { right, user, id: form.ok ? form.data.id : null };
 }
 
 async function hasLeader(patrolId: string) {

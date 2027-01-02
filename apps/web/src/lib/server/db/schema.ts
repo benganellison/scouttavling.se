@@ -22,6 +22,7 @@ import {
 import { and, eq, getTableColumns, isNull, sql } from 'drizzle-orm';
 import type { DistinctValue, ItemMode, PatrolStatusValue } from '@scouttavling/domain';
 import { REMOVED_VIA } from '../../removedVia.ts';
+import type { KeptReason } from '../keptReason.ts';
 
 /*
  * Data model v0.1 — see docs/architecture/02-backend-and-domain.md.
@@ -841,7 +842,7 @@ export const siteAdminAccess = pgTable(
 			.notNull()
 			.references(() => competition.id, { onDelete: 'cascade' }),
 		role: competitionRole('role').notNull().default('organiser'),
-		reason: text('reason').notNull(),
+		reason: text('reason').$type<KeptReason>().notNull(),
 		grantedAt: timestamp('granted_at', { withTimezone: true }).notNull().defaultNow(),
 		expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 		/** Ended early by the site admin. */

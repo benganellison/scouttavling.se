@@ -20,6 +20,7 @@ import { schema, type Tx } from './db/index.ts';
 import { inCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { patrolsWith } from './patrols.ts';
 import { stationsOf, tracksOf } from './queries.ts';
+import type { Right } from './right.ts';
 
 export { CHECKPOINT_ITEM, DEFAULT_ITEM };
 
@@ -61,10 +62,10 @@ export type SaveResult = { ok: true } | { ok: false; status: 400 | 404; errors: 
  * Saves a station with its score items. Phones go on reporting, except when an item goes or is counted in another way:
  * that depends on there being no scores, also when it is saved. Then it starts again with the competition to itself.
  */
-export async function saveStation(competitionId: string, input: StationEdit): Promise<SaveResult> {
-	const saved = await inCompetition(competitionId, (c) => save(c, input), { lock: 'edit' });
+export async function saveStation(right: Right, input: StationEdit): Promise<SaveResult> {
+	const saved = await inCompetition(right, (c) => save(c, input), { lock: 'edit' });
 	if (saved !== 'needs alone') return saved;
-	return inCompetition(competitionId, (c) => save(c, input), { lock: 'alone' }) as Promise<SaveResult>;
+	return inCompetition(right, (c) => save(c, input), { lock: 'alone' }) as Promise<SaveResult>;
 }
 
 /** 'needs alone': nothing is saved, since it takes the lock `alone`. */
@@ -183,9 +184,9 @@ async function save(c: HeldCompetition<'edit'>, input: StationEdit): Promise<Sav
 }
 
 /** A new station ("Ny kontroll", 0–20 with style) on the given day, before that day's finish. */
-export const createStation = (competitionId: string, wantedDayId: string): Promise<string> =>
+export const createStation = (right: Right, wantedDayId: string): Promise<string> =>
 	inCompetition(
-		competitionId,
+		right,
 		async (c) => {
 			const { tx, comp } = c;
 			const ctx = await context(c);
@@ -212,9 +213,9 @@ export const createStation = (competitionId: string, wantedDayId: string): Promi
  * Deletes a station without scores, where no removed patrol starts. Returns an error message, or null when deleted.
  * Its codes, and the phones that joined with them, go with it, so phones wait.
  */
-export const deleteStation = (competitionId: string, id: string): Promise<{ status: 400 | 404; message: string } | null> =>
+export const deleteStation = (right: Right, id: string): Promise<{ status: 400 | 404; message: string } | null> =>
 	inCompetition(
-		competitionId,
+		right,
 		async (c) => {
 			const { tx } = c;
 			const { stations, days } = await context(c);
@@ -253,9 +254,9 @@ export const deleteStation = (competitionId: string, id: string): Promise<{ stat
 	);
 
 /** One step up or down within its day. false when it cannot move that way. */
-export const moveStation = (competitionId: string, id: string, dir: -1 | 1): Promise<boolean> =>
+export const moveStation = (right: Right, id: string, dir: -1 | 1): Promise<boolean> =>
 	inCompetition(
-		competitionId,
+		right,
 		async (c) => {
 			const ctx = await context(c);
 			const ordered = displayOrder(ctx.stations, ctx.days);

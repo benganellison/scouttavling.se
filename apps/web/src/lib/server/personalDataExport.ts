@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
-import { db, schema, type Tx } from './db/index.ts';
+import { schema, type Tx } from './db/index.ts';
+import type { HeldCompetition } from './inCompetition.ts';
 import { PERSONAL_DATA, exportOf, rowHoldsPersonalData, type PersonalTable, type ReadAs } from './personalData.ts';
 
 type Row = Record<string, unknown>;
@@ -20,30 +21,24 @@ export interface PersonalDataFile {
 /**
  * Everything that removal would remove about people in a competition, as JSON (GDPR access requests, or
  * before "Ta bort personuppgifter"), with the owners. Worked out from the list in personalData.ts. Link
- * tokens and keys are never part of it. The caller checks who asks, and logs it.
+ * tokens and keys are never part of it. The caller logs it.
  */
-export async function personalDataExport(competitionId: string): Promise<PersonalDataFile> {
-	return db.transaction(
-		async (tx) => {
-			const loaded: { table: PersonalTable; rows: Row[] }[] = [];
-			for (const table of PERSONAL_DATA) if (table.section) loaded.push({ table, rows: await rowsOf(tx, table, competitionId) });
-			const names = await loadNames(tx, competitionId, userIdsIn(loaded));
-			const sections: Record<string, Row[]> = {};
-			for (const { table, rows } of loaded) sections[table.section!] = rows.map((r) => write(table, r, names));
-			// One competition, and each member inside its patrol.
-			const { competition, patrols, members, ...rest } = sections;
-			const patrolIds = (section: string) => loaded.find((l) => l.table.section === section)!.rows.map((r) => r._patrol);
-			const patrolOfMember = patrolIds('members');
-			const ofPatrol = Map.groupBy(members, (_, i) => patrolOfMember[i]);
-			return {
-				exported: new Date().toISOString(),
-				competition: competition[0],
-				patrols: patrolIds('patrols').map((id, i) => ({ ...patrols[i], members: ofPatrol.get(id) ?? [] })),
-				...rest
-			};
-		},
-		{ isolationLevel: 'repeatable read', accessMode: 'read only' }
-	);
+export async function personalDataExport({ tx, id }: HeldCompetition<'alone'>): Promise<PersonalDataFile> {
+	const loaded: { table: PersonalTable; rows: Row[] }[] = [];
+	for (const table of PERSONAL_DATA) if (table.section) loaded.push({ table, rows: await rowsOf(tx, table, id) });
+	const names = await loadNames(tx, id, userIdsIn(loaded));
+	const sections: Record<string, Row[]> = {};
+	for (const { table, rows } of loaded) sections[table.section!] = rows.map((r) => write(table, r, names));
+	const { competition, patrols, members, ...rest } = sections;
+	const patrolIds = (section: string) => loaded.find((l) => l.table.section === section)!.rows.map((r) => r._patrol);
+	const patrolOfMember = patrolIds('members');
+	const ofPatrol = Map.groupBy(members, (_, i) => patrolOfMember[i]);
+	return {
+		exported: new Date().toISOString(),
+		competition: competition[0],
+		patrols: patrolIds('patrols').map((patrolId, i) => ({ ...patrols[i], members: ofPatrol.get(patrolId) ?? [] })),
+		...rest
+	};
 }
 
 /** The exported columns of a table's rows, by property name, and the patrol's id in `_patrol` for data about the patrol itself. */

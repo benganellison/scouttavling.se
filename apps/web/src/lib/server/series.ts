@@ -2,7 +2,7 @@ import { error, type RequestEvent } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { tookPart } from '@scouttavling/domain';
 import { db, schema, type Tx, type CompRow, type Queryable } from './db/index.ts';
-import { randomToken, requireUser, type CompetitionRole } from './auth.ts';
+import { randomToken, requireUser } from './auth.ts';
 import { inCompetition, newCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
@@ -14,6 +14,7 @@ import { getResults } from './results.ts';
 import { activeInvites, rotateInvite } from './invites.ts';
 import { addDays, editionShiftDays, shiftDate } from '#lib/series/dates.ts';
 import { seriesRole } from './ownership.ts';
+import { NOT_YOUR_COMPETITION, NOT_YOUR_SERIES, ORGANISERS, asSeriesOrganiser, byRole, type Right } from './right.ts';
 import { slugify } from '#lib/routing/slugs.ts';
 import { stripYear, yearIn } from '#lib/series/names.ts';
 import { stationsOf, tracksOf } from './queries.ts';
@@ -22,7 +23,7 @@ import { stationsOf, tracksOf } from './queries.ts';
  * Competition series and yearly editions (docs/architecture/05-series-and-archive.md).
  *
  * Permissions, kept simple: a user organises a series when they are owner or organiser of ANY of
- * its editions. There is no separate series membership table.
+ * its editions, or of the series itself (series_member, ownership.ts).
  */
 
 export type SeriesRow = typeof schema.series.$inferSelect;
@@ -57,8 +58,9 @@ export async function editionsOf(seriesId: string): Promise<CompRow[]> {
 /**
  * Loads a series and checks the user is owner/organiser of one of its editions, or a member of the
  * series itself (series_member, managed in "Ägare och arrangörer"). `seriesRole` is the latter.
+ * `right`: pass it to `inEditions`.
  */
-export async function requireSeries(event: RequestEvent, slug: string, roles: CompetitionRole[] = ['owner', 'organiser']) {
+export async function requireSeries(event: RequestEvent, slug: string) {
 	const user = requireUser(event);
 	const s = await seriesBySlug(slug);
 	if (!s) error(404, 'Serien finns inte');
@@ -66,11 +68,11 @@ export async function requireSeries(event: RequestEvent, slug: string, roles: Co
 		.select({ role: schema.competitionMember.role })
 		.from(schema.competitionMember)
 		.innerJoin(schema.competition, eq(schema.competition.id, schema.competitionMember.competitionId))
-		.where(and(eq(schema.competition.seriesId, s.id), eq(schema.competitionMember.userId, user.id), inArray(schema.competitionMember.role, roles)))
+		.where(and(eq(schema.competition.seriesId, s.id), eq(schema.competitionMember.userId, user.id), inArray(schema.competitionMember.role, [...ORGANISERS])))
 		.limit(1);
 	const own = await seriesRole(s.id, user.id);
-	if (!m && !own) error(403, 'Du har inte behörighet till den här serien');
-	return { user, series: s, seriesRole: own };
+	if (!m && !own) error(403, NOT_YOUR_SERIES);
+	return { user, series: s, seriesRole: own, right: asSeriesOrganiser(s.id, user) };
 }
 
 /**
@@ -82,10 +84,10 @@ export async function requireNextEditionSource(event: RequestEvent, slug: string
 	const user = requireUser(event);
 	const [comp] = await db.select().from(schema.competition).where(eq(schema.competition.slug, slug)).limit(1);
 	if (!comp) error(404, 'Tävlingen finns inte');
-	if (!(await organisesEdition(user.id, comp.id))) error(403, 'Du har inte behörighet till den här tävlingen');
+	if (!(await organisesEdition(user.id, comp.id))) error(403, NOT_YOUR_COMPETITION);
 	// A suspended competition (site admin) is frozen: no new year from it either.
 	refuseIfSuspended(comp);
-	return { user, comp };
+	return { user, comp, right: byRole(comp.id, { userId: user.id, roles: ORGANISERS, temporaryAccess: false }) };
 }
 
 /** The user is owner or organiser of this edition. */
@@ -261,14 +263,14 @@ export interface NextInput {
 }
 
 /**
- * Creates the next edition from `source`. Copies days, classes, stations (roles, class limits) and
+ * Creates the next edition from the one that `right` is for. Copies days, classes, stations (roles, class limits) and
  * their items, score settings, registration settings (registration closed) and the invite structure
  * with NEW secrets. Never copies patrols, members, scores, devices, messages or contacts
  * (station contacts, HQ phone). Branding is not copied: the new edition inherits the series. An
  * archived source is fine: it is only read, except that a one-off gets its series.
  */
-export const createNextEdition = ({ id }: Pick<CompRow, 'id'>, input: NextInput, userId: string): Promise<CompRow> =>
-	inCompetition(id, (from) => copyEdition(from, input, userId), { lock: 'edit', archived: 'allow' });
+export const createNextEdition = (right: Right, input: NextInput, userId: string): Promise<CompRow> =>
+	inCompetition(right, (from) => copyEdition(from, input, userId), { lock: 'edit', archived: 'allow' });
 
 async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, userId: string): Promise<CompRow> {
 	const { tx, comp: source } = from;

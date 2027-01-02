@@ -96,7 +96,7 @@ type Errors = Record<string, string>;
 
 export const actions = {
 	save: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const f = await event.request.formData();
 		let input: v.InferOutput<typeof StationIn>;
 		try {
@@ -106,7 +106,7 @@ export const actions = {
 		}
 		return unlessArchived(
 			async () => {
-				const r = await saveStation(comp.id, input);
+				const r = await saveStation(right, input);
 				if (!r.ok) return fail(r.status, { stationId: input.id, errors: r.errors });
 				return { saved: input.id, at: Date.now() };
 			},
@@ -115,24 +115,24 @@ export const actions = {
 	},
 
 	create: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
+		const { comp, right } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const f = await event.request.formData();
-		const id = await createStation(comp.id, String(f.get('dayId') ?? ''));
+		const id = await createStation(right, String(f.get('dayId') ?? ''));
 		redirect(303, `/admin/${comp.slug}/stations?s=${id}`);
 	},
 
 	delete: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
+		const { comp, right } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const id = String((await event.request.formData()).get('id') ?? '');
-		const problem = await deleteStation(comp.id, id);
+		const problem = await deleteStation(right, id);
 		if (problem) return fail(problem.status, { stationId: id, errors: { form: problem.message } as Errors });
 		redirect(303, `/admin/${comp.slug}/stations`);
 	},
 
 	move: async (event) => {
-		const { comp } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
+		const { right } = await requireCompetition(event, event.params.slug, [...EDIT_ROLES]);
 		const f = await event.request.formData();
 		const dir = String(f.get('dir') ?? '') === 'up' ? -1 : 1;
-		return { moved: await moveStation(comp.id, String(f.get('id') ?? ''), dir) };
+		return { moved: await moveStation(right, String(f.get('id') ?? ''), dir) };
 	}
 };

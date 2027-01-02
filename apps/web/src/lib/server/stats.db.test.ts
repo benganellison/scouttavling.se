@@ -15,6 +15,7 @@ vi.mock('$app/env', () => ({ dev: true }));
 describe.skipIf(!ok)('statistics (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { inCompetition } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { correctScore, submitReport } = await import('./testing/reports.ts');
 	const { loadStats } = await import('./stats.ts');
 	const { updatePatrol } = await import('./patrols.ts');
@@ -86,7 +87,8 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 		expect(of(2, 0).at).toBeNull(); // paper has no time
 
 		// Payments: ticking sets the date once, re-saving keeps it, unticking clears it.
-		const pay = (p: number, paid: boolean) => inCompetition(comp.id, (c) => updatePatrol(c, patrols[p].id, { paid }, { via: 'organiser', userId: null }));
+		const pay = (p: number, paid: boolean) =>
+			inCompetition(withoutAccount(comp.id), (c) => updatePatrol(c, patrols[p].id, { paid }, { via: 'organiser', userId: null }));
 		const paidAt = async (p: number) => (await db.select({ a: schema.patrol.paidAt }).from(schema.patrol).where(eq(schema.patrol.id, patrols[p].id)))[0].a;
 		await pay(0, true);
 		const first = await paidAt(0);
@@ -118,7 +120,7 @@ describe.skipIf(!ok)('statistics (database)', async () => {
 
 		// Close and remove personal data: the same statistics remain, now public.
 		await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, comp.id));
-		await anonymiseCompetition(comp.id, { kind: 'cli', userId: null, label: 'test' });
+		await anonymiseCompetition(withoutAccount(comp.id), { kind: 'cli', userId: null, label: 'test' });
 		const closed = (await db.select().from(schema.competition).where(eq(schema.competition.id, comp.id)))[0];
 		const after = await loadStats(closed);
 		expect(after.stationsShown).toBe(true);

@@ -32,7 +32,7 @@ export async function load(event) {
 
 export const actions = {
 	default: async (event) => {
-		const { comp, user } = await requireNextEditionSource(event, event.params.slug);
+		const { comp, user, right } = await requireNextEditionSource(event, event.params.slug);
 		const plan = await planNextEdition(comp);
 		if (plan.existing) return fail(409, { errors: { form: `${plan.existing.name} finns redan.` } as Record<string, string> });
 		const input = formInput(await event.request.formData());
@@ -59,7 +59,7 @@ export const actions = {
 		const dates = values.dates;
 		let created;
 		try {
-			created = await createNextEdition(comp, { name, slug, dates, registrationOpensOn: opens || null, registrationClosesOn: closes || null }, user.id);
+			created = await createNextEdition(right, { name, slug, dates, registrationOpensOn: opens || null, registrationClosesOn: closes || null }, user.id);
 		} catch (e) {
 			if (e instanceof EditionExists) return fail(409, { errors: { form: e.message } as FieldErrors, values });
 			throw e;

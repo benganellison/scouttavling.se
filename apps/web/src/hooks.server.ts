@@ -1,6 +1,6 @@
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { readSession } from '#lib/server/auth.ts';
-import { describeError } from '#lib/server/errorLog.ts';
+import { exitOnUncaught, logError } from '#lib/server/errorLog.ts';
 import { closeDb } from '#lib/server/db/index.ts';
 import { hub } from '#lib/server/sse.ts';
 import { DEV_LOGIN, GRANT_SIGNING_KEY, ORIGIN } from '$app/env/private';
@@ -15,6 +15,7 @@ if (!dev && !GRANT_SIGNING_KEY) {
 if (DEV_LOGIN === '1' && (ORIGIN ?? '').startsWith('https://')) {
 	throw new Error('DEV_LOGIN=1 with an https ORIGIN: refusing to start. The developer login is for local work only.');
 }
+if (!dev) exitOnUncaught('uncaught');
 
 // Graceful shutdown (docker stop, SIGTERM): adapter-node closes the HTTP server and then emits
 // this. Without closing the database pool and the live LISTEN connection, Node never exits and
@@ -36,7 +37,7 @@ process.once('sveltekit:shutdown', async () => {
 export const handleError: HandleServerError = ({ error, event, kind }) => {
 	if (kind !== 'unknown') return;
 	const id = crypto.randomUUID().slice(0, 8);
-	console.error(JSON.stringify({ level: 'error', id, route: event.route.id, method: event.request.method, ...describeError(error) }));
+	logError('request', error, { id, route: event.route.id, method: event.request.method });
 	return { message: `Något gick fel (felkod ${id}). Försök igen om en stund.` };
 };
 

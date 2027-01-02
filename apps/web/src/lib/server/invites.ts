@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { db, schema, type Queryable } from './db/index.ts';
 import { inCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
+import type { Right } from './right.ts';
 import { stationsOf } from './queries.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { publicOrigin } from './origin.ts';
@@ -112,9 +113,9 @@ export async function codeSheets(
 }
 
 /** Creates codes (`lead`: the leads') for the stations that have none, or whose code can no longer be shown. */
-export async function createMissingInvites(competitionId: string, { lead }: { lead: boolean }) {
+export async function createMissingInvites(right: Right, { lead }: { lead: boolean }) {
 	await inCompetition(
-		competitionId,
+		right,
 		async (c) => {
 			const invites = await activeInvites(c.id, { lead }, c.tx);
 			for (const { id } of await stationsOf(c.id, c.tx)) {

@@ -2,7 +2,7 @@ import { loadBranding } from '#lib/server/assets.ts';
 import { refuseIfSuspended } from '#lib/server/suspended.ts';
 import { error, fail } from '@sveltejs/kit';
 import { competitionBySlug, isMember, publicOrigin, registerLimiter, registerPatrol, tracksWithCounts, windowFor } from '#lib/server/registration.ts';
-import { unlessArchived } from '#lib/server/inCompetition.ts';
+import { unlessClosedToLinks } from '#lib/server/inCompetition.ts';
 import { spotCount } from '#lib/server/patrols.ts';
 import { TRACK_GONE, readForm, validateRegistration, windowText } from '#lib/registration/rules.ts';
 
@@ -43,9 +43,9 @@ export const actions = {
 			tracks.map((t) => t.id)
 		);
 		if (!v.ok) return fail(400, { values: raw, errors: v.errors });
-		const res = await unlessArchived(
+		const res = await unlessClosedToLinks(
 			() => registerPatrol(comp.id, v.data),
-			(text) => fail(409, { values: raw, errors: { form: text } })
+			(status, text) => fail(status, { values: raw, errors: { form: text } })
 		);
 		if ('status' in res) return res;
 		if (!res.ok && res.reason === 'track') return fail(400, { values: raw, errors: { trackId: TRACK_GONE } });

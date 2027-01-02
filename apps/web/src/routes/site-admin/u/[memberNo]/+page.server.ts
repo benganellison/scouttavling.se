@@ -43,7 +43,7 @@ export const actions = {
 		const f = await event.request.formData();
 		const on = f.get('suspend') === '1';
 		try {
-			await setUserSuspended(admin, u.id, on, String(f.get('reason') ?? ''));
+			await setUserSuspended(admin, u.id, on, f.get('reason'));
 		} catch (e) {
 			if (e instanceof SiteAdminError) return fail(400, { error: e.message });
 			throw e;

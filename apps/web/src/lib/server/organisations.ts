@@ -6,8 +6,8 @@
  * A representative is stored by member number, before or after the person has logged in, and the account is found
  * through the number each time. The audit log can't be changed, so no number may reach it, also not in the reason.
  *
- * Whoever represents an organisation is changed with its row held `for update`, and then the accounts of those who
- * represent it `for share` (lock order: owningOrganisation.ts). Whether the actor may do it is checked after that.
+ * Whoever represents an organisation is changed with the account of whoever asks held, then the organisation's row
+ * `for update`, and then the accounts of those who represent it `for share` (lock order: owningOrganisation.ts).
  */
 import { asc, eq, inArray, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -18,8 +18,9 @@ import { db, schema, type Tx } from './db/index.ts';
 import { writeAudit, type Actor } from './audit.ts';
 import { inTime } from './inCompetition.ts';
 import { parseForm, requiredText, type FieldErrors } from './forms.ts';
-import { noNul, numberInReason, reasonField, wrongReason } from './keptReason.ts';
-import { adminActor, isSiteAdmin } from './siteAdmin.ts';
+import { keptReason, noNul } from './keptReason.ts';
+import { holdAccount, isSiteAdmin, notFound } from './right.ts';
+import { adminActor } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
 
 /** A field with a check of its own, which gives the value to store or what to say. */
@@ -43,11 +44,13 @@ const AddOrganisation = v.object({
 		v.transform((s) => s.replace(/\s+/g, ' '))
 	),
 	orgNo: entered('orgNo', enteredOrgNo),
-	memberNo: entered('memberNo', enteredMemberNo),
-	reason: reasonField
+	memberNo: entered('memberNo', enteredMemberNo)
 });
 
-/** Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. */
+/**
+ * Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. Throws 404 when
+ * `admin` no longer is a site admin, and 503 when somebody who adds the same number takes too long.
+ */
 export async function addOrganisation(admin: SessionUser, form: Record<string, unknown>): Promise<{ id: string } | { errors: FieldErrors }> {
 	const r = parseForm(AddOrganisation, form);
 	const errors: FieldErrors = r.ok ? {} : r.errors;
@@ -55,14 +58,14 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 	const text = (k: string) => (typeof form[k] === 'string' ? form[k] : '');
 	const typed = { orgNo: text('orgNo'), memberNos: [text('memberNo')] };
 	const inName = numberInText(text('name'), typed);
-	const inReason = numberInReason(text('reason'), typed);
+	const kept = keptReason(form.reason, typed);
 	if (inName) errors.name ??= `Namnet innehåller ${inName}. Ta bort det.`;
-	if (inReason) errors.reason ??= inReason;
-	if (!r.ok || Object.keys(errors).length) return { errors };
-	const { name, orgNo, memberNo, reason } = r.data;
+	if ('error' in kept) errors.reason = kept.error;
+	if (!r.ok || 'error' in kept || Object.keys(errors).length) return { errors };
+	const { name, orgNo, memberNo } = r.data;
 
 	return db.transaction(async (tx) => {
-		// Waits for somebody who is adding the same number, and then finds it taken, without a database error.
+		if (!(await inTime(isSiteAdmin(tx, admin.id)))) notFound();
 		const [added] = await inTime(
 			tx
 				.insert(schema.organisation)
@@ -76,7 +79,7 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 			.values({ organisationId: added.id, memberNo, addedBy: admin.id })
 			.returning({ id: schema.organisationRepresentative.id });
 		const [account] = await tx.select({ id: schema.appUser.id }).from(schema.appUser).where(eq(schema.appUser.memberNo, memberNo)).limit(1);
-		await writeAudit(tx, adminActor(admin, reason), {
+		await writeAudit(tx, adminActor(admin, kept.reason), {
 			action: 'organisation.add',
 			targetType: 'organisation',
 			targetId: added.id,
@@ -97,8 +100,15 @@ interface Person extends Login {
 }
 const canLogIn = (p: Login) => p.name !== null && !p.suspended;
 
-async function holdOrganisationFor(actor: Actor, tx: Tx, id: string) {
-	if (!UUID.test(id) || !actor.userId) return null;
+export interface RepresentativeChanger {
+	kind: 'user' | 'site_admin';
+	userId: string;
+}
+
+async function holdOrganisationFor(by: RepresentativeChanger, tx: Tx, id: string) {
+	if (!UUID.test(id)) return null;
+	const mayAsk = by.kind === 'site_admin' ? isSiteAdmin : holdAccount;
+	if (!(await inTime(mayAsk(tx, by.userId)))) return null;
 	const [organisation] = await inTime(tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update'));
 	if (!organisation) return null;
 	const r = schema.organisationRepresentative;
@@ -109,14 +119,12 @@ async function holdOrganisationFor(actor: Actor, tx: Tx, id: string) {
 		tx
 			.select({ id: u.id, memberNo: u.memberNo, name: u.name, suspendedAt: u.suspendedAt })
 			.from(u)
-			.where(or(eq(u.id, actor.userId), inArray(u.memberNo, numbers)))
+			.where(or(eq(u.id, by.userId), inArray(u.memberNo, numbers)))
 			.orderBy(asc(u.id))
 			.for('share')
 	);
-	const self = accounts.find((a) => a.id === actor.userId);
-	if (!self || self.suspendedAt) return null;
-	const mayChange = actor.kind === 'site_admin' ? await isSiteAdmin(tx, self.id) : actor.kind === 'user' && numbers.includes(self.memberNo);
-	if (!mayChange) return null;
+	const self = accounts.find((a) => a.id === by.userId);
+	if (!self || (by.kind === 'user' && !numbers.includes(self.memberNo))) return null;
 	const people: Person[] = rows.map((p) => {
 		const a = accounts.find((x) => x.memberNo === p.memberNo);
 		return { ...p, userId: a?.id ?? null, name: a?.name ?? null, suspended: !!a?.suspendedAt };
@@ -125,39 +133,40 @@ async function holdOrganisationFor(actor: Actor, tx: Tx, id: string) {
 }
 type HeldOrganisation = NonNullable<Awaited<ReturnType<typeof holdOrganisationFor>>>;
 
-function wrongAdminReason(actor: Actor, held: HeldOrganisation, typedNo = ''): string | null {
-	if (actor.kind !== 'site_admin') return null;
-	return wrongReason(actor.reason ?? '', { memberNos: [typedNo, ...held.people.map((p) => p.memberNo)], orgNo: held.organisation.orgNo });
+function loggedAs(by: RepresentativeChanger, typedReason: unknown, held: HeldOrganisation, typedNo = ''): { actor: Actor } | { error: string } {
+	if (by.kind === 'user') return { actor: { kind: 'user', userId: by.userId } };
+	const kept = keptReason(typedReason, { memberNos: [typedNo, ...held.people.map((p) => p.memberNo)], orgNo: held.organisation.orgNo });
+	return 'error' in kept ? kept : { actor: adminActor({ id: by.userId }, kept.reason) };
 }
 
 /** What a change of the representatives ends in. null: there is no such organisation, or the person may not change it. */
 export type RepresentativeChange = { message: string; self: boolean } | { errors: FieldErrors } | null;
 
-/** Adds somebody by member number, also before they have logged in. Throws 503 when the organisation is held too long. */
-export async function addRepresentative(actor: Actor, organisationId: string, typed: string): Promise<RepresentativeChange> {
+/** Adds somebody by member number, also before they have logged in. Only a site admin needs a reason. Throws 503 when the organisation is held too long. */
+export async function addRepresentative(by: RepresentativeChanger, organisationId: string, typed: string, typedReason: unknown): Promise<RepresentativeChange> {
 	return db.transaction(async (tx) => {
-		const held = await holdOrganisationFor(actor, tx, organisationId);
+		const held = await holdOrganisationFor(by, tx, organisationId);
 		if (!held) return null;
 		const errors: FieldErrors = {};
-		const wrong = wrongAdminReason(actor, held, typed);
-		if (wrong) errors.reason = wrong;
+		const logged = loggedAs(by, typedReason, held, typed);
+		if ('error' in logged) errors.reason = logged.error;
 		const entry = enteredMemberNo(typed);
 		if ('error' in entry) return { errors: { ...errors, memberNo: entry.error } };
 		const { memberNo } = entry;
 		const already = held.people.find((p) => p.memberNo === memberNo);
 		if (already) errors.memberNo = `${already.name ?? 'Någon med det numret'} företräder redan organisationen.`;
-		if (Object.keys(errors).length) return { errors };
+		if ('error' in logged || Object.keys(errors).length) return { errors };
 
 		const [added] = await tx
 			.insert(schema.organisationRepresentative)
-			.values({ organisationId, memberNo, addedBy: actor.userId })
+			.values({ organisationId, memberNo, addedBy: by.userId })
 			.returning({ id: schema.organisationRepresentative.id });
 		const [account] = await tx
 			.select({ id: schema.appUser.id, name: schema.appUser.name })
 			.from(schema.appUser)
 			.where(eq(schema.appUser.memberNo, memberNo))
 			.limit(1);
-		await writeAudit(tx, actor, {
+		await writeAudit(tx, logged.actor, {
 			action: 'organisation.representative_add',
 			targetType: 'organisation',
 			targetId: organisationId,
@@ -171,25 +180,30 @@ export async function addRepresentative(actor: Actor, organisationId: string, ty
 }
 
 /**
- * A representative must leave somebody who can log in, and a site admin somebody. Throws 503 when the organisation is
+ * A representative must leave somebody who can log in, and a site admin somebody and a reason. Throws 503 when the organisation is
  * held too long.
  */
-export async function removeRepresentative(actor: Actor, organisationId: string, representativeId: string): Promise<RepresentativeChange> {
+export async function removeRepresentative(
+	by: RepresentativeChanger,
+	organisationId: string,
+	representativeId: string,
+	typedReason: unknown
+): Promise<RepresentativeChange> {
 	return db.transaction(async (tx) => {
-		const held = await holdOrganisationFor(actor, tx, organisationId);
+		const held = await holdOrganisationFor(by, tx, organisationId);
 		if (!held) return null;
-		const wrong = wrongAdminReason(actor, held);
-		if (wrong) return { errors: { reason: wrong } };
+		const logged = loggedAs(by, typedReason, held);
+		if ('error' in logged) return { errors: { reason: logged.error } };
 		const refused = (representative: string) => ({ errors: { representative } });
 		const person = held.people.find((p) => p.rowId === representativeId);
 		if (!person) return refused('Personen företräder inte längre organisationen.');
 		const left = held.people.filter((p) => p !== person);
-		if (actor.kind === 'user' && !left.some(canLogIn))
+		if (by.kind === 'user' && !left.some(canLogIn))
 			return refused('Du är den enda som kan logga in och företräda organisationen. Någon annan måste kunna det innan du tar bort dig själv.');
 		if (!left.length) return refused('Organisationen måste ha minst en företrädare. Lägg till en ny först.');
 
 		await tx.delete(schema.organisationRepresentative).where(eq(schema.organisationRepresentative.id, person.rowId));
-		await writeAudit(tx, actor, {
+		await writeAudit(tx, logged.actor, {
 			action: 'organisation.representative_remove',
 			targetType: 'organisation',
 			targetId: organisationId,

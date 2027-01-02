@@ -180,7 +180,7 @@ export async function load(event) {
 
 export const actions = {
 	save: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug);
 		const p = await loadPatrol(comp.id, event.params.nr);
 		const input = formInput(await event.request.formData());
 		const itemId = String(input.itemId ?? '');
@@ -195,7 +195,7 @@ export const actions = {
 		const value = r.data.value ?? 0;
 		const correction = { patrolId: p.id, itemId, raw: { value, style }, baseVersion, by: { kind: 'hq' as const, userId: user.id }, reason: reason || null };
 		const res = await unlessArchived(
-			() => inCompetition(comp.id, (c) => correctScore(c, correction)),
+			() => inCompetition(right, (c) => correctScore(c, correction)),
 			(message) => fail(409, { itemId, message })
 		);
 		if (!('result' in res)) return res;

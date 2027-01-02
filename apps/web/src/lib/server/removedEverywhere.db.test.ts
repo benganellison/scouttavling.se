@@ -43,6 +43,7 @@ type Read = () => Promise<unknown>;
 describe.skipIf(!ok)('a removed patrol and a removed member (database)', async () => {
 	const { db, schema } = await import('./db/index.ts');
 	const { inCompetition } = await import('./inCompetition.ts');
+	const { withoutAccount } = await import('./right.ts');
 	const { createPatrol, removePatrol, removedIn, restoreMember, restorePatrol, updatePatrol } = await import('./patrols.ts');
 	const { registerPatrol } = await import('./registration.ts');
 	const { listConflicts } = await import('./reports.ts');
@@ -56,6 +57,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	const { sha256 } = await import('./auth.ts');
 	const { patrolCodeUrl } = await import('@scouttavling/domain');
 	const { eq } = await import('drizzle-orm');
+	const { routeModules } = await import('./testing/routeFiles.ts');
 	const { randomBytes } = await import('node:crypto');
 
 	const run = randomBytes(4).toString('hex');
@@ -89,13 +91,13 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	const page = (folder: string, query = '', params: Record<string, string> = {}, as?: () => string): Read => {
 		folders.add(folder);
 		return async () => {
-			const { load } = await PAGES[`../../routes/${folder}/+page.server.ts`]();
+			const { load } = await PAGES.get(folder)!();
 			return load(event(`/${folder}${query}`, params, as?.()));
 		};
 	};
 	/** Those who may import are asked about removed patrols; everything else on the page is like other places. */
 	const importPage = async () => (await page('admin/[slug]/import')()) as { removed: unknown[] };
-	const PAGES = import.meta.glob<{ load: (e: unknown) => unknown }>('../../routes/**/+page.server.ts');
+	const PAGES = routeModules<{ load: (e: unknown) => unknown }>('+page.server.ts');
 	const form101 = page('admin/[slug]/patrols/[nr]/edit', '', { nr: '101' });
 	const phone = (who: keyof typeof grants) =>
 		authenticateDevice(new Request('http://localhost/', { headers: { authorization: `Grant ${grants[who].grant}` } }), slug);
@@ -174,7 +176,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	/** Must have the removed ones too. */
 	const includes: Record<string, Read> = {
 		'the import review’s question about removed patrols': async () => (await importPage()).removed,
-		'export of personal data': async () => (await import('./personalDataExport.ts')).personalDataExport(comp.id),
+		'export of personal data': async () => (await import('./testing/personalDataFile.ts')).personalDataFile(comp.id),
 		Borttagna: page('admin/[slug]/patrols/removed'),
 		'the removed members in their patrol’s form': async () => ((await form101()) as { removedMembers: unknown }).removedMembers,
 		'“Ångra” right after a removal': async () => {
@@ -337,7 +339,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 
 		leaves = await register(MARKER, MARKER);
 		const id = await idOf(103);
-		await inCompetition(comp.id, async (c) => {
+		await inCompetition(withoutAccount(comp.id), async (c) => {
 			const members = [
 				{ firstName: 'Alva', lastName: 'Påhittad' },
 				{ firstName: MARKER, lastName: 'Extra' }
@@ -363,7 +365,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 
 		const open = (await listConflicts(comp.id)).find((c) => c.patrolId === id)!;
 		gone = { patrolId: id, conflictId: open.id, seen: open.seen };
-		await inCompetition(comp.id, async (c) => {
+		await inCompetition(withoutAccount(comp.id), async (c) => {
 			await updatePatrol(c, await idOf(101), { members: [{ firstName: 'Alva', lastName: 'Påhittad' }] }, by());
 			expect(await removePatrol(c, id, by())).toBe('removed');
 		});
@@ -386,7 +388,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 
 		const extra = await memberOf101();
 		await inCompetition(
-			comp.id,
+			withoutAccount(comp.id),
 			async (c) => {
 				expect(await restorePatrol(c, id)).toMatchObject({ result: 'restored' });
 				expect(await restoreMember(c, extra)).toBe('restored');
@@ -422,7 +424,7 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 			'site-admin/u/[memberNo]': 'a user and their roles'
 		};
 		const listed = [...folders];
-		const all = Object.keys(PAGES).map((file) => file.slice('../../routes/'.length, -'/+page.server.ts'.length));
+		const all = [...PAGES.keys()];
 		expect(all.filter((folder) => !listed.includes(folder) && !(folder in PATROLLESS))).toEqual([]);
 		// No excuse for what is listed, or gone.
 		expect(Object.keys(PATROLLESS).filter((folder) => listed.includes(folder) || !all.includes(folder))).toEqual([]);
@@ -431,22 +433,22 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 	it('keep a class and a station from being deleted, and the message says where to look', async () => {
 		const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
 		const { deleteStation, saveStation } = await import('./stations.ts');
-		const { id } = await inCompetition(comp.id, (c) => createPatrol(c, { name: MARKER, trackId: spareTrack }, by()), { lock: 'edit' });
+		const { id } = await inCompetition(withoutAccount(comp.id), (c) => createPatrol(c, { name: MARKER, trackId: spareTrack }, by()), { lock: 'edit' });
 		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 2, name: 'Eld' }).returning();
 		const [item] = await db
 			.insert(schema.scoreItem)
 			.values({ stationId: station.id, sort: 1, name: 'Eld', mode: 'RANGE', min: 0, max: 20, styleEnabled: false })
 			.returning();
 		await submitReport({ competitionId: comp.id, patrolId: id, itemId: item.id, deviceId: grants.station.deviceId, raw: { value: 3, style: null } });
-		await inCompetition(comp.id, (c) => removePatrol(c, id, by()));
+		await inCompetition(withoutAccount(comp.id), (c) => removePatrol(c, id, by()));
 
 		const url = `http://localhost/admin/${slug}/settings`;
 		const request = new Request(url, { method: 'POST', body: new URLSearchParams({ id: spareTrack }) });
 		const res = await settings.actions.removeTrack({ ...event('/'), request });
 		expect(res).toMatchObject({ status: 400, data: { errors: { tracks: expect.stringContaining('Borttagna') } } });
-		expect((await deleteStation(comp.id, station.id))?.message).toContain('Borttagna');
+		expect((await deleteStation(withoutAccount(comp.id), station.id))?.message).toContain('Borttagna');
 		const without = { ...station, customCode: '', trackIds: [], items: [] };
-		expect(await saveStation(comp.id, without as never)).toMatchObject({ ok: false });
+		expect(await saveStation(withoutAccount(comp.id), without as never)).toMatchObject({ ok: false });
 		expect(await db.select().from(schema.scoreItem).where(eq(schema.scoreItem.id, item.id))).toHaveLength(1);
 	});
 
@@ -455,17 +457,17 @@ describe.skipIf(!ok)('a removed patrol and a removed member (database)', async (
 		const [station] = await db.insert(schema.station).values({ competitionId: comp.id, sort: 3, name: 'Bäcken' }).returning();
 		const startsAt = async (id: string) =>
 			(await db.select({ at: schema.patrolWithRemoved.startStationId }).from(schema.patrolWithRemoved).where(eq(schema.patrolWithRemoved.id, id)))[0].at;
-		const { id } = await inCompetition(comp.id, (c) => createPatrol(c, { name: MARKER }, by()), { lock: 'edit' });
+		const { id } = await inCompetition(withoutAccount(comp.id), (c) => createPatrol(c, { name: MARKER }, by()), { lock: 'edit' });
 		await db.update(schema.patrolWithRemoved).set({ startStationId: station.id, startLocked: true }).where(eq(schema.patrolWithRemoved.id, id));
-		await inCompetition(comp.id, (c) => removePatrol(c, id, by()));
+		await inCompetition(withoutAccount(comp.id), (c) => removePatrol(c, id, by()));
 
-		expect(await deleteStation(comp.id, station.id)).toEqual({
+		expect(await deleteStation(withoutAccount(comp.id), station.id)).toEqual({
 			status: 400,
 			message: 'En borttagen patrull startar vid Bäcken. Se Borttagna under Patruller.'
 		});
-		await inCompetition(comp.id, (c) => restorePatrol(c, id), { lock: 'edit' });
+		await inCompetition(withoutAccount(comp.id), (c) => restorePatrol(c, id), { lock: 'edit' });
 		expect(await startsAt(id)).toBe(station.id);
-		expect(await deleteStation(comp.id, station.id)).toBeNull();
+		expect(await deleteStation(withoutAccount(comp.id), station.id)).toBeNull();
 		expect(await startsAt(id)).toBeNull();
 	});
 });

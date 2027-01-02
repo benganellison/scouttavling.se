@@ -31,16 +31,20 @@ const OUTSIDE_THE_ENTRY = [
 	'apps/web/src/lib/server/auth.ts',
 	// A series' owners and organisers. Those of a competition go through the entry.
 	'apps/web/src/lib/server/ownership.ts',
-	// Shows or hides an edition under "Tidigare år", also an archived one. One statement, and no phone or live screen shows it.
-	'apps/web/src/routes/admin/series/[[]slug[]]/+page.server.ts',
-	// Suspends users, and gives site admins their own access. Suspending a competition goes through the entry.
+	// Suspends users, and ends site admins' own access. Suspending a competition, and getting access, go through the entry.
 	'apps/web/src/lib/server/siteAdmin.ts',
 	// Organisations outside Scoutnet and who represents them, which belong to no competition.
 	'apps/web/src/lib/server/organisations.ts',
-	// Reads everything as it was at one moment, also in an archived competition.
-	'apps/web/src/lib/server/personalDataExport.ts',
 	// Run by hand: makes a new competition, which nobody else sees until it is done.
 	'apps/web/src/lib/server/gokappImport.ts'
+];
+
+/** The files that change a competition for somebody without an account (right.ts), each with who that is. */
+const WITHOUT_ACCOUNT = [
+	// Those who register a patrol, and the contact with the manage link.
+	'apps/web/src/lib/server/registration.ts',
+	// Phones.
+	'apps/web/src/lib/server/field/device.ts'
 ];
 
 export default ts.config(
@@ -70,6 +74,20 @@ export default ts.config(
 		// Playwright fixtures take an object pattern even when no fixture is used: async ({}, info) => …
 		files: ['apps/web/e2e/**/*.ts'],
 		rules: { 'no-empty-pattern': 'off' }
+	},
+	// The server's log
+	{
+		files: ['apps/web/src/**/*.ts', 'packages/domain/src/**/*.ts'],
+		ignores: [
+			'apps/web/src/lib/server/errorLog.ts',
+			// Runs only on the phone.
+			'apps/web/src/lib/field/app.svelte.ts',
+			'**/*.test.ts'
+		],
+		rules: {
+			// The rule has no message of its own: log an error with logError (lib/server/errorLog.ts).
+			'no-console': 'error'
+		}
 	},
 	// Removed patrols and members
 	{
@@ -109,6 +127,24 @@ export default ts.config(
 					property,
 					message: 'Change a competition through inCompetition (lib/server/inCompetition.ts) and write with c.tx. ADR-0017.'
 				}))
+			]
+		}
+	},
+	{
+		files: ['apps/web/src/**/*.ts'],
+		ignores: [...WITHOUT_ACCOUNT, '**/*.test.ts', 'apps/web/src/lib/server/testing/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': [
+				'error',
+				{
+					patterns: [
+						{
+							regex: '(^|/)right\\.ts$',
+							importNames: ['withoutAccount', 'byLink'],
+							message: 'Pass on the `right` from requireCompetition, or make one that says who asks (lib/server/right.ts).'
+						}
+					]
+				}
 			]
 		}
 	},

@@ -66,7 +66,7 @@ export async function load(event) {
 
 export const actions = {
 	commit: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug, MAY_IMPORT);
+		const { comp, user, right } = await requireCompetition(event, event.params.slug, MAY_IMPORT);
 		const form = await event.request.formData();
 		const keys = [...form.keys()];
 		if (keys.some((k) => k !== 'payload')) return fail(400, { message: 'Okända fält i importen' });
@@ -136,7 +136,7 @@ export const actions = {
 		};
 		try {
 			const done = await unlessArchived(
-				() => inCompetition(comp.id, commit, { lock: 'edit' }),
+				() => inCompetition(right, commit, { lock: 'edit' }),
 				(message) => fail(409, { message })
 			);
 			if (done && 'status' in done) return done;

@@ -11,7 +11,7 @@
 	const dt = (d: Date | string | null) =>
 		d ? new Date(d).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Stockholm' }) : '–';
 	const time = (d: Date | string) => new Date(d).toLocaleTimeString('sv-SE', { timeStyle: 'short', timeZone: 'Europe/Stockholm' });
-	const HINT = 'Sparas i händelseloggen och visas för ägarna. Skriv inte namn på patrullmedlemmar.';
+	const HINT = 'Sparas i händelseloggen och visas för ägarna. Skriv inte medlemsnummer eller namn på patrullmedlemmar.';
 </script>
 
 <svelte:head><title>{c.name} · Plattformsadmin</title></svelte:head>

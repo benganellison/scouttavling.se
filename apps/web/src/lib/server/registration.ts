@@ -12,6 +12,7 @@ import { db, schema, type CompRow } from './db/index.ts';
 import { randomToken, sha256 } from './auth.ts';
 import { patrolColumnsWithRemoved } from './contact.ts';
 import { inCompetition, lockPatrols } from './inCompetition.ts';
+import { byLink } from './right.ts';
 import { TrackGone, createPatrol, spotCount, updatePatrol, type SavedBy } from './patrols.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { RateLimiter } from './rateLimit.ts';
@@ -106,7 +107,7 @@ export async function registerPatrol(compId: string, data: RegistrationData): Pr
 	const manageToken = randomToken(16);
 	const followToken = randomToken(16);
 	return inCompetition(
-		compId,
+		byLink(compId),
 		async (c) => {
 			const w = windowFor(c.comp, await spotCount(c.id, c.tx));
 			if (w.state === 'full') return { ok: false, reason: 'full' } as const;
@@ -161,7 +162,7 @@ export type UpdateResult =
 
 /** The contact's own changes. The form has names only, so members' kår (from an import) is not mentioned. */
 export async function updateRegistration(compId: string, patrolId: string, data: ManageData): Promise<UpdateResult> {
-	return inCompetition(compId, async (c) => {
+	return inCompetition(byLink(compId), async (c) => {
 		await lockPatrols(c, [patrolId]);
 		const contact = async () => {
 			const [p] = await c.tx

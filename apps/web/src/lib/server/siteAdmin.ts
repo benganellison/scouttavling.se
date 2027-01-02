@@ -1,8 +1,11 @@
-import { error, type RequestEvent } from '@sveltejs/kit';
+import type { RequestEvent } from '@sveltejs/kit';
 import { and, desc, eq, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db, schema, type Tx } from './db/index.ts';
-import { inCompetition, recordChange } from './inCompetition.ts';
-import { reasonError, writeAudit, type Actor } from './audit.ts';
+import { inCompetition, inTime, recordChange, type HeldCompetition } from './inCompetition.ts';
+import { asSiteAdmin, isSiteAdmin, notFound, waitForAccount } from './right.ts';
+import { writeAudit, type SiteAdminActor } from './audit.ts';
+import { keptReason, type KeptReason } from './keptReason.ts';
+import { memberNosIn } from './ownership.ts';
 import { anonymiseCompetition } from './anonymise.ts';
 import { personalDataLeftSql } from './personalData.ts';
 import type { SessionUser } from './auth.ts';
@@ -13,16 +16,11 @@ import type { SessionUser } from './auth.ts';
  * - /site-admin answers 404 to everyone else, so its existence is not revealed.
  * - A site admin does not see a competition's admin pages by default: they take a time-limited,
  *   logged "Tillfällig åtkomst" with a reason, which the owners are shown.
- * - Every action needs a reason (≥ 10 characters) and writes an audit row.
+ * - Every action needs a reason (keptReason.ts) and writes an audit row.
  */
 
 export const ACCESS_HOURS = [1, 2, 4, 8] as const;
 export const DEFAULT_ACCESS_HOURS = 2;
-
-/** What everybody but site admins gets. */
-export function notFound(): never {
-	error(404, 'Sidan finns inte');
-}
 
 /** 404 for anyone but a site admin (also when logged out). */
 export function requireSiteAdmin(event: Pick<RequestEvent, 'locals'>): SessionUser {
@@ -31,55 +29,40 @@ export function requireSiteAdmin(event: Pick<RequestEvent, 'locals'>): SessionUs
 	return user;
 }
 
-/**
- * Whether the person is a site admin and isn't suspended, for a change that checks it again when it saves: ask when
- * there is nothing left to wait for. Holds the account, so that a suspension is either seen or waits.
- */
-export async function isSiteAdmin(tx: Tx, userId: string): Promise<boolean> {
-	const [a, u] = [schema.siteAdmin, schema.appUser];
-	const rows = await tx
-		.select({ id: u.id })
-		.from(a)
-		.innerJoin(u, eq(u.id, a.userId))
-		.where(and(eq(a.userId, userId), isNull(u.suspendedAt)))
-		.for('share', { of: u });
-	return rows.length > 0;
-}
-
-export function adminActor(user: SessionUser, reason: string): Actor {
+export function adminActor(user: Pick<SessionUser, 'id'>, reason: KeptReason): SiteAdminActor {
 	return { kind: 'site_admin', userId: user.id, reason };
 }
 
 export class SiteAdminError extends Error {}
 
-export function needReason(reason: string) {
-	const e = reasonError(reason);
-	if (e) throw new SiteAdminError(e);
+/** Throws SiteAdminError with what to say when the reason is refused. */
+export function needReason(...typedAndKnown: Parameters<typeof keptReason>): KeptReason {
+	const r = keptReason(...typedAndKnown);
+	if ('error' in r) throw new SiteAdminError(r.error);
+	return r.reason;
 }
+
+const reasonAboutCompetition = async (competitionId: string, typed: unknown) =>
+	needReason(typed, { memberNos: await memberNosIn(db, { kind: 'competition', id: competitionId }) });
 
 // ---------- temporary access ----------
 
-export async function grantAccess(admin: SessionUser, competitionId: string, reason: string, hours: number) {
-	needReason(reason);
+const endActiveAccess = (tx: Tx, userId: string, competitionId: string) => {
+	const a = schema.siteAdminAccess;
+	return tx
+		.update(a)
+		.set({ endedAt: new Date() })
+		.where(and(eq(a.userId, userId), eq(a.competitionId, competitionId), isNull(a.endedAt), gt(a.expiresAt, new Date())));
+};
+
+/** One active access per admin and competition: a new one replaces the old. Also in an archived or suspended competition. Answers 503 (`BUSY`) when the admin saves with the old one for too long. */
+export async function grantAccess(admin: SessionUser, competitionId: string, typedReason: unknown, hours: number) {
+	const reason = await reasonAboutCompetition(competitionId, typedReason);
 	if (!ACCESS_HOURS.includes(hours as (typeof ACCESS_HOURS)[number])) throw new SiteAdminError('Välj en giltig tid.');
-	return db.transaction(async (tx) => {
+	const grant = async ({ tx }: HeldCompetition) => {
 		const expiresAt = new Date(Date.now() + hours * 3600_000);
-		// One active access per admin and competition: a new one replaces the old.
-		await tx
-			.update(schema.siteAdminAccess)
-			.set({ endedAt: new Date() })
-			.where(
-				and(
-					eq(schema.siteAdminAccess.userId, admin.id),
-					eq(schema.siteAdminAccess.competitionId, competitionId),
-					isNull(schema.siteAdminAccess.endedAt),
-					gt(schema.siteAdminAccess.expiresAt, new Date())
-				)
-			);
-		const [row] = await tx
-			.insert(schema.siteAdminAccess)
-			.values({ userId: admin.id, competitionId, role: 'organiser', reason: reason.trim(), expiresAt })
-			.returning();
+		await inTime(endActiveAccess(tx, admin.id, competitionId));
+		const [row] = await tx.insert(schema.siteAdminAccess).values({ userId: admin.id, competitionId, role: 'organiser', reason, expiresAt }).returning();
 		await writeAudit(tx, adminActor(admin, reason), {
 			action: 'access.grant',
 			targetType: 'competition',
@@ -88,28 +71,28 @@ export async function grantAccess(admin: SessionUser, competitionId: string, rea
 			details: { accessId: row.id, role: 'organiser', hours, expiresAt: expiresAt.toISOString() }
 		});
 		return row;
-	});
+	};
+	return inCompetition(asSiteAdmin(competitionId, admin), grant, { archived: 'allow' });
 }
 
+/** Answers 503 (`BUSY`) when the admin saves with the access for too long. */
 export async function endAccess(admin: SessionUser, accessId: string) {
 	await db.transaction(async (tx) => {
-		const [row] = await tx
-			.update(schema.siteAdminAccess)
-			.set({ endedAt: new Date() })
-			.where(and(eq(schema.siteAdminAccess.id, accessId), eq(schema.siteAdminAccess.userId, admin.id), isNull(schema.siteAdminAccess.endedAt)))
-			.returning();
-		if (!row) return;
-		await writeAudit(
-			tx,
-			{ kind: 'site_admin', userId: admin.id, reason: row.reason },
-			{
-				action: 'access.end',
-				targetType: 'competition',
-				targetId: row.competitionId,
-				competitionId: row.competitionId,
-				details: { accessId: row.id }
-			}
+		const [row] = await inTime(
+			tx
+				.update(schema.siteAdminAccess)
+				.set({ endedAt: new Date() })
+				.where(and(eq(schema.siteAdminAccess.id, accessId), eq(schema.siteAdminAccess.userId, admin.id), isNull(schema.siteAdminAccess.endedAt)))
+				.returning()
 		);
+		if (!row) return;
+		await writeAudit(tx, adminActor(admin, row.reason), {
+			action: 'access.end',
+			targetType: 'competition',
+			targetId: row.competitionId,
+			competitionId: row.competitionId,
+			details: { accessId: row.id }
+		});
 	});
 }
 
@@ -141,10 +124,10 @@ export async function accessNotices(competitionId: string, days = 30): Promise<A
 
 // ---------- suspension ----------
 
-export async function setCompetitionSuspended(admin: SessionUser, competitionId: string, suspended: boolean, reason: string) {
-	needReason(reason);
+export async function setCompetitionSuspended(admin: SessionUser, competitionId: string, suspended: boolean, typedReason: unknown) {
+	const reason = await reasonAboutCompetition(competitionId, typedReason);
 	await inCompetition(
-		competitionId,
+		asSiteAdmin(competitionId, admin),
 		async (c) => {
 			if (!!c.comp.suspendedAt === suspended) throw new SiteAdminError(suspended ? 'Tävlingen är redan avstängd.' : 'Tävlingen är inte avstängd.');
 			await c.tx
@@ -164,12 +147,19 @@ export async function setCompetitionSuspended(admin: SessionUser, competitionId:
 	);
 }
 
-export async function setUserSuspended(admin: SessionUser, userId: string, suspended: boolean, reason: string) {
-	needReason(reason);
+/**
+ * Has the account alone, and so comes after what the person is saving and before what they save next (lock order:
+ * inCompetition.ts). Of two site admins who suspend each other, the last one is refused. Throws SiteAdminError, 404 when
+ * `admin` no longer is a site admin, and 503 (`BUSY`).
+ */
+export async function setUserSuspended(admin: SessionUser, userId: string, suspended: boolean, typedReason: unknown) {
 	if (userId === admin.id) throw new SiteAdminError('Du kan inte stänga av dig själv.');
 	await db.transaction(async (tx) => {
-		const [u] = await tx.select().from(schema.appUser).where(eq(schema.appUser.id, userId)).for('update');
+		for (const id of [admin.id, userId].toSorted()) await inTime(waitForAccount(tx, id, id === userId ? 'alone' : 'share'));
+		if (!(await inTime(isSiteAdmin(tx, admin.id)))) notFound();
+		const [u] = await inTime(tx.select().from(schema.appUser).where(eq(schema.appUser.id, userId)).for('update'));
 		if (!u) throw new SiteAdminError('Användaren finns inte.');
+		const reason = needReason(typedReason, { memberNos: [u.memberNo] });
 		if (!!u.suspendedAt === suspended) throw new SiteAdminError(suspended ? 'Användaren är redan avstängd.' : 'Användaren är inte avstängd.');
 		await tx
 			.update(schema.appUser)
@@ -184,9 +174,9 @@ export async function setUserSuspended(admin: SessionUser, userId: string, suspe
 // ---------- personal data ----------
 
 /** "Ta bort personuppgifter" on behalf of the owners (e.g. a GDPR request forwarded by the district). */
-export async function anonymiseOnBehalf(admin: SessionUser, competitionId: string, reason: string) {
-	needReason(reason);
-	return anonymiseCompetition(competitionId, adminActor(admin, reason));
+export async function anonymiseOnBehalf(admin: SessionUser, competitionId: string, typedReason: unknown) {
+	const reason = await reasonAboutCompetition(competitionId, typedReason);
+	return anonymiseCompetition(asSiteAdmin(competitionId, admin), adminActor(admin, reason));
 }
 
 // ---------- search ----------

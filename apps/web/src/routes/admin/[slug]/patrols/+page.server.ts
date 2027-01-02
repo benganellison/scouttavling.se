@@ -51,11 +51,11 @@ export async function load(event) {
 export const actions = {
 	...restoreActions,
 	togglePaid: async (event) => {
-		const { comp, user } = await requireCompetition(event, event.params.slug);
+		const { user, right } = await requireCompetition(event, event.params.slug);
 		const form = await event.request.formData();
 		const id = String(form.get('id') ?? '');
 		const paid = form.get('paid') === '1';
-		await inCompetition(comp.id, (c) => updatePatrol(c, id, { paid }, byOrganiser(user.id)));
+		await inCompetition(right, (c) => updatePatrol(c, id, { paid }, byOrganiser(user.id)));
 		return { ok: true };
 	}
 };

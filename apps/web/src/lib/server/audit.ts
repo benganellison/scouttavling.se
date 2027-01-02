@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { db, schema, type Tx } from './db/index.ts';
+import type { KeptReason } from './keptReason.ts';
 import { shownName, type LoggedOwner } from './owningOrganisation.ts';
 
 /**
@@ -11,15 +12,20 @@ import { shownName, type LoggedOwner } from './owningOrganisation.ts';
 export type AuditActorKind = (typeof schema.auditLog.$inferInsert)['actorKind'];
 export type AuditTargetType = (typeof schema.auditLog.$inferInsert)['targetType'];
 
-export interface Actor {
-	kind: AuditActorKind;
-	/** null for the command line. */
-	userId: string | null;
-	/** Required (≥ 10 characters) for every site-admin action. */
-	reason?: string | null;
-	/** "cli:<os user>" etc. Stored in details. */
-	label?: string;
+export interface SiteAdminActor {
+	kind: 'site_admin';
+	userId: string;
+	reason: KeptReason;
 }
+export interface UserActor {
+	kind: 'user';
+	userId: string;
+}
+export type Actor =
+	| UserActor
+	| SiteAdminActor
+	/** `label`: "cli:<os user>" etc. Stored in details. */
+	| { kind: 'cli'; userId: null; label?: string };
 
 export interface AuditEntry {
 	action: string;
@@ -59,16 +65,6 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'site_admin.revoke': 'Tog bort plattformsadmin'
 };
 
-export const MIN_REASON = 10;
-
-/** A site-admin reason: trimmed, 10–500 characters. Returns an error text or null. */
-export function reasonError(reason: string | null | undefined): string | null {
-	const r = (reason ?? '').trim();
-	if (r.length < MIN_REASON) return `Skriv en anledning (minst ${MIN_REASON} tecken).`;
-	if (r.length > 500) return 'Anledningen får vara högst 500 tecken.';
-	return null;
-}
-
 export async function writeAudit(tx: Tx | typeof db, actor: Actor, e: AuditEntry) {
 	await tx.insert(schema.auditLog).values({
 		actorUserId: actor.userId,
@@ -78,8 +74,8 @@ export async function writeAudit(tx: Tx | typeof db, actor: Actor, e: AuditEntry
 		targetId: e.targetId ?? null,
 		competitionId: e.competitionId ?? null,
 		seriesId: e.seriesId ?? null,
-		reason: actor.reason?.trim() || null,
-		details: { ...(actor.label ? { by: actor.label } : {}), ...(e.details ?? {}) }
+		reason: actor.kind === 'site_admin' ? actor.reason : null,
+		details: { ...(actor.kind === 'cli' && actor.label ? { by: actor.label } : {}), ...(e.details ?? {}) }
 	});
 }
 

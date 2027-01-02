@@ -24,6 +24,7 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 	const { whereStored } = await import('./testing/whereStored.ts');
 	const { BUSY } = await import('./inCompetition.ts');
 	const { inTurn } = await import('./testing/atOnce.ts');
+	const { waitForAccount } = await import('./right.ts');
 	const list = await import('../../routes/site-admin/o/+page.server.ts');
 	const one = await import('../../routes/site-admin/o/[id]/+page.server.ts');
 	const log = await import('../../routes/site-admin/audit/+page.server.ts');
@@ -46,6 +47,7 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 	let admin = '';
 	beforeAll(async () => {
 		admin = (await logIn(newMemberNo(), 'Admin Påhittad')).id;
+		await db.insert(schema.siteAdmin).values({ userId: admin, grantedBy: 'cli:test', reason: 'Test' });
 	});
 	afterAll(async () => {
 		if (made.orgNos.length) await db.delete(schema.organisation).where(inArray(schema.organisation.orgNo, made.orgNos));
@@ -227,6 +229,21 @@ describe.skipIf(!ok)('organisations outside Scoutnet (database)', async () => {
 		]);
 		const [o] = await row(orgNo);
 		expect((await page(o.id)).representatives).toHaveLength(1);
+	});
+
+	it('a site admin who waits for their turn doesn’t keep another one from adding the same number', async () => {
+		const other = (await logIn(newMemberNo(), 'Admin Påhittad den andra')).id;
+		await db.insert(schema.siteAdmin).values({ userId: other, grantedBy: 'cli:test', reason: 'Test' });
+		const orgNo = newOrgNo();
+		const results = await inTurn(
+			(tx) => waitForAccount(tx, other, 'alone'),
+			() => send(filled({ orgNo }), { userId: other, siteAdmin: true }),
+			() => send(filled({ orgNo }))
+		);
+		expect(results).toMatchObject([
+			{ status: 'fulfilled', value: { status: 400, data: { errors: { orgNo: expect.stringContaining('redan') } } } },
+			{ status: 'rejected', reason: { status: 303 } }
+		]);
 	});
 
 	describe('the audit log', () => {
