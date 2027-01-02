@@ -10,7 +10,8 @@
  *    owns, and that nobody can act for it when the only one left is suspended;
  * 5. only owners change the owning organisation in the settings, an organiser sees it and whom to ask, and the site admin
  *    changes it for the owners with a reason; the owners' log shows both changes;
- * 6. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
+ * 6. the site admin renames the organisation, with a closed competition that keeps the old name, and corrects its number;
+ * 7. a non-admin (and a logged-out visitor) gets 404 on /site-admin.
  * Runs on throwaway competitions next to the demo data and cleans up (audit rows stay: append-only).
  * Run: (in apps/web) PORT=5205 scripts/dev-server.sh start && npx playwright test -c e2e/site-admin.config.ts
  */
@@ -26,6 +27,13 @@ test.describe.configure({ mode: 'serial' });
 const run = promisify(execFile);
 const PHONE = { width: 390, height: 844 };
 const shot = (p: Page, n: string) => p.screenshot({ path: `e2e/screenshots/site-admin-${n}.png`, fullPage: true });
+const shots = async (p: Page, name: string) => {
+	await shot(p, `${name}-desktop`);
+	await p.setViewportSize(PHONE);
+	expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await shot(p, `${name}-phone`);
+	await p.setViewportSize({ width: 1280, height: 900 });
+};
 const OWNERS = 'e2e-agare';
 const GONE = 'e2e-borta';
 const GONE_NO = '7200001';
@@ -37,6 +45,8 @@ const NEVER_LOGGED_IN = '7200002';
 const OUTSIDE = 'e2e-utanfor';
 const OUTSIDE_SERIES = 'e2e-utanforserien';
 const ORGANISATION = 'Hittepåföreningen';
+const RENAMED = 'Hittepåförbundet';
+const ENDED = 'e2e-utanfor-avslutad';
 
 async function login(browser: Browser, who: 'Bengt' | 'Anna' | 'Kim', viewport = { width: 1280, height: 900 }) {
 	const ctx = await browser.newContext({ viewport });
@@ -64,9 +74,9 @@ async function competition(slug: string, name: string, ownerNo: string) {
 }
 
 async function cleanup() {
-	await sql`delete from competition where slug in (${OWNERS}, ${GONE}, ${OUTSIDE})`;
+	await sql`delete from competition where slug in (${OWNERS}, ${GONE}, ${OUTSIDE}, ${ENDED})`;
 	await sql`delete from series where slug = ${OUTSIDE_SERIES}`;
-	await sql`delete from organisation where name = ${ORGANISATION}`;
+	await sql`delete from organisation where name in (${ORGANISATION}, ${RENAMED})`;
 	await sql`delete from app_user where member_no in (${GONE_NO}, ${KIM})`;
 	await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${ERIK})`;
 }
@@ -295,13 +305,6 @@ test('3. an organisation outside Scoutnet is added, and its representative creat
 });
 
 test('4. representatives add and remove each other, and the site admin sees whether anybody can act for it', async ({ browser }) => {
-	const shots = async (p: Page, name: string) => {
-		await shot(p, `${name}-desktop`);
-		await p.setViewportSize(PHONE);
-		expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-		await shot(p, `${name}-phone`);
-		await p.setViewportSize({ width: 1280, height: 900 });
-	};
 	const kim = await login(browser, 'Kim');
 	await open(kim, '/admin');
 	await shots(kim, 'my-organisations');
@@ -474,7 +477,64 @@ test('5. only owners change the owning organisation, and the site admin does it 
 	await bengt.context().close();
 });
 
-test('6. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
+test('6. the site admin renames an organisation and corrects its number', async ({ browser }) => {
+	await competition(ENDED, 'E2E Avslutad 2026', KIM);
+	await sql`
+		update competition set status = 'closed', owner_group_kind = 'organisation', owner_group_name = ${ORGANISATION},
+			owner_group_no = (select id::text from organisation where name = ${ORGANISATION})
+		where slug = ${ENDED}`;
+	await sql`update competition set status = 'live' where slug = ${OUTSIDE}`;
+	const bengt = await login(browser, 'Bengt');
+	await open(bengt, '/site-admin/o');
+	await bengt.getByRole('link', { name: ORGANISATION }).click();
+	await bengt.waitForLoadState('networkidle');
+
+	await bengt.getByRole('button', { name: 'Byt namn' }).click();
+	const rename = bengt.getByRole('form', { name: 'Byt namn' });
+	await rename.getByLabel('Nytt namn').fill(RENAMED);
+	await rename.getByRole('button', { name: 'Spara det nya namnet' }).click();
+	await expect(rename).toContainText('Välj vilket namn avslutade tävlingar ska ha.');
+	await expect(rename).toContainText(/Skriv en anledning/);
+	await shots(bengt, 'organisation-rename');
+	await rename.getByLabel('Behåller det gamla namnet').check();
+	await rename.getByLabel(/^Anledning/).fill('Föreningen bytte namn på årsmötet');
+	await rename.getByRole('button', { name: 'Spara det nya namnet' }).click();
+	await expect(bengt.getByRole('status')).toHaveText(`Organisationen heter nu ${RENAMED}.`);
+	await expect(bengt.getByRole('heading', { level: 1 })).toHaveText(RENAMED);
+
+	const orgNo = inventedOrgNo();
+	const shown = `${orgNo.slice(0, 6)}-${orgNo.slice(6)}`;
+	await bengt.getByRole('button', { name: 'Rätta organisationsnumret' }).click();
+	const number = bengt.getByRole('form', { name: 'Rätta organisationsnumret' });
+	await number.getByLabel(/^Anledning/).fill('En siffra blev fel från början');
+	await number.getByRole('button', { name: 'Spara det rätta numret' }).click();
+	await expect(number).toContainText('Organisationen har redan det numret.');
+	await number.getByLabel('Rätt organisationsnummer').fill(shown);
+	await shots(bengt, 'organisation-number');
+	await number.getByRole('button', { name: 'Spara det rätta numret' }).click();
+	await expect(bengt.getByRole('status')).toHaveText('Organisationsnumret är rättat.');
+	await expect(bengt.getByText(`Organisationsnummer ${shown}`)).toBeVisible();
+	const rows = bengt.getByTestId('audit-row');
+	await expect(rows.nth(0)).toContainText('Rättade organisationsnumret');
+	await expect(rows.nth(1)).toContainText('Bytte namn på organisationen: 1 tävling, 1 serie, avslutade behöll det gamla namnet');
+	await expect(bengt.getByTestId('owned').getByRole('link')).toHaveCount(3);
+	await bengt.context().close();
+
+	const anyone = await (await browser.newContext({ viewport: PHONE })).newPage();
+	for (const [slug, name] of [
+		[OUTSIDE, RENAMED],
+		[OUTSIDE_SERIES, RENAMED],
+		[ENDED, ORGANISATION]
+	]) {
+		await open(anyone, `/t/${slug}`);
+		await expect(anyone.getByText(`Arrangeras av ${name}`).first()).toBeVisible();
+	}
+	await open(anyone, `/personuppgifter?t=${OUTSIDE}`);
+	await expect(anyone.getByTestId('privacy')).toContainText(RENAMED);
+	await anyone.context().close();
+});
+
+test('7. a non-admin and a logged-out visitor get 404 on /site-admin', async ({ browser }) => {
 	const anna = await login(browser, 'Anna');
 	await expect(anna.getByRole('link', { name: 'Plattformsadmin' })).toHaveCount(0);
 	for (const path of ['/site-admin', '/site-admin/audit', '/site-admin/o', `/site-admin/c/${GONE}`]) {

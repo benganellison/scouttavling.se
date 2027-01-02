@@ -55,6 +55,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'competition.export_personal_data': 'Exporterade personuppgifter',
 	'competition.import_gokapp': 'Importerade år från gokapp',
 	'organisation.add': 'Lade till en organisation med företrädare',
+	'organisation.rename': 'Bytte namn på organisationen',
+	'organisation.org_no': 'Rättade organisationsnumret',
 	'organisation.representative_add': 'Lade till en företrädare',
 	'organisation.representative_remove': 'Tog bort en företrädare',
 	'user.suspend': 'Stängde av användaren',

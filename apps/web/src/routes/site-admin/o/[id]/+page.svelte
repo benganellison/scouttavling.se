@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CorrectOrganisation from '#lib/ui/admin/CorrectOrganisation.svelte';
 	import AuditList from '#lib/ui/admin/AuditList.svelte';
 	import RepresentativesPanel from '#lib/ui/admin/RepresentativesPanel.svelte';
 	import StatusPill from '#lib/ui/admin/StatusPill.svelte';
@@ -7,6 +8,7 @@
 
 	let { data, form } = $props();
 	const o = $derived(data.organisation);
+	const aboutRepresentatives = $derived(form && !('section' in form) ? form : null);
 	const at = (d: Date) => d.toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Stockholm' });
 </script>
 
@@ -15,6 +17,8 @@
 <a class="back" href="/site-admin/o">Organisationer</a>
 <h1 class="sa-h1">{o.name}</h1>
 <p class="muted">Organisationsnummer {showOrgNo(o.orgNo)} · tillagd {at(o.createdAt)}</p>
+
+<CorrectOrganisation organisation={o} {form} />
 
 {#if o.whyNobodyCanAct}
 	<p class="nobody" data-testid="nobody">
@@ -25,7 +29,7 @@
 
 <section class="card sa-sec" aria-labelledby="h-rep">
 	<h2 id="h-rep">Företrädare</h2>
-	<RepresentativesPanel representatives={data.representatives} {form} siteAdmin />
+	<RepresentativesPanel representatives={data.representatives} form={aboutRepresentatives} siteAdmin />
 </section>
 
 <section class="card sa-sec" aria-labelledby="h-owned" data-testid="owned">

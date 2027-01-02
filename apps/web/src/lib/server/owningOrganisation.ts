@@ -7,11 +7,11 @@
  * (organisations.ts), which is read each time.
  *
  * Lock order: the competition and the account of whoever asks (inCompetition.ts), the organisation, and then other
- * people's accounts, in id order and by their rows only. `chooseOwner` holds the organisation's row `for share` until the
- * choice is saved. Whatever stops or renames an organisation, or removes somebody who represents it (organisations.ts),
- * must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
- * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
- * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
+ * people's accounts, in id order and by their rows only. `chooseOwner` and `inheritedOwner` hold the organisation's row
+ * `for share` until the choice or the copy is saved. Whatever stops or renames an organisation, or removes somebody who represents it (organisations.ts),
+ * must hold that row with an ordinary update or `for update`: then it is either seen by them or waits for them.
+ * One that also changes the organisation's competitions goes through `inOwnedByOrganisation` (inCompetition.ts), which locks
+ * them first, and looks for new ones when it has the row. Pages call both through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
  *
  * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
  */
@@ -147,22 +147,33 @@ export async function chooseOwner(tx: Tx, who: OneOrMoreUsers, sent: string, pre
 	return chosen ? toColumns(chosen) : null;
 }
 
-/** What a copy gets: next year's competition, a series made from a competition, and an imported year in a series. */
-export function inheritedOwner(from: OwnerColumns): OwnerColumns {
-	const o = fromColumns(from);
-	return o ? toColumns(o) : { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName };
+/**
+ * What a copy gets: next year's competition, a series made from a competition, and an imported year in a series. An
+ * organisation outside Scoutnet has its present name there, also when it is copied from a closed competition that kept an
+ * old one. Takes the transaction that saves the copy, and holds the organisation as `chooseOwner` does.
+ */
+export async function inheritedOwner(tx: Tx, from: OwnerColumns): Promise<OwnerColumns> {
+	const present = fromColumns(from);
+	if (!present) return { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName };
+	if (present.kind === 'kar') return toColumns(present);
+	const o = schema.organisation;
+	const [held] = await tx.select({ name: o.name }).from(o).where(eq(o.id, present.no)).for('share');
+	return toColumns({ ...present, ...held });
 }
+
+/** What an organisation outside Scoutnet owns, and never what a kår with the same number does. */
+export const isOwnedBy = (table: typeof schema.competition | typeof schema.series, organisationId: string) =>
+	and(eq(table.ownerGroupNo, organisationId), sql`${table.ownerGroupKind} is distinct from 'kar'`);
 
 export async function ownedByOrganisation(q: Queryable, organisationId: string) {
 	const [c, s] = [schema.competition, schema.series];
-	const owns = (t: typeof c | typeof s) => and(eq(t.ownerGroupNo, organisationId), sql`${t.ownerGroupKind} is distinct from 'kar'`);
 	const [competitions, series] = await Promise.all([
 		q
 			.select({ slug: c.slug, name: c.name, status: c.status, startDate: c.startDate, endDate: c.endDate })
 			.from(c)
-			.where(owns(c))
+			.where(isOwnedBy(c, organisationId))
 			.orderBy(desc(c.startDate), asc(c.name)),
-		q.select({ slug: s.slug, name: s.name }).from(s).where(owns(s)).orderBy(asc(s.name))
+		q.select({ slug: s.slug, name: s.name }).from(s).where(isOwnedBy(s, organisationId)).orderBy(asc(s.name))
 	]);
 	return { competitions, series };
 }

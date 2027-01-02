@@ -29,7 +29,11 @@ export function auditSubject(r: {
 		amount(d.removedMembers, 'borttagen medlem', 'borttagna medlemmar', true),
 		amount(d.members, 'medlem', 'medlemmar'),
 		amount(d.scores, 'poäng', 'poäng'),
-		amount(d.reports, 'rapport', 'rapporter')
+		amount(d.reports, 'rapport', 'rapporter'),
+		amount(d.competitions, 'tävling', 'tävlingar', true),
+		amount(d.series, 'serie', 'serier', true),
+		d.closed === 'keep' && 'avslutade behöll det gamla namnet',
+		d.closed === 'rename' && 'även avslutade'
 	]
 		.filter(Boolean)
 		.join(', ');

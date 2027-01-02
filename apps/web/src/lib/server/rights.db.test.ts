@@ -267,6 +267,11 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		'site-admin/s/[slug] ownerReplace': { form: (w) => ({ memberNo: w.otherNo, userId: w.owner, reason }) },
 		'site-admin/u/[memberNo] suspend': { form: () => ({ suspend: '1', reason }), params: (w) => ({ memberNo: w.otherNo }) },
 		'site-admin/o add': { form: () => ({ name: 'Påhittad förening', orgNo: inventedOrgNo(), memberNo: memberNo(), reason }) },
+		'site-admin/o/[id] rename': {
+			form: () => ({ name: 'Påhittad med nytt namn', closed: 'keep', reason }),
+			params: (w) => ({ id: w.organisation.id })
+		},
+		'site-admin/o/[id] orgNo': { form: () => ({ orgNo: inventedOrgNo(), reason }), params: (w) => ({ id: w.organisation.id }) },
 		'site-admin/o/[id] add': { form: () => ({ memberNo: memberNo(), reason }), params: (w) => ({ id: w.organisation.id }) },
 		'site-admin/o/[id] remove': { form: (w) => ({ representative: w.representative, reason }), params: (w) => ({ id: w.organisation.id }) }
 	};

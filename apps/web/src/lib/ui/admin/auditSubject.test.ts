@@ -20,6 +20,11 @@ describe('what a row of the audit log is about', () => {
 		expect(auditSubject({ subjectName: null, owningOrganisation, details: { from: null, to: {} } })).toBe('ingen → Påhittsby scoutkår');
 	});
 
+	it('says how much a renamed organisation took with it, and what closed competitions are called', () => {
+		expect(about({ closed: 'keep', competitions: 2, series: 1 })).toBe('2 tävlingar, 1 serie, avslutade behöll det gamla namnet');
+		expect(about({ closed: 'rename', competitions: 1, series: 0 })).toBe('1 tävling, även avslutade');
+	});
+
 	it('names people by their role', () => {
 		expect(about({ from: 'organiser', to: 'owner' }, 'Kim Testsson')).toBe('Kim Testsson: arrangör → ägare');
 		expect(about({ hours: 4 })).toBe('4 h som arrangör');

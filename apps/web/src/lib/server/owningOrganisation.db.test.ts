@@ -158,7 +158,7 @@ describe.skipIf(!ok)('owning organisations (database)', async () => {
 			const saved = { ownerGroupKind, ownerGroupNo, ownerGroupName: 'Påhittad' };
 			const right = { ...saved, ownerGroupKind: kind };
 			expect(ownerKey(saved)).toBe(`${kind}:${ownerGroupNo}`);
-			expect(inheritedOwner(saved)).toEqual(right);
+			expect(await db.transaction((tx) => inheritedOwner(tx, saved))).toEqual(right);
 			expect(await choose(await person(), `${kind}:${ownerGroupNo}`, saved)).toEqual(right);
 		});
 	});

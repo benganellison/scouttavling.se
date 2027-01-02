@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { tookPart } from '@scouttavling/domain';
 import { db, schema, type Tx, type CompRow, type Queryable } from './db/index.ts';
 import { randomToken, requireUser } from './auth.ts';
-import { inCompetition, newCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
+import { inCompetition, inTime, newCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
 import { insertCompetition, slugTaken as isTaken } from './competitions.ts';
@@ -149,7 +149,7 @@ export async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId
 		.values({
 			slug: await freeSlug(tx, name, '-serie'),
 			name,
-			...inheritedOwner(comp),
+			...(await inTime(inheritedOwner(tx, comp))),
 			accentColor: comp.accentColor,
 			coverFit: comp.coverFit,
 			classColors: Object.fromEntries(tracks.filter((t) => t.color).map((t) => [t.name, t.color!])),
@@ -284,7 +284,7 @@ async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, user
 		{
 			slug: input.slug,
 			name: input.name,
-			...inheritedOwner(source),
+			...(await inTime(inheritedOwner(tx, source))),
 			multiDay: source.multiDay,
 			startDate: dates[0],
 			endDate: dates.at(-1)!,

@@ -1,0 +1,133 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { showOrgNo } from '#lib/identityNumbers.ts';
+
+	type Section = 'rename' | 'orgNo';
+	let { organisation, form }: { organisation: { name: string; orgNo: string }; form: unknown } = $props();
+
+	let open = $state<Section | null>(null);
+	const f = $derived(form as null | { section?: string; ok?: boolean; message?: string; errors?: Record<string, string> });
+	const errors = $derived((open && f?.section === open && f.errors) || {});
+	const done = $derived(!open && (f?.section === 'rename' || f?.section === 'orgNo') && f.ok ? f.message : null);
+	const toggle = (section: Section) => (open = open === section ? null : section);
+	const saved =
+		() =>
+		async ({ update, result }: { update: (o?: { reset?: boolean }) => Promise<void>; result: { type: string } }) => {
+			await update({ reset: false });
+			if (result.type === 'success') open = null;
+		};
+</script>
+
+{#snippet problem(field: string)}
+	{#if errors[field]}<span class="error-text" id="corr-err-{field}">{errors[field]}</span>{/if}
+{/snippet}
+
+{#snippet reasonAndSave(button: string)}
+	<div class="field">
+		<label for="corr-reason">Anledning (krävs, minst 10 tecken)</label>
+		<textarea
+			id="corr-reason"
+			name="reason"
+			rows="2"
+			maxlength="500"
+			aria-invalid={!!errors.reason}
+			aria-describedby={errors.reason ? 'corr-err-reason corr-help-reason' : 'corr-help-reason'}></textarea>
+		{@render problem('reason')}
+		<span class="muted small" id="corr-help-reason">Sparas i händelseloggen och kan aldrig ändras. Skriv inte medlemsnummer.</span>
+	</div>
+	<div class="buttons">
+		<button class="btn btn-primary">{button}</button>
+		<button type="button" class="btn btn-ghost" onclick={() => (open = null)}>Avbryt</button>
+	</div>
+	{#if Object.keys(errors).length}<p class="error-text" role="alert">Inget sparades. Rätta det som är markerat.</p>{/if}
+{/snippet}
+
+<div class="buttons">
+	<button type="button" class="btn btn-ghost" aria-expanded={open === 'rename'} onclick={() => toggle('rename')}>Byt namn</button>
+	<button type="button" class="btn btn-ghost" aria-expanded={open === 'orgNo'} onclick={() => toggle('orgNo')}>Rätta organisationsnumret</button>
+</div>
+{#if done}<p class="done" role="status">{done}</p>{/if}
+
+{#if open === 'rename'}
+	<form method="POST" action="?/rename" class="card sa-sec" aria-labelledby="corr-h-rename" use:enhance={saved} novalidate>
+		<h2 id="corr-h-rename">Byt namn</h2>
+		<p class="muted">Organisationens serier, och tävlingar som inte är avslutade, får det nya namnet direkt. Det syns på de publika sidorna.</p>
+		<div class="field">
+			<label for="corr-name">Nytt namn</label>
+			<input
+				id="corr-name"
+				name="name"
+				maxlength="80"
+				autocomplete="off"
+				value={organisation.name}
+				aria-invalid={!!errors.name}
+				aria-describedby={errors.name ? 'corr-err-name' : undefined}
+			/>
+			{@render problem('name')}
+		</div>
+		<fieldset aria-describedby={errors.closed ? 'corr-err-closed' : undefined}>
+			<legend class="label">Avslutade tävlingar</legend>
+			<label><input type="radio" name="closed" value="keep" /> Behåller det gamla namnet</label>
+			<label><input type="radio" name="closed" value="rename" /> Får också det nya namnet</label>
+			{@render problem('closed')}
+		</fieldset>
+		{@render reasonAndSave('Spara det nya namnet')}
+	</form>
+{:else if open === 'orgNo'}
+	<form method="POST" action="?/orgNo" class="card sa-sec" aria-labelledby="corr-h-no" use:enhance={saved} novalidate>
+		<h2 id="corr-h-no">Rätta organisationsnumret</h2>
+		<p class="muted">För ett nummer som blev fel när organisationen lades till. Tävlingar, serier och företrädare ändras inte.</p>
+		<div class="field">
+			<label for="corr-no">Rätt organisationsnummer</label>
+			<input
+				id="corr-no"
+				name="orgNo"
+				autocomplete="off"
+				placeholder="NNNNNN-NNNN"
+				value={showOrgNo(organisation.orgNo)}
+				aria-invalid={!!errors.orgNo}
+				aria-describedby={errors.orgNo ? 'corr-err-orgNo' : undefined}
+			/>
+			{@render problem('orgNo')}
+		</div>
+		{@render reasonAndSave('Spara det rätta numret')}
+	</form>
+{/if}
+
+<style>
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	form {
+		max-width: 860px;
+	}
+	form p {
+		margin: 0;
+	}
+	fieldset {
+		border: 0;
+		margin: 0;
+		padding: 0;
+	}
+	fieldset label {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 48px;
+	}
+	.done {
+		margin: 0;
+		font-weight: 700;
+	}
+	.small {
+		font-size: 13px;
+	}
+	textarea {
+		min-height: 64px;
+	}
+	[aria-invalid='true'] {
+		border-color: var(--danger);
+	}
+</style>

@@ -1,7 +1,8 @@
-import { error } from '@sveltejs/kit';
+import { error, fail, type RequestEvent } from '@sveltejs/kit';
 import { listAudit } from '#lib/server/audit.ts';
 import { db } from '#lib/server/db/index.ts';
-import { organisationWithRepresentatives } from '#lib/server/organisations.ts';
+import { formInput } from '#lib/server/forms.ts';
+import { correctOrgNo, organisationWithRepresentatives, renameOrganisation } from '#lib/server/organisations.ts';
 import { ownedByOrganisation } from '#lib/server/owningOrganisation.ts';
 import { representativeAction } from '#lib/server/representativeActions.ts';
 import { requireSiteAdmin } from '#lib/server/siteAdmin.ts';
@@ -19,7 +20,18 @@ export async function load(event) {
 	return { ...found, owned, audit };
 }
 
+async function correct(section: 'rename' | 'orgNo', change: typeof renameOrganisation, event: RequestEvent<{ id: string }>) {
+	const admin = requireSiteAdmin(event);
+	const form = formInput(await event.request.formData());
+	const r = await change(admin, event.params.id, form);
+	if (!r) noSuchOrganisation();
+	if ('message' in r) return { section, ok: true, message: r.message };
+	return fail(400, { section, errors: r.errors });
+}
+
 export const actions = {
+	rename: (event) => correct('rename', renameOrganisation, event),
+	orgNo: (event) => correct('orgNo', correctOrgNo, event),
 	add: (event) => representativeAction('add', event, { kind: 'site_admin', userId: requireSiteAdmin(event).id }, noSuchOrganisation),
 	remove: (event) => representativeAction('remove', event, { kind: 'site_admin', userId: requireSiteAdmin(event).id }, noSuchOrganisation)
 };
