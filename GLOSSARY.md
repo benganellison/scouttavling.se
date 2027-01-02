@@ -40,6 +40,10 @@ _Avoid_: Troop (legacy name in the code; in Scoutnet a troop is an *avdelning*, 
 The organisation a competition or series belongs to, shown as its arranger and responsible for the participants' personal data. It is a kår or district in Scoutnet, or an organisation outside it that a site admin has added.
 _Avoid_: Owner (that is a person), organiser (also a person)
 
+**Stopped organisation** (*stoppad organisation*):
+An organisation outside Scoutnet that can't be chosen as owning organisation until a site admin opens it again. It keeps what it owns.
+_Avoid_: Suspended (that is a competition or a person, *avstängd*), closed (that is a competition)
+
 **Owner** (*ägare*):
 A person with full rights to a competition or series, including removing personal data. There is always at least one.
 _Avoid_: Tävlingsledare
