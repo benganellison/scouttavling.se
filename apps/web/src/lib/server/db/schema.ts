@@ -862,6 +862,8 @@ export const organisation = pgTable(
 		name: text('name').notNull(),
 		/** Ten digits without a hyphen, so that the same number can't be there twice. */
 		orgNo: text('org_no').notNull().unique(),
+		/** It can't be chosen for anything new, and keeps what it owns. null: it can. */
+		stoppedAt: timestamp('stopped_at', { withTimezone: true }),
 		createdAt: createdAt()
 	},
 	// The third digit tells it from a personnummer (ADR-0010).

@@ -2,13 +2,14 @@
 	import { enhance } from '$app/forms';
 	import { showOrgNo } from '#lib/identityNumbers.ts';
 
-	type Section = 'rename' | 'orgNo';
-	let { organisation, form }: { organisation: { name: string; orgNo: string }; form: unknown } = $props();
+	type Section = 'rename' | 'orgNo' | 'stop' | 'open';
+	let { organisation, form }: { organisation: { name: string; orgNo: string; stoppedAt: Date | null }; form: unknown } = $props();
 
 	let open = $state<Section | null>(null);
 	const f = $derived(form as null | { section?: string; ok?: boolean; message?: string; errors?: Record<string, string> });
 	const errors = $derived((open && f?.section === open && f.errors) || {});
-	const done = $derived(!open && (f?.section === 'rename' || f?.section === 'orgNo') && f.ok ? f.message : null);
+	const done = $derived(!open && f?.section && f.ok ? f.message : null);
+	const stopOrOpen = $derived<Section>(organisation.stoppedAt ? 'open' : 'stop');
 	const toggle = (section: Section) => (open = open === section ? null : section);
 	const saved =
 		() =>
@@ -45,6 +46,9 @@
 <div class="buttons">
 	<button type="button" class="btn btn-ghost" aria-expanded={open === 'rename'} onclick={() => toggle('rename')}>Byt namn</button>
 	<button type="button" class="btn btn-ghost" aria-expanded={open === 'orgNo'} onclick={() => toggle('orgNo')}>Rätta organisationsnumret</button>
+	<button type="button" class="btn btn-ghost" aria-expanded={open === stopOrOpen} onclick={() => toggle(stopOrOpen)}>
+		{organisation.stoppedAt ? 'Öppna igen' : 'Stoppa'}
+	</button>
 </div>
 {#if done}<p class="done" role="status">{done}</p>{/if}
 
@@ -91,6 +95,23 @@
 			{@render problem('orgNo')}
 		</div>
 		{@render reasonAndSave('Spara det rätta numret')}
+	</form>
+{:else if open === 'stop'}
+	<form method="POST" action="?/stop" class="card sa-sec" aria-labelledby="corr-h-stop" use:enhance={saved} novalidate>
+		<h2 id="corr-h-stop">Stoppa organisationen</h2>
+		<p class="muted">
+			Den går då inte att välja för nya tävlingar och serier. Det den redan äger ändras inte. När nästa års tävling skapas från en av dess tävlingar måste en
+			annan arrangerande organisation väljas. Du kan öppna den igen när som helst.
+		</p>
+		{@render reasonAndSave('Stoppa organisationen')}
+		{@render problem('state')}
+	</form>
+{:else if open === 'open'}
+	<form method="POST" action="?/open" class="card sa-sec" aria-labelledby="corr-h-open" use:enhance={saved} novalidate>
+		<h2 id="corr-h-open">Öppna organisationen igen</h2>
+		<p class="muted">De som företräder den kan välja den direkt.</p>
+		{@render reasonAndSave('Öppna organisationen')}
+		{@render problem('state')}
 	</form>
 {/if}
 

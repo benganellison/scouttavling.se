@@ -20,6 +20,12 @@
 
 <CorrectOrganisation organisation={o} {form} />
 
+{#if o.stoppedAt}
+	<p class="nobody" data-testid="stopped">
+		<strong>Organisationen är stoppad sedan {at(o.stoppedAt)}.</strong>
+		Den går inte att välja för nya tävlingar och serier. Det den redan äger fungerar som förut.
+	</p>
+{/if}
 {#if o.whyNobodyCanAct}
 	<p class="nobody" data-testid="nobody">
 		<strong>Ingen kan företräda organisationen just nu.</strong>

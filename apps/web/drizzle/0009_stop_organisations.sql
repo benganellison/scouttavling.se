@@ -1,0 +1,1 @@
+ALTER TABLE "organisation" ADD COLUMN "stopped_at" timestamp with time zone;

@@ -1,6 +1,6 @@
 /**
- * Integration test against the dev/CI database: a site admin renames an organisation outside Scoutnet, and corrects its
- * number, through its page. All data is invented and removed afterwards (audit rows stay: append-only).
+ * Integration test against the dev/CI database: a site admin renames an organisation outside Scoutnet, corrects its
+ * number, stops it and opens it again, through its page. All data is invented and removed afterwards (audit rows stay: append-only).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import postgres from 'postgres';
@@ -39,6 +39,9 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 	const overview = await import('../../routes/admin/[slug]/+page.server.ts');
 	const settings = await import('../../routes/admin/[slug]/settings/+page.server.ts');
 	const next = await import('../../routes/admin/[slug]/next-edition/+page.server.ts');
+	const adminCompetition = await import('../../routes/site-admin/c/[slug]/+page.server.ts');
+	const theirPage = await import('../../routes/admin/o/[id]/+page.server.ts');
+	const mine = await import('../../routes/admin/+page.server.ts');
 	const notice = await import('../../routes/personuppgifter/+page.server.ts');
 
 	const OLD = 'Gamla föreningen';
@@ -110,7 +113,7 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 	const nameOfSeries = (s: { slug: string }) => nameOn(schema.series, s);
 
 	const adminPage = async (id: string) => (await page.load(pageEvent({ slug: '', userId: admin, siteAdmin: true, params: { id } })))!;
-	const act = async (action: 'rename' | 'orgNo', id: string, form: Fields, userId = admin) =>
+	const act = async (action: 'rename' | 'orgNo' | 'stop' | 'open', id: string, form: Fields, userId = admin) =>
 		page.actions[action](pageEvent({ slug: '', userId, siteAdmin: true, params: { id }, form: { reason: REASON, ...form } }));
 	const rename = (o: O, closed: 'rename' | 'keep', form: Fields = {}) => act('rename', o.id, { name: NEW, closed, ...form });
 
@@ -504,6 +507,352 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 				expect(answers.filter((r) => !('ok' in r!))).toMatchObject([taken, taken]);
 				expect(await db.$count(schema.organisation, eq(schema.organisation.orgNo, orgNo))).toBe(1);
 			}
+		});
+	});
+
+	describe('a stopped organisation', () => {
+		const stop = (o: O, form: Fields = {}) => act('stop', o.id, form);
+		const reopen = (o: O, form: Fields = {}) => act('open', o.id, form);
+		async function stopped() {
+			const o = await organisation();
+			expect(await stop(o)).toMatchObject({ section: 'stop', ok: true });
+			return o;
+		}
+		const kar = (no: string, name: string) => ({ ownerGroupKind: 'kar', ownerGroupNo: no, ownerGroupName: name }) as const;
+		const inKar = (userId: string) =>
+			db
+				.update(schema.appUser)
+				.set({ groups: [{ groupNo: '901', name: 'Påhittsby scoutkår' }] as never })
+				.where(eq(schema.appUser.id, userId));
+		const isStopped = { status: 400, data: { errors: { owner: `${OLD} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.` } } };
+		const saved = async (c: { slug: string }) => (await db.select().from(schema.competition).where(eq(schema.competition.slug, c.slug)))[0];
+		const exists = async (slug: string) => !!(await saved({ slug }));
+		const form = (o: O, slug: string, more: Fields = {}) => ({
+			...{ name: 'Påhittstävlingen', slug, date: '2099-05-16', stations: '1', track: 'Spårare', owner: o.key },
+			...more
+		});
+		const post = async (o: O, fields: Fields) => newPage.actions.default(pageEvent({ slug: '', userId: o.who, form: fields }));
+		const basics = async (c: { slug: string }, userId: string, more: Fields = {}) =>
+			settings.actions.basics(pageEvent({ slug: c.slug, userId, form: { name: 'Påhittstävlingen', date: '2099-05-16', location: 'Skogen', ...more } }));
+
+		it('isn’t in the list for a new competition, and is refused when it is sent anyway, with or without a new series', async () => {
+			const o = await stopped();
+			expect(await newPage.load(pageEvent({ slug: '', userId: o.who }))).toMatchObject({ owners: [] });
+			const slug = newSlug();
+			const inSeries = { seriesMode: 'new', seriesName: 'Påhittsserien', seriesSlug: `${slug}-serie` };
+			for (const more of [{}, inSeries]) {
+				const answer = await post(o, form(o, slug, { ...more, location: 'Skogen' }));
+				expect(answer).toMatchObject({ ...isStopped, data: { ...isStopped.data, values: { name: 'Påhittstävlingen', slug, location: 'Skogen' } } });
+			}
+			expect(await exists(slug)).toBe(false);
+			expect(await nameOfSeries({ slug: inSeries.seriesSlug })).toBeUndefined();
+		});
+
+		it('isn’t told of to somebody who doesn’t represent it', async () => {
+			const o = await stopped();
+			const other = { ...o, who: (await person()).id };
+			expect(await post(other, form(o, newSlug()))).toMatchObject({ status: 400, data: { errors: { owner: 'Välj en arrangerande organisation i listan.' } } });
+		});
+
+		it('can’t be chosen in the settings of a competition that it doesn’t own, or by a site admin for its owners', async () => {
+			const o = await stopped();
+			const c = await competition(o, kar('901', 'Påhittsby scoutkår'));
+			const loaded = await settings.load(pageEvent({ slug: c.slug, userId: o.who }));
+			expect(loaded).toMatchObject({ owners: [{ key: 'kar:901' }] });
+			expect(await basics(c, o.who, { owner: o.key, ownerWhenLoaded: 'kar:901' })).toMatchObject(isStopped);
+			const onBehalf = pageEvent({ slug: c.slug, userId: admin, siteAdmin: true, form: { owner: o.key, reason: REASON } });
+			expect(await adminCompetition.actions.owningOrganisation(onBehalf)).toMatchObject({ status: 400, data: { error: isStopped.data.errors.owner } });
+			expect(await saved(c)).toMatchObject({ ...kar('901', 'Påhittsby scoutkår'), location: null });
+		});
+
+		it('stays when the settings of its competition are saved, by an owner and by an organiser, and its name is shown', async () => {
+			const o = await stopped();
+			const c = await competition(o);
+			const organiser = (await person()).id;
+			await db.insert(schema.competitionMember).values({ competitionId: c.id, userId: organiser, role: 'organiser' });
+			expect(await settings.load(pageEvent({ slug: c.slug, userId: o.who }))).toMatchObject({ owner: o.key, owners: [{ key: o.key }] });
+			expect(await basics(c, o.who, { owner: o.key, ownerWhenLoaded: o.key })).toMatchObject({ ok: true });
+			expect(await basics(c, organiser, { location: 'Ängen' })).toMatchObject({ ok: true });
+			expect(await saved(c)).toMatchObject({ ...o.owner, location: 'Ängen' });
+			expect(await publicPage.load(pageEvent({ slug: c.slug, userId: null }))).toMatchObject({ comp: { organiser: OLD } });
+			expect(await notice.load(pageEvent({ slug: '', userId: null, search: `?t=${c.slug}` }))).toMatchObject({ competition: { organiser: OLD } });
+		});
+
+		it('can’t come back to a competition that has changed to another one', async () => {
+			const o = await stopped();
+			await inKar(o.who);
+			const c = await competition(o);
+			expect(await basics(c, o.who, { owner: 'kar:901', ownerWhenLoaded: o.key })).toMatchObject({ ok: true });
+			expect(await basics(c, o.who, { owner: o.key, ownerWhenLoaded: 'kar:901' })).toMatchObject(isStopped);
+		});
+
+		it('is shown as stopped in the site admin’s list and page, and to those who represent it', async () => {
+			const o = await stopped();
+			const at = { stoppedAt: expect.any(Date) };
+			const { organisations } = (await list.load(pageEvent({ slug: '', userId: admin, siteAdmin: true })))!;
+			expect(organisations.find((x) => x.id === o.id)).toMatchObject(at);
+			expect((await adminPage(o.id)).organisation).toMatchObject(at);
+			expect(await theirPage.load(pageEvent({ slug: '', userId: o.who, params: { id: o.id } }))).toMatchObject({ organisation: at });
+			expect(await mine.load(pageEvent({ slug: '', userId: o.who }))).toMatchObject({ organisations: [{ id: o.id, stopped: true }] });
+		});
+
+		it('can still get another representative, name and number', async () => {
+			const o = await stopped();
+			const { id: newId, memberNo } = await person();
+			const add = pageEvent({ slug: '', userId: o.who, params: { id: o.id }, form: { memberNo } });
+			expect(await theirPage.actions.add(add)).toMatchObject({ ok: true });
+			expect(await rename(o, 'keep')).toMatchObject({ ok: true });
+			expect(await act('orgNo', o.id, { orgNo: inventedOrgNo() })).toMatchObject({ ok: true });
+			expect(await newPage.load(pageEvent({ slug: '', userId: newId }))).toMatchObject({ owners: [] });
+			await reopen(o);
+			expect(await newPage.load(pageEvent({ slug: '', userId: newId }))).toMatchObject({ owners: [{ key: o.key }] });
+		});
+
+		it('can be chosen at once by those who represent it when it is opened again', async () => {
+			const o = await stopped();
+			expect(await reopen(o)).toMatchObject({ section: 'open', ok: true });
+			expect(await newPage.load(pageEvent({ slug: '', userId: o.who }))).toMatchObject({ owners: [{ key: o.key }] });
+			const slug = newSlug();
+			await redirected(post(o, form(o, slug)));
+			expect(await saved({ slug })).toMatchObject(o.owner);
+			expect((await adminPage(o.id)).organisation.stoppedAt).toBeNull();
+		});
+
+		it('is stopped and opened with a reason, which the audit log has', async () => {
+			const o = await organisation();
+			for (const reason of ['', 'Kort', `Enligt ${o.memberNo} på telefon`])
+				expect(await stop(o, { reason })).toMatchObject({ status: 400, data: { section: 'stop', errors: { reason: expect.any(String) } } });
+			expect((await adminPage(o.id)).organisation.stoppedAt).toBeNull();
+			await stop(o);
+			expect(await reopen(o, { reason: '' })).toMatchObject({ status: 400, data: { section: 'open', errors: { reason: expect.any(String) } } });
+			await reopen(o);
+			expect(await listAudit({ organisationId: o.id })).toMatchObject([
+				{ actorKind: 'site_admin', actionText: 'Öppnade organisationen igen', reason: REASON, targetName: OLD },
+				{ actorKind: 'site_admin', actionText: 'Stoppade organisationen', reason: REASON, targetName: OLD }
+			]);
+		});
+
+		it('isn’t stopped again, or opened when it is open, and that isn’t logged', async () => {
+			const o = await organisation();
+			expect(await reopen(o)).toMatchObject({ status: 400, data: { section: 'open', errors: { state: 'Organisationen är redan öppen.' } } });
+			await stop(o);
+			const before = await adminPage(o.id);
+			expect(await stop(o)).toMatchObject({ status: 400, data: { section: 'stop', errors: { state: 'Organisationen är redan stoppad.' } } });
+			const after = await adminPage(o.id);
+			expect([after.organisation.stoppedAt, after.audit.length]).toEqual([before.organisation.stoppedAt, 1]);
+		});
+
+		it('can only be stopped and opened by a site admin, for an organisation that there is', async () => {
+			const o = await organisation();
+			for (const action of ['stop', 'open'] as const) {
+				await expect(act(action, o.id, {}, o.who)).rejects.toMatchObject({ status: 404 });
+				for (const id of ['x', crypto.randomUUID()]) await expect(act(action, id, {})).rejects.toMatchObject({ status: 404 });
+			}
+		});
+
+		describe('next year’s competition', () => {
+			const nextForm = async (o: O, c: { slug: string }) => next.load(pageEvent({ slug: c.slug, userId: o.who }));
+			const sendNext = async (o: O, c: { slug: string }, more: Fields = {}) =>
+				next.actions.default(pageEvent({ slug: c.slug, userId: o.who, form: { name: 'Nästa', slug: `${c.slug}-nasta`, date_0: '2100-05-15', ...more } }));
+			const nextOf = (c: { slug: string }) => saved({ slug: `${c.slug}-nasta` });
+			const KAR = kar('901', 'Påhittsby scoutkår');
+			const mustChoose = { status: 400, data: { errors: { owner: 'Välj en arrangerande organisation i listan.' } } };
+
+			it('asks nothing when the organisation is open', async () => {
+				const o = await organisation();
+				const c = await competition(o);
+				expect(await nextForm(o, c)).toMatchObject({ askOwner: null });
+				await redirected(sendNext(o, c));
+				expect(await nextOf(c)).toMatchObject(o.owner);
+			});
+
+			it('asks for another owning organisation from the person’s own list, and says which one is stopped', async () => {
+				const o = await stopped();
+				await inKar(o.who);
+				const c = await competition(o);
+				expect(await nextForm(o, c)).toMatchObject({ askOwner: { stopped: OLD, choices: [{ key: 'kar:901', name: 'Påhittsby scoutkår' }] } });
+				expect(await sendNext(o, c, { name: 'x' })).toMatchObject({
+					status: 400,
+					data: { errors: { name: expect.any(String), ...mustChoose.data.errors }, values: { name: 'x', dates: ['2100-05-15'] } }
+				});
+				expect(await sendNext(o, c, { owner: o.key })).toMatchObject(isStopped);
+				expect(await sendNext(o, c, { owner: 'kar:902' })).toMatchObject({ ...mustChoose, data: { ...mustChoose.data, values: { owner: 'kar:902' } } });
+				expect(await nextOf(c)).toBeUndefined();
+				await redirected(sendNext(o, c, { owner: 'kar:901' }));
+				expect(await nextOf(c)).toMatchObject(KAR);
+				expect(await saved(c)).toMatchObject(o.owner);
+			});
+
+			it('can’t be created by somebody with nothing to choose from, and the text says so', async () => {
+				const o = await stopped();
+				const c = await competition(o);
+				expect(await nextForm(o, c)).toMatchObject({ askOwner: { stopped: OLD, choices: [] } });
+				expect(await sendNext(o, c)).toMatchObject({
+					status: 400,
+					data: { errors: { owner: expect.stringMatching(/ingen annan organisation att välja.*kan inte skapas/) } }
+				});
+				expect(await nextOf(c)).toBeUndefined();
+				expect((await saved(c)).seriesId).toBeNull();
+			});
+
+			it('from a one-off gives the new series the chosen organisation, and a series that there is keeps its own', async () => {
+				const o = await stopped();
+				await inKar(o.who);
+				const [oneOff, s] = [await competition(o), await series(o)];
+				const edition = await competition(o, { seriesId: s.id, editionYear: 2099 });
+				for (const c of [oneOff, edition]) await redirected(sendNext(o, c, { owner: 'kar:901' }));
+				expect(await seriesOfSlug(oneOff.slug)).toMatchObject(KAR);
+				const [kept] = await db.select().from(schema.series).where(eq(schema.series.id, s.id));
+				expect([await nextOf(edition), kept]).toMatchObject([KAR, o.owner]);
+			});
+
+			it('from one that a kår owns is made as before, also with a series that a stopped organisation owns', async () => {
+				const o = await stopped();
+				const s = await series(o);
+				const c = await competition(o, { ...KAR, seriesId: s.id, editionYear: 2099 });
+				expect(await nextForm(o, c)).toMatchObject({ askOwner: null });
+				await redirected(sendNext(o, c));
+				expect(await nextOf(c)).toMatchObject(KAR);
+			});
+
+			it('gets what was chosen when the organisation was opened after the form, and is asked for nothing if that can’t be used', async () => {
+				const o = await organisation();
+				await inKar(o.who);
+				const [c, other] = [await competition(o), await competition(o)];
+				await redirected(sendNext(o, c, { owner: 'kar:901' }));
+				expect(await nextOf(c)).toMatchObject(KAR);
+				expect(await sendNext(o, other, { owner: 'kar:902' })).toMatchObject({
+					status: 400,
+					data: { errors: { owner: expect.stringMatching(/Gamla föreningen är öppen igen/) } }
+				});
+				expect(await nextOf(other)).toBeUndefined();
+			});
+		});
+
+		describe('at the same time as', () => {
+			const holdingIt = (o: O) => (tx: Tx) => tx.select().from(schema.organisation).where(eq(schema.organisation.id, o.id)).for('update');
+			/** Runs `what` and a stop when somebody lets go of the organisation, in one order and then the other. */
+			async function inBothOrders(
+				what: (o: O, c: CompRow) => Promise<unknown>,
+				check: (r: { stopFirst: boolean; o: O; c: CompRow; answer: PromiseSettledResult<unknown> }) => Promise<void>,
+				owner: Partial<CompRow> = {}
+			) {
+				for (const stopFirst of [true, false]) {
+					const o = await organisation();
+					await inKar(o.who);
+					const c = await competition(o, owner);
+					const stopping = () => stop(o);
+					const other = () => what(o, c);
+					const answers = await inTurn(holdingIt(o), ...(stopFirst ? [stopping, other] : [other, stopping]));
+					const [stopAnswer, answer] = stopFirst ? answers : answers.toReversed();
+					expect(stopAnswer).toMatchObject({ status: 'fulfilled', value: { ok: true } });
+					await check({ stopFirst, o, c, answer });
+				}
+			}
+			const refused = { status: 'fulfilled', value: isStopped };
+			const created = { status: 'rejected', reason: { status: 303 } };
+			const nextFields = (c: CompRow) => ({ name: 'Nästa', slug: `${c.slug}-nasta`, date_0: '2100-05-15' });
+
+			it('a creation with a new series: it is either made first, or refused with nothing made', async () => {
+				await inBothOrders(
+					(o, c) => post(o, form(o, `${c.slug}-ny`, { seriesMode: 'new', seriesName: 'Påhittsserien', seriesSlug: `${c.slug}-ny-serie` })),
+					async ({ stopFirst, c, answer }) => {
+						expect(answer).toMatchObject(stopFirst ? refused : created);
+						expect([await nameOf({ slug: `${c.slug}-ny` }), await nameOfSeries({ slug: `${c.slug}-ny-serie` })]).toEqual(
+							stopFirst ? [undefined, undefined] : [OLD, OLD]
+						);
+					}
+				);
+			});
+
+			it('a change in the settings', async () => {
+				await inBothOrders(
+					(o, c) => basics(c, o.who, { owner: o.key, ownerWhenLoaded: 'kar:901' }),
+					async ({ stopFirst, o, c, answer }) => {
+						expect(answer).toMatchObject(stopFirst ? refused : { value: { ok: true } });
+						expect(await saved(c)).toMatchObject(stopFirst ? { ...kar('901', 'Påhittsby scoutkår'), location: null } : { ...o.owner, location: 'Skogen' });
+					},
+					kar('901', 'Påhittsby scoutkår')
+				);
+			});
+
+			it('a change by another site admin for the owners', async () => {
+				await inBothOrders(
+					async (o, c) =>
+						adminCompetition.actions.owningOrganisation(pageEvent({ slug: c.slug, userId: admin, siteAdmin: true, form: { owner: o.key, reason: REASON } })),
+					async ({ stopFirst, o, c, answer }) => {
+						expect(answer).toMatchObject({ value: stopFirst ? { status: 400, data: { error: isStopped.data.errors.owner } } : { ok: true } });
+						expect(await saved(c)).toMatchObject(stopFirst ? kar('901', 'Påhittsby scoutkår') : o.owner);
+					},
+					kar('901', 'Påhittsby scoutkår')
+				);
+			});
+
+			it('next year’s competition from a one-off, whose form didn’t ask: no series is made for a stopped organisation', async () => {
+				await inBothOrders(
+					async (o, c) => next.actions.default(pageEvent({ slug: c.slug, userId: o.who, form: nextFields(c) })),
+					async ({ stopFirst, c, answer }) => {
+						const asked = { status: 400, data: { errors: { owner: 'Välj en arrangerande organisation i listan.' }, values: { name: 'Nästa' } } };
+						expect(answer).toMatchObject(stopFirst ? { value: asked } : created);
+						expect([await nameOf({ slug: `${c.slug}-nasta` }), (await saved(c)).seriesId === null]).toEqual(stopFirst ? [undefined, true] : [OLD, false]);
+					}
+				);
+			});
+
+			it('the import of an older year to its series, which is made either way', async () => {
+				const nothing: GokappData = { configName: 'Påhittade', tracks: [], stations: [], stationTracks: [], patrols: [], scores: [] };
+				const client = postgres(URL_!, { max: 1, onnotice: () => {} });
+				try {
+					await inBothOrders(
+						async (o, c) => {
+							const s = await series(o, { slug: `${c.slug}-serie` });
+							const year = {
+								series: s.slug,
+								year: 2023,
+								slug: `${c.slug}-2023`,
+								date: '2023-05-13',
+								ownerMemberNo: o.memberNo,
+								withTimes: true,
+								operator: 'cli:test'
+							};
+							return writeImport(client, nothing, year);
+						},
+						async ({ o, c, answer }) => {
+							expect(answer.status).toBe('fulfilled');
+							expect(await saved({ slug: `${c.slug}-2023` })).toMatchObject(o.owner);
+						}
+					);
+				} finally {
+					await client.end();
+				}
+			});
+
+			it('another stop: the second is told that it is already stopped, and it is logged once', async () => {
+				const o = await organisation();
+				const [first, second] = await inTurn(
+					holdingIt(o),
+					() => stop(o),
+					() => stop(o)
+				);
+				expect(first).toMatchObject({ value: { ok: true } });
+				expect(second).toMatchObject({ value: { status: 400, data: { errors: { state: 'Organisationen är redan stoppad.' } } } });
+				expect((await adminPage(o.id)).audit).toHaveLength(1);
+			});
+
+			it('a rename and next year’s with another organisation that is being stopped: nothing deadlocks', async () => {
+				const [o, other] = [await organisation(), await organisation()];
+				await db.insert(schema.organisationRepresentative).values({ organisationId: other.id, memberNo: o.memberNo });
+				const comps = await Promise.all(['Alfa', 'Beta', 'Gamma'].map((name) => competition(o, { name: `${name} ${o.id}` })));
+				await stop(o);
+				const results = await Promise.allSettled([
+					...comps.map(async (c) => next.actions.default(pageEvent({ slug: c.slug, userId: o.who, form: { ...nextFields(c), owner: other.key } }))),
+					rename(o, 'keep'),
+					rename(other, 'keep'),
+					stop(other),
+					reopen(o)
+				]);
+				for (const r of results) expect(r.status === 'rejected' ? r.reason.status : r.status).toEqual(r.status === 'rejected' ? 303 : 'fulfilled');
+			});
 		});
 	});
 });

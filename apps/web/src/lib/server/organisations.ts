@@ -1,6 +1,6 @@
 /**
- * Organisations outside Scoutnet, and who represents them: the only way to add, rename or correct one, and to add or
- * remove somebody who represents it (docs/architecture/04 §10). What they can be chosen for is decided in
+ * Organisations outside Scoutnet, and who represents them: the only way to add, rename, correct, stop or open one, and to
+ * add or remove somebody who represents it (docs/architecture/04 §10). What they can be chosen for is decided in
  * owningOrganisation.ts, which the gokapp import uses too and so can't need the log.
  *
  * A representative is stored by member number, before or after the person has logged in, and the account is found
@@ -303,6 +303,28 @@ export async function correctOrgNo(admin: SessionUser, organisationId: string, f
 	});
 }
 
+/**
+ * Stops the organisation, or opens it again. What it owns stays, and a choice or a copy that is being saved holds its row
+ * (owningOrganisation.ts): it is either saved first or sees this. Throws 503.
+ */
+export async function stopOrOpenOrganisation(to: 'stopped' | 'open', admin: SessionUser, organisationId: string, form: Typed): Promise<OrganisationChange> {
+	return db.transaction(async (tx): Promise<OrganisationChange> => {
+		const by = { kind: 'site_admin', userId: admin.id } as const;
+		const held = await holdOrganisationFor(by, tx, organisationId);
+		if (!held) return null;
+		const stop = to === 'stopped';
+		if (!!held.organisation.stoppedAt === stop) return { errors: { state: `Organisationen är redan ${stop ? 'stoppad' : 'öppen'}.` } };
+		const logged = loggedAs(by, form.reason, held);
+		if ('error' in logged) return { errors: { reason: logged.error } };
+		await tx
+			.update(schema.organisation)
+			.set({ stoppedAt: stop ? new Date() : null })
+			.where(eq(schema.organisation.id, organisationId));
+		await writeAudit(tx, logged.actor, { action: stop ? 'organisation.stop' : 'organisation.open', targetType: 'organisation', targetId: organisationId });
+		return { message: stop ? 'Organisationen är stoppad.' : 'Organisationen är öppen igen.' };
+	});
+}
+
 /** null: somebody can act for the organisation. */
 export type WhyNobodyCanAct = 'not logged in' | 'suspended' | null;
 function whyNobodyCanAct(people: readonly Login[]): WhyNobodyCanAct {
@@ -323,10 +345,10 @@ export async function listOrganisations() {
 	}));
 }
 
-export async function representedBy(userId: string): Promise<{ id: string; name: string }[]> {
+export async function representedBy(userId: string): Promise<{ id: string; name: string; stopped: boolean }[]> {
 	const [o, r, u] = [schema.organisation, schema.organisationRepresentative, schema.appUser];
 	return db
-		.select({ id: o.id, name: o.name })
+		.select({ id: o.id, name: o.name, stopped: sql<boolean>`${o.stoppedAt} is not null` })
 		.from(u)
 		.innerJoin(r, eq(r.memberNo, u.memberNo))
 		.innerJoin(o, eq(o.id, r.organisationId))

@@ -455,7 +455,7 @@
 							<div data-testid="no-owner">
 								<p class={errors.owner ? 'form-error' : 'muted'} role={errors.owner ? 'alert' : undefined}>
 									Du har ingen organisation att välja, så du kan inte skapa en tävling. Ditt konto är inte kopplat till någon kår i Scoutnet, och du företräder
-									ingen organisation utanför Scoutnet.
+									ingen organisation utanför Scoutnet som går att välja.
 								</p>
 								<p class="muted">
 									Har du nyss gått med i en kår? Logga ut och in igen. Ska en förening utanför Scoutnet arrangera tävlingen? Be {#if data.operatorEmail}<a

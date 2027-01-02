@@ -158,6 +158,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 		params?: (w: W) => Record<string, string>;
 		insteadOfOwner?: 'organiser';
 		closedFirst?: boolean;
+		stoppedFirst?: boolean;
 	}
 	const patrolForm = (number: number) => () => ({
 		name: 'Kvar',
@@ -272,6 +273,8 @@ describe.skipIf(!ok)('rights (database)', async () => {
 			params: (w) => ({ id: w.organisation.id })
 		},
 		'site-admin/o/[id] orgNo': { form: () => ({ orgNo: inventedOrgNo(), reason }), params: (w) => ({ id: w.organisation.id }) },
+		'site-admin/o/[id] stop': { form: () => ({ reason }), params: (w) => ({ id: w.organisation.id }) },
+		'site-admin/o/[id] open': { form: () => ({ reason }), params: (w) => ({ id: w.organisation.id }), stoppedFirst: true },
 		'site-admin/o/[id] add': { form: () => ({ memberNo: memberNo(), reason }), params: (w) => ({ id: w.organisation.id }) },
 		'site-admin/o/[id] remove': { form: (w) => ({ representative: w.representative, reason }), params: (w) => ({ id: w.organisation.id }) }
 	};
@@ -307,6 +310,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 	type Take = (tx: Tx, w: W, userId: string) => Promise<unknown>;
 	async function answerOrErrorAfter(take: Take, w: W, name: string, userId = signedIn(w, name)): Promise<unknown> {
 		if (ACTIONS[name].closedFirst) await db.update(schema.competition).set({ status: 'closed' }).where(eq(schema.competition.id, w.comp.id));
+		if (ACTIONS[name].stoppedFirst) await db.update(schema.organisation).set({ stoppedAt: new Date() }).where(eq(schema.organisation.id, w.organisation.id));
 		const [r] = await inTurn(
 			async (tx) => {
 				await hold(tx, w);

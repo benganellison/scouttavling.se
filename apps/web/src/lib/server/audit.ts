@@ -57,6 +57,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 	'organisation.add': 'Lade till en organisation med företrädare',
 	'organisation.rename': 'Bytte namn på organisationen',
 	'organisation.org_no': 'Rättade organisationsnumret',
+	'organisation.stop': 'Stoppade organisationen',
+	'organisation.open': 'Öppnade organisationen igen',
 	'organisation.representative_add': 'Lade till en företrädare',
 	'organisation.representative_remove': 'Tog bort en företrädare',
 	'user.suspend': 'Stängde av användaren',
