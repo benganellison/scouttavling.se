@@ -450,6 +450,18 @@ Secrets (DB URLs, ScoutID client secret, grant signing key, session/cookie encry
 - **Uptime monitor on a different provider from the app** (Uptime Kuma on a small VM or home server, or an EU hosted monitor). It checks `/healthz`, TLS expiry, DNS, the login redirect and the public results page. It checks every 60 s in event mode and every 10–15 min otherwise, since each check is a short request that ends billing immediately on A/B. Alerts go to the maintainer email and a Signal/Telegram/ntfy channel.
 - `/healthz` (liveness, no DB) and `/readyz` (DB reachable, migrations current). `/internal/status` (authenticated JSON) reports sync errors, quarantine count, SMS sent, failed invite lookups, queue depth and listener state. Uptime Kuma keyword checks on it are enough for v1.
 - **Logs:** pino JSON to stdout, collected by the platform (or the Docker `local` driver on C), with retention set to 14 days.
+- **PostgreSQL's own log** has no statements and no values from them. An error message, its `DETAIL` and the statement behind it can hold names and phone numbers, so the `db` service in the compose files runs with `log_min_messages=fatal` and `log_min_error_statement=panic`. `docker compose … logs db` shows what the image prints when it starts and creates a database, and PostgreSQL's `FATAL` and `PANIC` lines, such as a refused or ended connection. It does not show failed statements, deadlocks, warnings, checkpoints, or PostgreSQL's ordinary lines when it starts, stops or recovers from a crash. A `PANIC`, which stops the whole server, is the one case where the statement is written. Where to look instead:
+
+  | For | Look at |
+  |---|---|
+  | Whether the database is up | `docker compose … ps` (the health check), and `/healthz`, which asks it |
+  | A statement from the app that failed | the app's error log (§6.5), by the error code on the page: class, code, constraint, table, column and the SQL with placeholders |
+  | A failed migration | the output of `migrate`, in the same form |
+  | A failed dump | `docker compose … logs backup`, or the output of `backup-before-migrate` |
+  | A failed restore | the output of `pg_restore` where it is run. It can quote a row, so don't paste it anywhere public |
+  | Deadlocks, and who waits now | `select deadlocks from pg_stat_database where datname = current_database()`, and `pg_stat_activity` with `pg_blocking_pids(pid)`. Whoever is answered 503 because of a lock leaves no line in the app's log |
+
+  Keep `fatal`: with the lower level `log`, PostgreSQL's ordinary lines are back, and with them the statement that was running when a connection's process crashed. Settings that log statements (`log_statement`, `log_min_duration_statement`) would then also take effect if somebody turned them on.
 - Error tracking through GlitchTip/Sentry, with PII scrubbing on both client and server.
 - Event-day alert thresholds: health down for 2 min, sync error rate above 5%, quarantine above 20, SMS above 80% of quota, job queue older than 10 min.
 
