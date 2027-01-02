@@ -227,11 +227,10 @@ class OwnsMoreNow extends Error {}
 const TRIES = 5;
 
 /**
- * Changes an organisation outside Scoutnet together with everything it owns, also what it got while this waited. Locks the
- * competitions in id order, the series in id order, the site admin's account and the organisation. Nothing can become its
- * own while that is held (owningOrganisation.ts). What did just before can't be locked in the right order any more, so it
- * then starts again, and `fn` runs only when everything is held. Returns null when there is no such organisation. Answers
- * 404 to anybody but a site admin, and 503 (`BUSY`).
+ * Changes an organisation outside Scoutnet together with everything it owns, also what it got while this waited.
+ * Nothing can become its own while `fn` runs (owningOrganisation.ts). When something did just before, it can't be locked
+ * in the right order any more (see the top of this file), so this lets go and starts again. Returns null when there is no
+ * such organisation. Answers 404 to anybody but a site admin, and 503 (`BUSY`).
  */
 export async function inOwnedByOrganisation<T>(right: OrganisationRight, fn: (held: OrganisationAndOwned) => Promise<T>): Promise<T | null> {
 	for (let n = 0; n < TRIES; n++) {

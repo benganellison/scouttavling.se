@@ -33,7 +33,12 @@
 	<section class="card sec" aria-labelledby="h-rep">
 		<h2 id="h-rep">Företrädare</h2>
 		<p class="muted lead">
-			De här personerna kan skapa tävlingar för organisationen, och lägga till och ta bort varandra. De får ingen roll i tävlingar som någon annan har skapat.
+			{#if o.stoppedAt}
+				De här personerna företräder organisationen, och kan lägga till och ta bort varandra. De kan skapa tävlingar för den först om den öppnas igen.
+			{:else}
+				De här personerna kan skapa tävlingar för organisationen, och lägga till och ta bort varandra.
+			{/if}
+			De får ingen roll i tävlingar som någon annan har skapat.
 		</p>
 		<RepresentativesPanel representatives={data.representatives} myMemberNo={data.user.memberNo} {form} />
 	</section>

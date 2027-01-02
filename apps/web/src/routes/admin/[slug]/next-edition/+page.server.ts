@@ -62,7 +62,8 @@ export const actions = {
 		if (ownerRefused) errors.owner = ownerRefused;
 		if (!r.ok || Object.keys(errors).length) return fail(400, { errors, values });
 		const { name, registrationOpensOn: opens, registrationClosesOn: closes } = r.data;
-		const { dates, owner } = values;
+		const { dates } = values;
+		const owner = { sent: values.owner, asked: input.ownerAsked !== undefined };
 		let created;
 		try {
 			created = await createNextEdition(right, { name, slug, dates, registrationOpensOn: opens || null, registrationClosesOn: closes || null, owner }, user.id);

@@ -22,12 +22,12 @@ const reasonField = v.pipe(
 
 interface KnownNumbers {
 	memberNos: readonly string[];
-	orgNo?: string;
+	orgNo?: string | readonly string[];
 }
 
 /**
  * `typed` is what the form sent: a missing field or a file counts as empty. `memberNos` are those that have to do with it,
- * also one typed beside it that its own field refuses. `orgNo` is the one number that the reason may hold.
+ * also one typed beside it that its own field refuses. `orgNo` is what the reason may hold, one number or several.
  */
 export function keptReason(typed: unknown, { memberNos, orgNo = '' }: KnownNumbers): { reason: KeptReason } | { error: string } {
 	const text = typeof typed === 'string' ? typed.trim() : '';

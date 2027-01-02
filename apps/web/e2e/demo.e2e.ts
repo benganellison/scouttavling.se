@@ -1197,7 +1197,7 @@ test('14 byta namn och stoppa', async ({ browser }) => {
 		await settled(owner);
 		const ask = owner.getByTestId('ask-owner');
 		await middle(ask);
-		await expect(ask).toContainText(`${NEW} arrangerar ${LIVE.name}, men är stoppad`);
+		await expect(ask).toContainText(`Organisationen ${NEW} arrangerar ${LIVE.name}, men är stoppad`);
 		await say(owner, 'Organisationen är stoppad, så Kim får välja en annan av sina egna.', 500);
 		const choice = ask.getByRole('combobox');
 		await expect(choice.getByRole('option')).toHaveText(['Välj organisation', KAR]);

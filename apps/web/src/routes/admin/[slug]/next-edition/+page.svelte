@@ -30,10 +30,10 @@
 	{#if ask}
 		<section class="card box" aria-labelledby="h-owner" data-testid="ask-owner">
 			<h2 id="h-owner">Arrangerande organisation</h2>
+			<p>Organisationen {ask.stopped} arrangerar {c.name}, men är stoppad och kan inte arrangera nya tävlingar.</p>
 			{#if ask.choices.length}
-				<p>
-					{ask.stopped} arrangerar {c.name}, men är stoppad och kan inte arrangera nya tävlingar. Välj en annan organisation för {p.name}.
-				</p>
+				<input type="hidden" name="ownerAsked" value="1" />
+				<p>Välj en annan organisation för {p.name}.</p>
 				{#if p.newSeries}<p>Serien {p.seriesName} skapas samtidigt och får samma organisation.</p>{/if}
 				<div class="field">
 					<label for="owner">Arrangerande organisation för {p.name}</label>
@@ -51,11 +51,7 @@
 					<span class="muted small" id="help-owner">Den ansvarar för deltagarnas personuppgifter.</span>
 				</div>
 			{:else}
-				<p role={e.owner ? 'alert' : undefined}>
-					{ask.stopped} arrangerar {c.name}, men är stoppad och kan inte arrangera nya tävlingar. Du har ingen annan organisation att välja, så du kan inte
-					skapa
-					{p.name}.
-				</p>
+				<p role={e.owner ? 'alert' : undefined}>Du har ingen annan organisation att välja, så du kan inte skapa {p.name}.</p>
 				<p class="muted">
 					En annan ägare eller arrangör av {c.name}, som har en organisation att välja, kan skapa den. Har du nyss gått med i en kår? Logga ut och in igen.
 				</p>

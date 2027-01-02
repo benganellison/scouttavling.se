@@ -5,7 +5,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import postgres from 'postgres';
 import type { GokappData } from './gokappImport.ts';
-import type { CompRow, Tx } from './db/index.ts';
+import type { CompRow } from './db/index.ts';
+import type { OrganisationChangeKind } from './organisations.ts';
 import type { Fields } from './testing/pageEvent.ts';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
 
@@ -29,7 +30,7 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 	const { latestSeq } = await import('./changes.ts');
 	const { listAudit } = await import('./audit.ts');
 	const { writeImport } = await import('./gokappImport.ts');
-	const { holding, inTurn } = await import('./testing/atOnce.ts');
+	const { holding, holdingOrganisation, inTurn } = await import('./testing/atOnce.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
 	const { whereStored } = await import('./testing/whereStored.ts');
 	const page = await import('../../routes/site-admin/o/[id]/+page.server.ts');
@@ -79,7 +80,6 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 		};
 	});
 
-	/** An organisation with somebody who represents it, and owns what the tests make for it. */
 	async function organisation() {
 		const who = await person();
 		const orgNo = inventedOrgNo();
@@ -113,7 +113,7 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 	const nameOfSeries = (s: { slug: string }) => nameOn(schema.series, s);
 
 	const adminPage = async (id: string) => (await page.load(pageEvent({ slug: '', userId: admin, siteAdmin: true, params: { id } })))!;
-	const act = async (action: 'rename' | 'orgNo' | 'stop' | 'open', id: string, form: Fields, userId = admin) =>
+	const act = async (action: OrganisationChangeKind, id: string, form: Fields, userId = admin) =>
 		page.actions[action](pageEvent({ slug: '', userId, siteAdmin: true, params: { id }, form: { reason: REASON, ...form } }));
 	const rename = (o: O, closed: 'rename' | 'keep', form: Fields = {}) => act('rename', o.id, { name: NEW, closed, ...form });
 
@@ -183,12 +183,15 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 			expect((await adminPage(other.id)).organisation.name).toBe(OLD);
 		});
 
-		it('tells live screens of the competitions that it changes, and no others', async () => {
+		it.each([
+			['keep', 0],
+			['rename', 1]
+		] as const)('with “%s”, tells live screens of the competitions that it changes, and no others', async (closed, changesOfClosed) => {
 			const o = await organisation();
 			const [live, ended] = [await competition(o), await competition(o, { status: 'closed' })];
 			const before = [await latestSeq(live.id), await latestSeq(ended.id)];
-			await rename(o, 'keep');
-			expect([await latestSeq(live.id), await latestSeq(ended.id)]).toEqual([before[0] + 1, before[1]]);
+			await rename(o, closed);
+			expect([await latestSeq(live.id), await latestSeq(ended.id)]).toEqual([before[0] + 1, before[1] + changesOfClosed]);
 		});
 
 		it('is in the audit log with its reason, and how much it changed', async () => {
@@ -251,6 +254,14 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 			}
 		});
 
+		it('keeps it when it is opened again, until the site admin saves the present name once more', async () => {
+			const { o, c } = await keptOldName();
+			await overview.actions.status(pageEvent({ slug: c.slug, userId: o.who, form: { to: 'live' } }));
+			expect(await publicPage.load(pageEvent({ slug: c.slug, userId: null }))).toMatchObject({ comp: { status: 'live', organiser: OLD } });
+			expect(await rename(o, 'keep')).toMatchObject({ ok: true });
+			expect(await publicPage.load(pageEvent({ slug: c.slug, userId: null }))).toMatchObject({ comp: { organiser: NEW } });
+		});
+
 		it('gives next year’s competition, and the series it gets, the present name', async () => {
 			const { o, c } = await keptOldName();
 			const made = await nextYear(o, c);
@@ -281,78 +292,92 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 		return s;
 	}
 
+	const inKar = (userId: string) =>
+		db
+			.update(schema.appUser)
+			.set({ groups: [{ groupNo: '901', name: 'Påhittsby scoutkår' }] as never })
+			.where(eq(schema.appUser.id, userId));
+
+	interface Turns {
+		hold?: (o: O, c: CompRow) => Parameters<typeof inTurn>[0];
+		change: (o: O) => Promise<unknown>;
+		what: (o: O, c: CompRow) => Promise<unknown>;
+		check: (r: { changeFirst: boolean; o: O; c: CompRow; answer: PromiseSettledResult<unknown> }) => Promise<void>;
+		comp?: Partial<CompRow>;
+	}
+	async function inBothOrders({ hold = (o) => holdingOrganisation(o.id), change, what, check, comp }: Turns) {
+		for (const changeFirst of [true, false]) {
+			const o = await organisation();
+			await inKar(o.who);
+			const c = await competition(o, comp);
+			const [changing, other] = [() => change(o), () => what(o, c)];
+			const answers = await inTurn(hold(o, c), ...(changeFirst ? [changing, other] : [other, changing]));
+			const [changed, answer] = changeFirst ? answers : answers.toReversed();
+			expect(changed).toMatchObject({ status: 'fulfilled', value: { ok: true } });
+			await check({ changeFirst, o, c, answer });
+		}
+	}
+
 	describe('at the same time as a rename', () => {
-		const holdingOrganisation = (o: O) => (tx: Tx) => tx.select().from(schema.organisation).where(eq(schema.organisation.id, o.id)).for('update');
 		const fulfilled = (results: PromiseSettledResult<unknown>[]) =>
 			expect(results.map((r) => (r.status === 'rejected' ? r.reason : r.status))).toEqual(results.map(() => 'fulfilled'));
-		/** Runs `what` and a rename when somebody lets go of what they both need, in one order and then the other. */
-		async function inBothOrders(
-			hold: (o: O, c: CompRow) => (tx: Tx) => Promise<unknown>,
-			what: (o: O, c: CompRow) => Promise<unknown>,
-			check: (o: O, c: CompRow) => Promise<void>,
-			status: CompRow['status'] = 'live',
-			closed: 'rename' | 'keep' = 'keep'
-		) {
-			for (const renameFirst of [true, false]) {
-				const o = await organisation();
-				const c = await competition(o, { status });
-				const renaming = async () => expect(await rename(o, closed)).toMatchObject({ ok: true });
-				const other = () => what(o, c);
-				fulfilled(await inTurn(hold(o, c), ...(renameFirst ? [renaming, other] : [other, renaming])));
-				await check(o, c);
-			}
-		}
+		const withRename = ({ check, ...turns }: Omit<Turns, 'change'>) =>
+			inBothOrders({
+				...turns,
+				change: (o) => rename(o, 'keep'),
+				check: async (r) => {
+					fulfilled([r.answer]);
+					await check(r);
+				}
+			});
 
 		it('a competition created with a new series gets the new name', async () => {
-			await inBothOrders(
-				holdingOrganisation,
-				(o, c) => create(o, `${c.slug}-ny`),
-				async (_, c) => {
+			await withRename({
+				what: (o, c) => create(o, `${c.slug}-ny`),
+				check: async ({ c }) => {
 					expect([await nameOf({ slug: `${c.slug}-ny` }), await nameOfSeries({ slug: `${c.slug}-ny-serie` })]).toEqual([NEW, NEW]);
 				}
-			);
+			});
 		});
 
-		const nextYearHasNewName = async (_: O, c: CompRow) => {
+		const nextYearHasNewName = async ({ c }: { c: CompRow }) => {
 			const slug = `${c.slug}-nasta`;
 			expect([await nameOf({ slug }), await nameOfSeries(await seriesOfSlug(slug))]).toEqual([NEW, NEW]);
 		};
 		it.each([
-			['waiting for the organisation', holdingOrganisation, 'live'],
+			['waiting for the organisation', (o: O) => holdingOrganisation(o.id), 'live'],
 			['waiting for the year it is made from', (_: O, c: CompRow) => holding(c.id), 'live'],
-			['from a closed one that keeps the old name, waiting for the organisation', holdingOrganisation, 'closed'],
+			['from a closed one that keeps the old name, waiting for the organisation', (o: O) => holdingOrganisation(o.id), 'closed'],
 			['from a closed one that keeps the old name, waiting for it', (_: O, c: CompRow) => holding(c.id), 'closed']
 		] as const)('next year’s competition and its series get the new name, %s', async (_, hold, status) => {
-			await inBothOrders(hold, nextYear, nextYearHasNewName, status);
+			await withRename({ hold, what: nextYear, check: nextYearHasNewName, comp: { status } });
 		});
 
 		it('a competition that changes to the organisation in its settings gets the new name', async () => {
-			const kar = { ownerGroupKind: 'kar', ownerGroupNo: '901', ownerGroupName: 'Påhittsby scoutkår' } as const;
-			for (const renameFirst of [true, false]) {
-				const o = await organisation();
-				const c = await competition(o, kar);
-				const form = { name: 'Påhittstävlingen', date: '2099-05-16', owner: o.key, ownerWhenLoaded: 'kar:901' };
-				const save = async () => void (await settings.actions.basics(pageEvent({ slug: c.slug, userId: o.who, form })));
-				const renaming = async () => expect(await rename(o, 'keep')).toMatchObject({ ok: true });
-				fulfilled(await inTurn(holdingOrganisation(o), ...(renameFirst ? [renaming, save] : [save, renaming])));
-				expect(await nameOf(c)).toBe(NEW);
-			}
+			await withRename({
+				comp: { ownerGroupKind: 'kar', ownerGroupNo: '901', ownerGroupName: 'Påhittsby scoutkår' },
+				what: async (o, c) => {
+					const form = { name: 'Påhittstävlingen', date: '2099-05-16', owner: o.key, ownerWhenLoaded: 'kar:901' };
+					return settings.actions.basics(pageEvent({ slug: c.slug, userId: o.who, form }));
+				},
+				check: async ({ c }) => expect(await nameOf(c)).toBe(NEW)
+			});
 		});
 
 		it('saving other settings neither brings the old name back nor is lost', async () => {
-			await inBothOrders(
-				(_, c) => holding(c.id),
-				(o, c) => {
+			await withRename({
+				hold: (_, c) => holding(c.id),
+				what: async (o, c) => {
 					const form = { name: 'Påhittstävlingen', date: '2099-05-16', location: 'Skogen', owner: o.key, ownerWhenLoaded: o.key };
-					return (async () => settings.actions.basics(pageEvent({ slug: c.slug, userId: o.who, form })))();
+					return settings.actions.basics(pageEvent({ slug: c.slug, userId: o.who, form }));
 				},
-				async (_, c) => {
+				check: async ({ c }) => {
 					expect((await db.select().from(schema.competition).where(eq(schema.competition.id, c.id)))[0]).toMatchObject({
 						ownerGroupName: NEW,
 						location: 'Skogen'
 					});
 				}
-			);
+			});
 		});
 
 		it('a competition that is closed keeps the old name only when it was closed first', async () => {
@@ -377,7 +402,7 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 				const renaming = async () => expect(await rename(o, 'rename')).toMatchObject({ ok: true });
 				const importing = () => writeImport(client, nothing, year);
 				try {
-					fulfilled(await inTurn(holdingOrganisation(o), ...(renameFirst ? [renaming, importing] : [importing, renaming])));
+					fulfilled(await inTurn(holdingOrganisation(o.id), ...(renameFirst ? [renaming, importing] : [importing, renaming])));
 				} finally {
 					await client.end();
 				}
@@ -461,12 +486,13 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 			expect((await adminPage(o.id)).audit).toEqual([]);
 		});
 
-		it('requires a reason, without member numbers but with the new number if it is there', async () => {
+		it('requires a reason, without member numbers but with the wrong and the right number if they are there', async () => {
 			const o = await organisation();
 			const orgNo = inventedOrgNo();
 			for (const reason of ['', 'Kort', `Enligt ${o.memberNo} på telefon`])
 				expect(await correct(o, orgNo, { reason })).toMatchObject({ status: 400, data: { errors: { reason: expect.any(String) } } });
-			expect(await correct(o, orgNo, { reason: `Det ska vara ${orgNo}` })).toMatchObject({ ok: true });
+			expect(await correct(o, orgNo, { reason: `Det är varken ${o.orgNo} eller ${inventedOrgNo()}` })).toMatchObject({ status: 400 });
+			expect(await correct(o, orgNo, { reason: `Det stod ${o.orgNo} men ska vara ${orgNo}` })).toMatchObject({ ok: true });
 		});
 
 		it('is in the audit log, without the numbers', async () => {
@@ -519,12 +545,10 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 			return o;
 		}
 		const kar = (no: string, name: string) => ({ ownerGroupKind: 'kar', ownerGroupNo: no, ownerGroupName: name }) as const;
-		const inKar = (userId: string) =>
-			db
-				.update(schema.appUser)
-				.set({ groups: [{ groupNo: '901', name: 'Påhittsby scoutkår' }] as never })
-				.where(eq(schema.appUser.id, userId));
-		const isStopped = { status: 400, data: { errors: { owner: `${OLD} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.` } } };
+		const isStopped = {
+			status: 400,
+			data: { errors: { owner: `Organisationen ${OLD} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.` } }
+		};
 		const saved = async (c: { slug: string }) => (await db.select().from(schema.competition).where(eq(schema.competition.slug, c.slug)))[0];
 		const exists = async (slug: string) => !!(await saved({ slug }));
 		const form = (o: O, slug: string, more: Fields = {}) => ({
@@ -689,7 +713,7 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 				expect(await nextForm(o, c)).toMatchObject({ askOwner: { stopped: OLD, choices: [] } });
 				expect(await sendNext(o, c)).toMatchObject({
 					status: 400,
-					data: { errors: { owner: expect.stringMatching(/ingen annan organisation att välja.*kan inte skapas/) } }
+					data: { errors: { owner: expect.stringMatching(/^Organisationen Gamla föreningen är stoppad.*ingen annan organisation att välja.*kan inte skapas/) } }
 				});
 				expect(await nextOf(c)).toBeUndefined();
 				expect((await saved(c)).seriesId).toBeNull();
@@ -716,95 +740,94 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 			});
 
 			it('gets what was chosen when the organisation was opened after the form, and is asked for nothing if that can’t be used', async () => {
-				const o = await organisation();
+				const o = await stopped();
 				await inKar(o.who);
 				const [c, other] = [await competition(o), await competition(o)];
-				await redirected(sendNext(o, c, { owner: 'kar:901' }));
+				await reopen(o);
+				await redirected(sendNext(o, c, { owner: 'kar:901', ownerAsked: '1' }));
 				expect(await nextOf(c)).toMatchObject(KAR);
-				expect(await sendNext(o, other, { owner: 'kar:902' })).toMatchObject({
+				expect(await sendNext(o, other, { owner: 'kar:902', ownerAsked: '1' })).toMatchObject({
 					status: 400,
-					data: { errors: { owner: expect.stringMatching(/Gamla föreningen är öppen igen/) } }
+					data: { errors: { owner: expect.stringMatching(/Organisationen Gamla föreningen är öppen igen/) } }
 				});
 				expect(await nextOf(other)).toBeUndefined();
+			});
+
+			it('keeps its owning organisation when a choice is sent that the form didn’t ask for, and always when that is a kår', async () => {
+				const o = await organisation();
+				await inKar(o.who);
+				const otherKar = kar('902', 'Hittepå scoutkår');
+				for (const [owner, sent] of [
+					[o.owner, { owner: 'kar:901' }],
+					[otherKar, { owner: 'kar:901' }],
+					[otherKar, { owner: 'kar:901', ownerAsked: '1' }],
+					[otherKar, { owner: 'kar:903', ownerAsked: '1' }]
+				] as const) {
+					const c = await competition(o, owner);
+					await redirected(sendNext(o, c, sent));
+					expect(await nextOf(c)).toMatchObject(owner);
+				}
 			});
 		});
 
 		describe('at the same time as', () => {
-			const holdingIt = (o: O) => (tx: Tx) => tx.select().from(schema.organisation).where(eq(schema.organisation.id, o.id)).for('update');
-			/** Runs `what` and a stop when somebody lets go of the organisation, in one order and then the other. */
-			async function inBothOrders(
-				what: (o: O, c: CompRow) => Promise<unknown>,
-				check: (r: { stopFirst: boolean; o: O; c: CompRow; answer: PromiseSettledResult<unknown> }) => Promise<void>,
-				owner: Partial<CompRow> = {}
-			) {
-				for (const stopFirst of [true, false]) {
-					const o = await organisation();
-					await inKar(o.who);
-					const c = await competition(o, owner);
-					const stopping = () => stop(o);
-					const other = () => what(o, c);
-					const answers = await inTurn(holdingIt(o), ...(stopFirst ? [stopping, other] : [other, stopping]));
-					const [stopAnswer, answer] = stopFirst ? answers : answers.toReversed();
-					expect(stopAnswer).toMatchObject({ status: 'fulfilled', value: { ok: true } });
-					await check({ stopFirst, o, c, answer });
-				}
-			}
+			const withStop = (turns: Omit<Turns, 'change'>) => inBothOrders({ ...turns, change: (o) => stop(o) });
 			const refused = { status: 'fulfilled', value: isStopped };
 			const created = { status: 'rejected', reason: { status: 303 } };
 			const nextFields = (c: CompRow) => ({ name: 'Nästa', slug: `${c.slug}-nasta`, date_0: '2100-05-15' });
 
 			it('a creation with a new series: it is either made first, or refused with nothing made', async () => {
-				await inBothOrders(
-					(o, c) => post(o, form(o, `${c.slug}-ny`, { seriesMode: 'new', seriesName: 'Påhittsserien', seriesSlug: `${c.slug}-ny-serie` })),
-					async ({ stopFirst, c, answer }) => {
-						expect(answer).toMatchObject(stopFirst ? refused : created);
+				await withStop({
+					what: (o, c) => post(o, form(o, `${c.slug}-ny`, { seriesMode: 'new', seriesName: 'Påhittsserien', seriesSlug: `${c.slug}-ny-serie` })),
+					check: async ({ changeFirst, c, answer }) => {
+						expect(answer).toMatchObject(changeFirst ? refused : created);
 						expect([await nameOf({ slug: `${c.slug}-ny` }), await nameOfSeries({ slug: `${c.slug}-ny-serie` })]).toEqual(
-							stopFirst ? [undefined, undefined] : [OLD, OLD]
+							changeFirst ? [undefined, undefined] : [OLD, OLD]
 						);
 					}
-				);
+				});
 			});
 
 			it('a change in the settings', async () => {
-				await inBothOrders(
-					(o, c) => basics(c, o.who, { owner: o.key, ownerWhenLoaded: 'kar:901' }),
-					async ({ stopFirst, o, c, answer }) => {
-						expect(answer).toMatchObject(stopFirst ? refused : { value: { ok: true } });
-						expect(await saved(c)).toMatchObject(stopFirst ? { ...kar('901', 'Påhittsby scoutkår'), location: null } : { ...o.owner, location: 'Skogen' });
+				await withStop({
+					what: (o, c) => basics(c, o.who, { owner: o.key, ownerWhenLoaded: 'kar:901' }),
+					check: async ({ changeFirst, o, c, answer }) => {
+						expect(answer).toMatchObject(changeFirst ? refused : { value: { ok: true } });
+						expect(await saved(c)).toMatchObject(changeFirst ? { ...kar('901', 'Påhittsby scoutkår'), location: null } : { ...o.owner, location: 'Skogen' });
 					},
-					kar('901', 'Påhittsby scoutkår')
-				);
+					comp: kar('901', 'Påhittsby scoutkår')
+				});
 			});
 
 			it('a change by another site admin for the owners', async () => {
-				await inBothOrders(
-					async (o, c) =>
+				await withStop({
+					what: async (o, c) =>
 						adminCompetition.actions.owningOrganisation(pageEvent({ slug: c.slug, userId: admin, siteAdmin: true, form: { owner: o.key, reason: REASON } })),
-					async ({ stopFirst, o, c, answer }) => {
-						expect(answer).toMatchObject({ value: stopFirst ? { status: 400, data: { error: isStopped.data.errors.owner } } : { ok: true } });
-						expect(await saved(c)).toMatchObject(stopFirst ? kar('901', 'Påhittsby scoutkår') : o.owner);
+					check: async ({ changeFirst, o, c, answer }) => {
+						expect(answer).toMatchObject({ value: changeFirst ? { status: 400, data: { error: isStopped.data.errors.owner } } : { ok: true } });
+						expect(await saved(c)).toMatchObject(changeFirst ? kar('901', 'Påhittsby scoutkår') : o.owner);
 					},
-					kar('901', 'Påhittsby scoutkår')
-				);
+					comp: kar('901', 'Påhittsby scoutkår')
+				});
 			});
 
 			it('next year’s competition from a one-off, whose form didn’t ask: no series is made for a stopped organisation', async () => {
-				await inBothOrders(
-					async (o, c) => next.actions.default(pageEvent({ slug: c.slug, userId: o.who, form: nextFields(c) })),
-					async ({ stopFirst, c, answer }) => {
+				await withStop({
+					what: async (o, c) => next.actions.default(pageEvent({ slug: c.slug, userId: o.who, form: nextFields(c) })),
+					check: async ({ changeFirst, c, answer }) => {
 						const asked = { status: 400, data: { errors: { owner: 'Välj en arrangerande organisation i listan.' }, values: { name: 'Nästa' } } };
-						expect(answer).toMatchObject(stopFirst ? { value: asked } : created);
-						expect([await nameOf({ slug: `${c.slug}-nasta` }), (await saved(c)).seriesId === null]).toEqual(stopFirst ? [undefined, true] : [OLD, false]);
+						expect(answer).toMatchObject(changeFirst ? { value: asked } : created);
+						expect([await nameOf({ slug: `${c.slug}-nasta` }), (await saved(c)).seriesId === null]).toEqual(changeFirst ? [undefined, true] : [OLD, false]);
 					}
-				);
+				});
 			});
 
 			it('the import of an older year to its series, which is made either way', async () => {
 				const nothing: GokappData = { configName: 'Påhittade', tracks: [], stations: [], stationTracks: [], patrols: [], scores: [] };
 				const client = postgres(URL_!, { max: 1, onnotice: () => {} });
 				try {
-					await inBothOrders(
-						async (o, c) => {
+					await withStop({
+						what: async (o, c) => {
 							const s = await series(o, { slug: `${c.slug}-serie` });
 							const year = {
 								series: s.slug,
@@ -817,11 +840,11 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 							};
 							return writeImport(client, nothing, year);
 						},
-						async ({ o, c, answer }) => {
+						check: async ({ o, c, answer }) => {
 							expect(answer.status).toBe('fulfilled');
 							expect(await saved({ slug: `${c.slug}-2023` })).toMatchObject(o.owner);
 						}
-					);
+					});
 				} finally {
 					await client.end();
 				}
@@ -830,7 +853,7 @@ describe.skipIf(!ok)('a site admin corrects an organisation outside Scoutnet (da
 			it('another stop: the second is told that it is already stopped, and it is logged once', async () => {
 				const o = await organisation();
 				const [first, second] = await inTurn(
-					holdingIt(o),
+					holdingOrganisation(o.id),
 					() => stop(o),
 					() => stop(o)
 				);

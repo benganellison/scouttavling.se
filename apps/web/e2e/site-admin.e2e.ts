@@ -499,6 +499,7 @@ test('6. the site admin renames an organisation and corrects its number', async 
 	await expect(rename).toContainText('Välj vilket namn avslutade tävlingar ska ha.');
 	await expect(rename).toContainText(/Skriv en anledning/);
 	await shots(bengt, 'organisation-rename');
+	await expect(rename.getByLabel('Behåller det gamla namnet')).toHaveAccessibleDescription(/om en tävling öppnas igen senare/);
 	await rename.getByLabel('Behåller det gamla namnet').check();
 	await rename.getByLabel(/^Anledning/).fill('Föreningen bytte namn på årsmötet');
 	await rename.getByRole('button', { name: 'Spara det nya namnet' }).click();
@@ -568,7 +569,7 @@ test('7. a stopped organisation can’t be chosen, and next year’s competition
 	await shots(bengt, 'organisations-stopped');
 
 	await anna.getByRole('button', { name: /^Skapa E2E För sent/ }).click();
-	await expect(anna.getByText(`${RENAMED} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.`).first()).toBeVisible();
+	await expect(anna.getByText(`Organisationen ${RENAMED} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.`).first()).toBeVisible();
 	await expect(anna.getByLabel('Namn', { exact: true })).toHaveValue('E2E För sent');
 	await expect(owner.getByRole('option', { selected: true })).toHaveText(`${RENAMED} (utanför Scoutnet)`);
 	await shots(anna, 'stopped-new');
@@ -577,6 +578,7 @@ test('7. a stopped organisation can’t be chosen, and next year’s competition
 	await shots(anna, 'my-organisations-stopped');
 	await anna.getByTestId('my-organisations').getByRole('link', { name: RENAMED }).click();
 	await expect(anna.getByTestId('stopped')).toContainText('Organisationen är stoppad.');
+	await expect(anna.getByText('De kan skapa tävlingar för den först om den öppnas igen.')).toBeVisible();
 	await expect(anna.getByLabel('Lägg till med medlemsnummer')).toBeVisible();
 	await shots(anna, 'representatives-stopped');
 
@@ -598,7 +600,7 @@ test('7. a stopped organisation can’t be chosen, and next year’s competition
 	await shots(anna, 'stopped-next-one-off');
 	await open(anna, `/admin/${OUTSIDE}/next-edition`);
 	const ask = anna.getByTestId('ask-owner');
-	await expect(ask).toContainText(`${RENAMED} arrangerar E2E Utanför, men är stoppad`);
+	await expect(ask).toContainText(`Organisationen ${RENAMED} arrangerar E2E Utanför, men är stoppad`);
 	await shots(anna, 'stopped-next');
 	await anna.getByLabel('Namn', { exact: true }).fill('E2E Utanför 2028');
 	await anna.getByLabel('Adress').fill(NEXT_YEAR);
@@ -624,6 +626,11 @@ test('7. a stopped organisation can’t be chosen, and next year’s competition
 	const reopen = bengt.getByRole('form', { name: 'Öppna organisationen igen' });
 	await reopen.getByLabel(/^Anledning/).fill('Föreningen har kommit igång igen');
 	await shots(bengt, 'organisation-open-again');
+	const openedByAnother = await sql`update organisation set stopped_at = null where name = ${RENAMED} returning id`;
+	await reopen.getByRole('button', { name: 'Öppna organisationen' }).click();
+	await expect(reopen.getByRole('alert')).toHaveText('Organisationen är redan öppen. Inget sparades. Ladda om sidan, så ser du hur det är nu.');
+	await shots(bengt, 'organisation-already-open');
+	await sql`update organisation set stopped_at = now() where id = ${openedByAnother[0].id}`;
 	await reopen.getByRole('button', { name: 'Öppna organisationen' }).click();
 	await expect(bengt.getByRole('status')).toHaveText('Organisationen är öppen igen.');
 	await expect(bengt.getByTestId('stopped')).toHaveCount(0);

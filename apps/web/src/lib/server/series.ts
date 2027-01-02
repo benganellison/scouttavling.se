@@ -7,7 +7,7 @@ import { inCompetition, inTime, newCompetition, recordChange, type HeldCompetiti
 import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
 import { insertCompetition, slugTaken as isTaken } from './competitions.ts';
-import { ownerForNextYear, type OwnerColumns } from './owningOrganisation.ts';
+import { ownerForNextYear, type NextYearChoice, type OwnerColumns } from './owningOrganisation.ts';
 import { copyAssets } from './assetStore.ts';
 import { loadTrackColors } from './assets.ts';
 import { getResults } from './results.ts';
@@ -133,11 +133,6 @@ export async function patrolCounts(ids: string[]): Promise<Map<string, number>> 
 	return new Map(rows.map((r) => [r.id, r.n]));
 }
 
-/**
- * Makes sure a competition belongs to a series, creating one from its year-stripped name when it is
- * a one-off. A new series takes over the competition's branding (copied; the edition keeps its own), and gets `owner`,
- * from `ownerForNextYear` in the same transaction. A series that there is keeps its own.
- */
 async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId: string, owner: OwnerColumns): Promise<SeriesRow> {
 	if (comp.seriesId) {
 		const [s] = await tx.select().from(schema.series).where(eq(schema.series.id, comp.seriesId)).limit(1);
@@ -264,8 +259,8 @@ export interface NextInput {
 	dates: string[];
 	registrationOpensOn: string | null;
 	registrationClosesOn: string | null;
-	/** The key of a chosen owning organisation. Without it, that of the source is inherited. */
-	owner?: string;
+	/** Without it, the owning organisation of the source is inherited. */
+	owner?: NextYearChoice;
 }
 
 /**
@@ -281,7 +276,7 @@ export const createNextEdition = (right: Right, input: NextInput, userId: string
 
 async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, userId: string): Promise<CompRow> {
 	const { tx, comp: source } = from;
-	const owner = await inTime(ownerForNextYear(tx, userId, source, input.owner ?? ''));
+	const owner = await inTime(ownerForNextYear(tx, userId, source, input.owner ?? { sent: '', asked: false }));
 	const series = await ensureSeries(from, userId, owner);
 	const year = editionYearOf(source) + 1;
 	const existing = await editionIn(series.id, year, tx);

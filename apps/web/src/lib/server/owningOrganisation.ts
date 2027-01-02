@@ -7,11 +7,12 @@
  * and it isn't stopped (organisations.ts), which is read each time.
  *
  * Lock order: the competition and the account of whoever asks (inCompetition.ts), the organisation, and then other
- * people's accounts, in id order and by their rows only. `chooseOwner` and the two that copy hold the organisation's row
- * `for share` until the choice or the copy is saved. Whatever stops or renames an organisation, or removes somebody who represents it (organisations.ts),
- * must hold that row with an ordinary update or `for update`: then it is either seen by them or waits for them.
- * One that also changes the organisation's competitions goes through `inOwnedByOrganisation` (inCompetition.ts), which locks
- * them first, and looks for new ones when it has the row. Pages call both through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
+ * people's accounts, in id order and by their rows only. `chooseOwner`, `ownerForNextYear` and `inheritedOwner` hold the
+ * organisation's row `for share` until the choice or the copy is saved. Whatever stops or renames an organisation, or
+ * removes somebody who represents it (organisations.ts), must hold that row with an ordinary update or `for update`: then
+ * it is either seen by them or waits for them. One that also changes what the organisation owns goes through
+ * `inOwnedByOrganisation` (inCompetition.ts). Call the three through `inTime` (inCompetition.ts), which answers when the
+ * row can't be had in time.
  *
  * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
  */
@@ -140,11 +141,11 @@ export async function mayChooseOwner(q: Queryable, userId: string, sent: string)
 	return (await available(q, userId)).some((o) => keyOf(o) === sent);
 }
 
-/** What to say when `chooseOwner` gave null. Only those who represent a stopped organisation are told that it is stopped. */
+/** What to say when `chooseOwner` gave null. It tells that the organisation is stopped only when one of `who` represents it. */
 export async function whyRefused(q: Queryable, who: OneOrMoreUsers, sent: string): Promise<string> {
 	const stopped = await representedOrganisations(q, await accountsOf(q, who), 'stopped');
 	const refused = stopped.find((o) => keyOf({ kind: 'organisation', ...o }) === sent);
-	return refused ? `${refused.name} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.` : CHOOSE_OWNER;
+	return refused ? `Organisationen ${refused.name} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.` : CHOOSE_OWNER;
 }
 
 /** Nothing is saved, since the choice can't be made. The message is for the person. */
@@ -162,7 +163,6 @@ export async function chooseOwner(tx: Tx, who: OneOrMoreUsers, sent: string, pre
 	return chosen ? toColumns(chosen) : null;
 }
 
-/** What a copy of `from` gets, and whether that organisation is stopped. Holds it as `chooseOwner` does. */
 async function heldForCopy(tx: Tx, from: OwnerColumns): Promise<{ owner: OwnerColumns; stopped: boolean }> {
 	const present = fromColumns(from);
 	if (!present) return { owner: { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName }, stopped: false };
@@ -198,22 +198,32 @@ export async function refusedForNextYear(q: Queryable, userId: string, from: Own
 	if (!ask || ask.choices.some((c) => c.key === sent)) return null;
 	return ask.choices.length
 		? whyRefused(q, userId, sent)
-		: `${ask.stopped} är stoppad, och du har ingen annan organisation att välja. Tävlingen kan inte skapas.`;
+		: `Organisationen ${ask.stopped} är stoppad, och du har ingen annan organisation att välja. Tävlingen kan inte skapas.`;
+}
+
+/** What the form for next year's competition sent. */
+export interface NextYearChoice {
+	/** The key of the chosen organisation, or ''. */
+	sent: string;
+	/** Whether the form asked, since the organisation was stopped when it was loaded. */
+	asked: boolean;
 }
 
 /**
  * What next year's competition, and a series that is made with it, gets: what the year it is made from has, with its
- * present name, or the choice that the form sent. Throws `OwnerRefused` when that organisation is stopped and there is no
- * choice that the person can make. Holds both organisations, first the one it is made from.
+ * present name. The choice counts instead only when that is an organisation outside Scoutnet that is stopped, or was when
+ * the form asked. Throws `OwnerRefused` when a choice counts and the person can't make it, or is needed and missing. Holds
+ * both organisations, first the one it is made from.
  */
-export async function ownerForNextYear(tx: Tx, userId: string, from: OwnerColumns, sent: string): Promise<OwnerColumns> {
+export async function ownerForNextYear(tx: Tx, userId: string, from: OwnerColumns, { sent, asked }: NextYearChoice): Promise<OwnerColumns> {
 	const { owner, stopped } = await heldForCopy(tx, from);
-	if (!sent && !stopped) return owner;
+	const openedSinceAsked = asked && !!sent && owner.ownerGroupKind === 'organisation';
+	if (!stopped && !openedSinceAsked) return owner;
 	const chosen = sent && (await chooseOwner(tx, userId, sent));
 	if (chosen) return chosen;
 	throw new OwnerRefused(
 		(await refusedForNextYear(tx, userId, from, sent)) ??
-			`Organisationen du valde kan inte användas. ${owner.ownerGroupName} är öppen igen, och blir arrangerande organisation om du skapar tävlingen nu.`
+			`Organisationen du valde kan inte användas. Organisationen ${owner.ownerGroupName} är öppen igen, och blir arrangerande organisation om du skapar tävlingen nu.`
 	);
 }
 

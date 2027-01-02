@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CorrectOrganisation from '#lib/ui/admin/CorrectOrganisation.svelte';
+	import ChangeOrganisation from '#lib/ui/admin/ChangeOrganisation.svelte';
 	import AuditList from '#lib/ui/admin/AuditList.svelte';
 	import RepresentativesPanel from '#lib/ui/admin/RepresentativesPanel.svelte';
 	import StatusPill from '#lib/ui/admin/StatusPill.svelte';
@@ -18,7 +18,7 @@
 <h1 class="sa-h1">{o.name}</h1>
 <p class="muted">Organisationsnummer {showOrgNo(o.orgNo)} · tillagd {at(o.createdAt)}</p>
 
-<CorrectOrganisation organisation={o} {form} />
+<ChangeOrganisation organisation={o} {form} />
 
 {#if o.stoppedAt}
 	<p class="nobody" data-testid="stopped">

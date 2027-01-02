@@ -61,7 +61,6 @@ function numberInName(form: Typed, known: { memberNos: string[]; orgNo: string }
 
 const ORG_NO_TAKEN = 'Det finns redan en organisation med det numret.';
 
-/** Whoever gives an organisation this number waits for its turn, so that a number somebody else has just got is seen. */
 const waitForOrgNo = (tx: Tx, orgNo: string) => inTime(tx.execute(sql`select pg_advisory_xact_lock(${orgNoLockKey(orgNo)}::bigint)`));
 
 /**
@@ -106,6 +105,9 @@ export async function addOrganisation(admin: SessionUser, form: Typed): Promise<
 	});
 }
 
+/** Which of a site admin's changes it is, by its action on the organisation's page. */
+export type OrganisationChangeKind = 'rename' | 'orgNo' | 'stop' | 'open';
+
 /** What a site admin's change of an organisation ends in. null: there is no such organisation. */
 export type OrganisationChange = { message: string } | { errors: FieldErrors } | null;
 
@@ -137,11 +139,16 @@ export async function renameOrganisation(admin: SessionUser, organisationId: str
 		if (organisation.name === name && !renamed.length && !renamedSeries.length) return { errors: { name: 'Organisationen heter redan så.' } };
 
 		await tx.update(schema.organisation).set({ name }).where(eq(schema.organisation.id, organisationId));
-		for (const s of renamedSeries) await tx.update(schema.series).set({ ownerGroupName: name }).where(eq(schema.series.id, s.id));
-		for (const c of renamed) {
-			await c.tx.update(schema.competition).set({ ownerGroupName: name }).where(eq(schema.competition.id, c.id));
-			recordChange(c, 'competition', c.id);
-		}
+		const ids = (rows: { id: string }[]) => rows.map((x) => x.id);
+		await tx
+			.update(schema.series)
+			.set({ ownerGroupName: name })
+			.where(inArray(schema.series.id, ids(renamedSeries)));
+		await tx
+			.update(schema.competition)
+			.set({ ownerGroupName: name })
+			.where(inArray(schema.competition.id, ids(renamed)));
+		for (const c of renamed) recordChange(c, 'competition', c.id);
 		await writeAudit(tx, adminActor(admin, kept.reason), {
 			action: 'organisation.rename',
 			targetType: 'organisation',
@@ -290,7 +297,7 @@ export async function correctOrgNo(admin: SessionUser, organisationId: string, f
 		if (!held) return null;
 		const r = parseForm(CorrectOrgNo, form);
 		const errors: FieldErrors = r.ok ? {} : r.errors;
-		const kept = keptReason(form.reason, { memberNos: held.people.map((p) => p.memberNo), orgNo: textOf(form, 'orgNo') });
+		const kept = keptReason(form.reason, { memberNos: held.people.map((p) => p.memberNo), orgNo: [held.organisation.orgNo, textOf(form, 'orgNo')] });
 		if ('error' in kept) errors.reason = kept.error;
 		if (r.ok && r.data.orgNo === held.organisation.orgNo) errors.orgNo = 'Organisationen har redan det numret.';
 		if (!r.ok || 'error' in kept || Object.keys(errors).length) return { errors };
