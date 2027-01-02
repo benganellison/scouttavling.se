@@ -530,14 +530,17 @@ test('the pages with codes say how many are missing, also when it is one', async
 			await sql`select id from station s where competition_id = ${cid} and not exists
 				(select 1 from invite i where i.station_id = s.id and i.lead = ${lead} and i.revoked_at is null and i.secret_enc is not null)`
 		).length;
-	for (const [path, lead, text] of [
-		['leads', true, '1 kontroll har ingen kod'],
-		['volunteers', false, '1 kontroll har ingen kod']
+	const [{ stations }] = await sql`select count(*)::int as stations from station where competition_id = ${cid}`;
+	for (const [path, lead, text, sheet] of [
+		['leads', true, '1 kontroll har ingen kod', 'lead-sheet'],
+		['volunteers', false, '1 kontroll har ingen kod', 'volunteer-sheet']
 	] as const) {
 		const first = await hq.context().newPage();
 		await first.goto(`/admin/${SLUG}/print/${path}`);
 		const button = { name: /^Skapa kod/ };
 		if (await without(lead)) await first.getByRole('button', button).click();
+		await expect(first.getByTestId(sheet)).toHaveCount(stations);
+		await expect(first.getByRole('button', button)).toHaveCount(0);
 		await expect.poll(() => without(lead)).toBe(0);
 		await first.close();
 		await sql`update invite set revoked_at = now() where station_id = ${st.id} and lead = ${lead}`;
