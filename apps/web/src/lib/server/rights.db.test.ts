@@ -30,7 +30,7 @@ describe.skipIf(!ok)('rights (database)', async () => {
 	const { newWorld } = await import('./testing/writers.ts');
 	const { decideConflict, parkReport, submitReport } = await import('./testing/reports.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
-	const { inTurn, suspending } = await import('./testing/atOnce.ts');
+	const { inTurn, sharing, suspending } = await import('./testing/atOnce.ts');
 	const { routeModules } = await import('./testing/routeFiles.ts');
 
 	type Action = (event: ReturnType<typeof pageEvent>) => unknown;
@@ -384,6 +384,17 @@ describe.skipIf(!ok)('rights (database)', async () => {
 			{ actorUserId: w.owner, actorKind: 'user', action: 'competition.export_personal_data', seriesId: w.series.id, details: { patrols: file.patrols.length } }
 		]);
 		expect(file.patrols).toHaveLength(3);
+	});
+
+	it('an export of personal data is done while a phone is saving', async () => {
+		const w = await somethingToChangeForEveryAction();
+		const exportsLogged = () =>
+			db.$count(schema.auditLog, and(eq(schema.auditLog.competitionId, w.comp.id), eq(schema.auditLog.action, 'competition.export_personal_data')));
+		const answers = await inTurn(sharing(w.comp.id), async () => ((await act(w, EXPORT, w.owner)) as Response).status, exportsLogged);
+		expect(answers).toEqual([
+			{ status: 'fulfilled', value: 200 },
+			{ status: 'fulfilled', value: 1 }
+		]);
 	});
 
 	it('a year is shown or hidden although another year in the series is suspended', async () => {

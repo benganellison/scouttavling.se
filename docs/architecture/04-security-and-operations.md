@@ -448,8 +448,25 @@ Secrets (DB URLs, ScoutID client secret, grant signing key, session/cookie encry
 ### 7.8 Monitoring and alerting
 
 - **Uptime monitor on a different provider from the app** (Uptime Kuma on a small VM or home server, or an EU hosted monitor). It checks `/healthz`, TLS expiry, DNS, the login redirect and the public results page. It checks every 60 s in event mode and every 10–15 min otherwise, since each check is a short request that ends billing immediately on A/B. Alerts go to the maintainer email and a Signal/Telegram/ntfy channel.
-- `/healthz` (liveness, no DB) and `/readyz` (DB reachable, migrations current). `/internal/status` (authenticated JSON) reports sync errors, quarantine count, SMS sent, failed invite lookups, queue depth and listener state. Uptime Kuma keyword checks on it are enough for v1.
+- `/healthz` answers `ok` when the app runs and the database answers a `select 1`, otherwise 503. **Not built:** `/readyz` (also that the migrations are current) and `/internal/status` (authenticated JSON with sync errors, quarantine count, SMS sent, failed invite lookups, queue depth and listener state, for keyword checks in Uptime Kuma).
 - **Logs:** pino JSON to stdout, collected by the platform (or the Docker `local` driver on C), with retention set to 14 days.
+- **PostgreSQL's own log**: an error message, the lines PostgreSQL adds to it and the statement behind it can hold names and phone numbers. The `db` service in the compose files runs with three settings that keep statements, and values from them, out of the log lines, except at a `PANIC`:
+  - `log_min_messages=fatal`: of PostgreSQL's own lines, only `FATAL` (such as a refused or ended connection) and `PANIC` are written. Failed statements, deadlocks, warnings, checkpoints, and the ordinary lines when it starts, stops or recovers from a crash are not.
+  - `log_min_error_statement=panic`: the statement is written only with a `PANIC`, which stops the whole server. There is no higher level.
+  - `log_error_verbosity=terse`: the lines that are written have no `DETAIL`, `HINT`, `QUERY` or `CONTEXT`. For a refused password, for example, the log doesn't say which line of `pg_hba.conf` applied.
+
+  `docker compose … logs db` also shows what the image prints when it starts and creates a database. Where to look instead:
+
+  | For | Look at |
+  |---|---|
+  | Whether the database is up | `docker compose … ps` (the health check), and `/healthz`, which asks it |
+  | A statement from the app that failed | the app's error log (§6.5), by the error code on the page: class, code, constraint, table, column and the SQL with placeholders |
+  | A failed migration | the output of `migrate`, in the same form |
+  | A failed dump | `docker compose … logs backup`, or the output of `backup-before-migrate` |
+  | A failed restore | the output of `pg_restore` where it is run. It can quote a row, so don't paste it anywhere public |
+  | Deadlocks, and who waits now | `select deadlocks from pg_stat_database where datname = current_database()`, and `pg_stat_activity` with `pg_blocking_pids(pid)`. Run them as `POSTGRES_USER`, since an ordinary role doesn't see other roles' statements. The count starts again from 0 after a crash. Whoever is answered 503 because of a lock leaves no line in the app's log |
+
+  Keep `fatal`: with the lower level `log`, PostgreSQL's ordinary lines are shown, and settings that log statements (`log_statement`, `log_min_duration_statement`) take effect if somebody turns them on.
 - Error tracking through GlitchTip/Sentry, with PII scrubbing on both client and server.
 - Event-day alert thresholds: health down for 2 min, sync error rate above 5%, quarantine above 20, SMS above 80% of quota, job queue older than 10 min.
 

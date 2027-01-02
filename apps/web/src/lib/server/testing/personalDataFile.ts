@@ -4,4 +4,4 @@ import { personalDataExport } from '../personalDataExport.ts';
 import { withoutAccount } from '../right.ts';
 
 export const personalDataFile = (competitionId: string) =>
-	inCompetition(withoutAccount(competitionId), personalDataExport, { lock: 'alone', archived: 'allow' });
+	inCompetition(withoutAccount(competitionId), personalDataExport, { lock: 'edit', archived: 'allow' });
