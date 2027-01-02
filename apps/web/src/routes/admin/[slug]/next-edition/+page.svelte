@@ -6,8 +6,10 @@
 	const c = $derived(data.competition);
 	const p = $derived(data.plan);
 	const e = $derived((form?.errors ?? {}) as Record<string, string>);
-	type Values = { name: string; slug: string; dates: string[]; registrationOpensOn: string; registrationClosesOn: string };
+	type Values = { name: string; slug: string; dates: string[]; registrationOpensOn: string; registrationClosesOn: string; owner: string };
 	const v = $derived(form && 'values' in form ? (form.values as Values) : null);
+	const ask = $derived(data.askOwner);
+	const nothingToChoose = $derived(!!ask && !ask.choices.length);
 	const WD = ['söndag', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag'];
 	const wd = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? WD[new Date(`${iso}T12:00:00Z`).getUTCDay()] : '');
 	let dates = $state<string[]>([]);
@@ -24,13 +26,52 @@
 	<p class="muted">Ett nytt år i serien {p.seriesName}, byggt på {c.name}. Kontrollera datumen; de är flyttade ett år framåt till samma veckodag.</p>
 </header>
 
+{#snippet owner()}
+	{#if ask}
+		<section class="card box" aria-labelledby="h-owner" data-testid="ask-owner">
+			<h2 id="h-owner">Arrangerande organisation</h2>
+			<p>Organisationen {ask.stopped} arrangerar {c.name}, men är stoppad och kan inte arrangera nya tävlingar.</p>
+			{#if ask.choices.length}
+				<input type="hidden" name="ownerAsked" value="1" />
+				<p>Välj en annan organisation för {p.name}.</p>
+				{#if p.newSeries}<p>Serien {p.seriesName} skapas samtidigt och får samma organisation.</p>{/if}
+				<div class="field">
+					<label for="owner">Arrangerande organisation för {p.name}</label>
+					<select
+						id="owner"
+						name="owner"
+						value={ask.choices.some((o) => o.key === v?.owner) ? v?.owner : ''}
+						aria-invalid={e.owner ? 'true' : undefined}
+						aria-describedby={e.owner ? 'err-owner help-owner' : 'help-owner'}
+					>
+						<option value="">Välj organisation</option>
+						{#each ask.choices as o (o.key)}<option value={o.key}>{o.name}</option>{/each}
+					</select>
+					{#if e.owner}<span class="error-text" id="err-owner">{e.owner}</span>{/if}
+					<span class="muted small" id="help-owner">Den ansvarar för deltagarnas personuppgifter.</span>
+				</div>
+			{:else}
+				<p role={e.owner ? 'alert' : undefined}>Du har ingen annan organisation att välja, så du kan inte skapa {p.name}.</p>
+				<p class="muted">
+					En annan ägare eller arrangör av {c.name}, som har en organisation att välja, kan skapa den. Har du nyss gått med i en kår? Logga ut och in igen.
+				</p>
+			{/if}
+		</section>
+	{:else if e.owner}
+		<p class="error-text" role="alert">{e.owner}</p>
+	{/if}
+{/snippet}
+
 {#if p.existing}
 	<section class="card box">
 		<p>{p.existing.name} finns redan.</p>
 		<a class="btn btn-primary" href="/admin/{p.existing.slug}">Öppna {p.existing.name}</a>
 	</section>
+{:else if nothingToChoose && !v}
+	{@render owner()}
 {:else}
 	<form method="POST" class="layout" novalidate>
+		{@render owner()}
 		<section class="card box" aria-labelledby="h-basic">
 			<h2 id="h-basic">Namn och datum</h2>
 			{#if e.form}<p class="error-text" role="alert">{e.form}</p>{/if}
@@ -116,7 +157,7 @@
 				Ägare och arrangörer följer med till det nya året; roller för ledningscentral och start &amp; mål gör det inte.
 			</p>
 			<div class="act">
-				<button class="btn btn-accent">Skapa {p.name}</button>
+				{#if !nothingToChoose}<button class="btn btn-accent">Skapa {p.name}</button>{/if}
 				<a class="btn btn-ghost" href="/admin/{c.slug}">Avbryt</a>
 			</div>
 		</section>
@@ -157,6 +198,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
+	}
+	.box p {
+		margin: 0;
 	}
 	h2 {
 		font-size: 19px;

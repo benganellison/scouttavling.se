@@ -108,8 +108,8 @@
 						<p class="fixed">{data.ownerName ?? 'Ingen vald'}</p>
 						<p class="muted small fixed">
 							{#if isOwner}
-								Du har ingen organisation att välja. Ditt konto är inte kopplat till någon kår i Scoutnet, och du företräder ingen organisation utanför
-								Scoutnet.
+								Du har ingen organisation att välja. Ditt konto är inte kopplat till någon kår i Scoutnet, och du företräder ingen organisation utanför Scoutnet
+								som går att välja.
 							{:else}
 								Den ansvarar för deltagarnas personuppgifter, och bara ägare kan byta den. Är den fel?
 								{ownersToAsk ? `Fråga ${ownersToAsk}.` : 'Fråga en plattformsadmin.'}

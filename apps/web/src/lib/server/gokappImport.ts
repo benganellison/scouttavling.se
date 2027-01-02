@@ -416,7 +416,7 @@ export async function writeImport(sqlClient: postgres.Sql, data: GokappData, opt
 			{
 				slug: p.slug,
 				name: p.name,
-				...inheritedOwner(series),
+				...(await inheritedOwner(tx, series)),
 				startDate: p.days[0],
 				endDate: p.days.at(-1)!,
 				multiDay: p.days.length > 1,

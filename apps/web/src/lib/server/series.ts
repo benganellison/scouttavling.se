@@ -3,11 +3,11 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { tookPart } from '@scouttavling/domain';
 import { db, schema, type Tx, type CompRow, type Queryable } from './db/index.ts';
 import { randomToken, requireUser } from './auth.ts';
-import { inCompetition, newCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
+import { inCompetition, inTime, newCompetition, recordChange, type HeldCompetition } from './inCompetition.ts';
 import { patrolsWhere } from './patrolStatus.ts';
 import { refuseIfSuspended } from './suspended.ts';
 import { insertCompetition, slugTaken as isTaken } from './competitions.ts';
-import { inheritedOwner } from './owningOrganisation.ts';
+import { ownerForNextYear, type NextYearChoice, type OwnerColumns } from './owningOrganisation.ts';
 import { copyAssets } from './assetStore.ts';
 import { loadTrackColors } from './assets.ts';
 import { getResults } from './results.ts';
@@ -133,11 +133,7 @@ export async function patrolCounts(ids: string[]): Promise<Map<string, number>> 
 	return new Map(rows.map((r) => [r.id, r.n]));
 }
 
-/**
- * Makes sure a competition belongs to a series, creating one from its year-stripped name when it is
- * a one-off. A new series takes over the competition's branding (copied; the edition keeps its own).
- */
-export async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId: string): Promise<SeriesRow> {
+async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId: string, owner: OwnerColumns): Promise<SeriesRow> {
 	if (comp.seriesId) {
 		const [s] = await tx.select().from(schema.series).where(eq(schema.series.id, comp.seriesId)).limit(1);
 		if (s) return s;
@@ -149,7 +145,7 @@ export async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId
 		.values({
 			slug: await freeSlug(tx, name, '-serie'),
 			name,
-			...inheritedOwner(comp),
+			...owner,
 			accentColor: comp.accentColor,
 			coverFit: comp.coverFit,
 			classColors: Object.fromEntries(tracks.filter((t) => t.color).map((t) => [t.name, t.color!])),
@@ -168,6 +164,8 @@ export async function ensureSeries({ tx, comp }: HeldCompetition<'edit'>, userId
 
 export interface NextPlan {
 	seriesName: string;
+	/** The source is a one-off, and gets a series. */
+	newSeries: boolean;
 	year: number;
 	name: string;
 	slug: string;
@@ -238,6 +236,7 @@ export async function planNextEdition(source: CompRow): Promise<NextPlan> {
 	}
 	return {
 		seriesName,
+		newSeries: !series,
 		year,
 		name: `${seriesName} ${year}`,
 		slug,
@@ -260,6 +259,8 @@ export interface NextInput {
 	dates: string[];
 	registrationOpensOn: string | null;
 	registrationClosesOn: string | null;
+	/** Without it, the owning organisation of the source is inherited. */
+	owner?: NextYearChoice;
 }
 
 /**
@@ -267,14 +268,16 @@ export interface NextInput {
  * their items, score settings, registration settings (registration closed) and the invite structure
  * with NEW secrets. Never copies patrols, members, scores, devices, messages or contacts
  * (station contacts, HQ phone). Branding is not copied: the new edition inherits the series. An
- * archived source is fine: it is only read, except that a one-off gets its series.
+ * archived source is fine: it is only read, except that a one-off gets its series. Throws `OwnerRefused` and
+ * `EditionExists`.
  */
 export const createNextEdition = (right: Right, input: NextInput, userId: string): Promise<CompRow> =>
 	inCompetition(right, (from) => copyEdition(from, input, userId), { lock: 'edit', archived: 'allow' });
 
 async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, userId: string): Promise<CompRow> {
 	const { tx, comp: source } = from;
-	const series = await ensureSeries(from, userId);
+	const owner = await inTime(ownerForNextYear(tx, userId, source, input.owner ?? { sent: '', asked: false }));
+	const series = await ensureSeries(from, userId, owner);
 	const year = editionYearOf(source) + 1;
 	const existing = await editionIn(series.id, year, tx);
 	if (existing) throw new EditionExists(existing.name);
@@ -284,7 +287,7 @@ async function copyEdition(from: HeldCompetition<'edit'>, input: NextInput, user
 		{
 			slug: input.slug,
 			name: input.name,
-			...inheritedOwner(source),
+			...owner,
 			multiDay: source.multiDay,
 			startDate: dates[0],
 			endDate: dates.at(-1)!,

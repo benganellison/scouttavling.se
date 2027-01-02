@@ -1,21 +1,22 @@
 /**
  * Owning organisations (GLOSSARY.md): the one place that knows what a person can choose, whether a choice is allowed,
  * and how it is stored. Pages show `ownerChoices`, and the form sends back a choice's `key`. What is saved comes from
- * `chooseOwner`, inside the transaction that saves it, or from `inheritedOwner` when it is copied.
+ * `chooseOwner`, inside the transaction that saves it, or when it is copied from `ownerForNextYear` or `inheritedOwner`.
  *
  * A kår is the person's from the latest login. An organisation outside Scoutnet is theirs as long as they represent it
- * (organisations.ts), which is read each time.
+ * and it isn't stopped (organisations.ts), which is read each time.
  *
  * Lock order: the competition and the account of whoever asks (inCompetition.ts), the organisation, and then other
- * people's accounts, in id order and by their rows only. `chooseOwner` holds the organisation's row `for share` until the
- * choice is saved. Whatever stops or renames an organisation, or removes somebody who represents it (organisations.ts),
- * must hold that row with an ordinary update or `for update`: then it is either seen by the choice or waits for it.
- * One that also changes the organisation's competitions locks them first, and looks for new ones when it has the row.
- * Pages call `chooseOwner` through `inTime` (inCompetition.ts), which answers when the row can't be had in time.
+ * people's accounts, in id order and by their rows only. `chooseOwner`, `ownerForNextYear` and `inheritedOwner` hold the
+ * organisation's row `for share` until the choice or the copy is saved. Whatever stops or renames an organisation, or
+ * removes somebody who represents it (organisations.ts), must hold that row with an ordinary update or `for update`: then
+ * it is either seen by them or waits for them. One that also changes what the organisation owns goes through
+ * `inOwnedByOrganisation` (inCompetition.ts). Call the three through `inTime` (inCompetition.ts), which answers when the
+ * row can't be had in time.
  *
  * Kit-free like competitions.ts (db/index.ts only for types), since the gokapp import uses it.
  */
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import * as schema from './db/schema.ts';
 import type { CompRow, Queryable, Tx } from './db/index.ts';
 import { UUID } from '#lib/uuid.ts';
@@ -59,25 +60,30 @@ const fromColumns = (c: OwnerColumns): Organisation | null =>
 
 type OneOrMoreUsers = string | readonly string[];
 
-async function ownOrganisations(q: Queryable, who: OneOrMoreUsers): Promise<Organisation[]> {
-	const { appUser: u, organisation: o, organisationRepresentative: r } = schema;
-	const users = await q
+function accountsOf(q: Queryable, who: OneOrMoreUsers) {
+	const u = schema.appUser;
+	return q
 		.select({ groups: u.groups, memberNo: u.memberNo })
 		.from(u)
 		.where(inArray(u.id, [who].flat()))
 		.orderBy(sql`${desc(u.lastLoginAt)} nulls last`, asc(u.id));
-	if (!users.length) return [];
-	const represented = await q
+}
+
+function representedOrganisations(q: Queryable, accounts: { memberNo: string }[], state: 'open' | 'stopped') {
+	const memberNos = accounts.map((x) => x.memberNo);
+	const { organisation: o, organisationRepresentative: r } = schema;
+	return q
 		.selectDistinct({ no: o.id, name: o.name })
 		.from(r)
 		.innerJoin(o, eq(o.id, r.organisationId))
-		.where(
-			inArray(
-				r.memberNo,
-				users.map((x) => x.memberNo)
-			)
-		)
+		.where(and(inArray(r.memberNo, memberNos), state === 'open' ? isNull(o.stoppedAt) : isNotNull(o.stoppedAt)))
 		.orderBy(asc(o.name), asc(o.id));
+}
+
+async function ownOrganisations(q: Queryable, who: OneOrMoreUsers): Promise<Organisation[]> {
+	const users = await accountsOf(q, who);
+	if (!users.length) return [];
+	const represented = await representedOrganisations(q, users, 'open');
 	const all = [
 		...users.flatMap((x) => x.groups.map((g) => ({ kind: 'kar' as const, no: g.groupNo, name: g.name }))),
 		...represented.map((g) => ({ kind: 'organisation' as const, ...g }))
@@ -135,6 +141,16 @@ export async function mayChooseOwner(q: Queryable, userId: string, sent: string)
 	return (await available(q, userId)).some((o) => keyOf(o) === sent);
 }
 
+/** What to say when `chooseOwner` gave null. It tells that the organisation is stopped only when one of `who` represents it. */
+export async function whyRefused(q: Queryable, who: OneOrMoreUsers, sent: string): Promise<string> {
+	const stopped = await representedOrganisations(q, await accountsOf(q, who), 'stopped');
+	const refused = stopped.find((o) => keyOf({ kind: 'organisation', ...o }) === sent);
+	return refused ? `Organisationen ${refused.name} är stoppad och kan inte väljas. Välj en annan arrangerande organisation.` : CHOOSE_OWNER;
+}
+
+/** Nothing is saved, since the choice can't be made. The message is for the person. */
+export class OwnerRefused extends Error {}
+
 /**
  * What to save for the choice that a form sent, or null when none of `who` can make it. The present one can always be
  * kept. Takes the transaction that saves it, so that what was taken from them a moment ago counts. When `who` depends on
@@ -147,22 +163,97 @@ export async function chooseOwner(tx: Tx, who: OneOrMoreUsers, sent: string, pre
 	return chosen ? toColumns(chosen) : null;
 }
 
-/** What a copy gets: next year's competition, a series made from a competition, and an imported year in a series. */
-export function inheritedOwner(from: OwnerColumns): OwnerColumns {
-	const o = fromColumns(from);
-	return o ? toColumns(o) : { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName };
+async function heldForCopy(tx: Tx, from: OwnerColumns): Promise<{ owner: OwnerColumns; stopped: boolean }> {
+	const present = fromColumns(from);
+	if (!present) return { owner: { ownerGroupKind: null, ownerGroupNo: null, ownerGroupName: from.ownerGroupName }, stopped: false };
+	if (present.kind === 'kar') return { owner: toColumns(present), stopped: false };
+	const o = schema.organisation;
+	const [held] = await tx.select({ name: o.name, stoppedAt: o.stoppedAt }).from(o).where(eq(o.id, present.no)).for('share');
+	return { owner: toColumns({ ...present, name: held?.name ?? present.name }), stopped: !!held?.stoppedAt };
 }
+
+/**
+ * What an imported year in a series gets, also when the organisation is stopped. One outside Scoutnet has its present
+ * name there. Takes the transaction that saves the copy, and holds the organisation as `chooseOwner` does.
+ */
+export async function inheritedOwner(tx: Tx, from: OwnerColumns): Promise<OwnerColumns> {
+	return (await heldForCopy(tx, from)).owner;
+}
+
+/** What the form for next year's competition must ask for, with the name of the one that is stopped. null: nothing. */
+export async function askForNextYear(q: Queryable, userId: string, from: OwnerColumns): Promise<{ stopped: string; choices: OwnerChoice[] } | null> {
+	const present = fromColumns(from);
+	if (present?.kind !== 'organisation') return null;
+	const o = schema.organisation;
+	const [stopped] = await q
+		.select({ name: o.name })
+		.from(o)
+		.where(and(eq(o.id, present.no), isNotNull(o.stoppedAt)));
+	return stopped ? { stopped: stopped.name, choices: await ownerChoices(q, userId) } : null;
+}
+
+/** What to say when next year's competition needs a choice and `sent` isn't one that the person can make, or null. */
+export async function refusedForNextYear(q: Queryable, userId: string, from: OwnerColumns, sent: string): Promise<string | null> {
+	const ask = await askForNextYear(q, userId, from);
+	if (!ask || ask.choices.some((c) => c.key === sent)) return null;
+	return ask.choices.length
+		? whyRefused(q, userId, sent)
+		: `Organisationen ${ask.stopped} är stoppad, och du har ingen annan organisation att välja. Tävlingen kan inte skapas.`;
+}
+
+const openAgain = (name: string | null) => `Organisationen ${name} är öppen igen, och blir arrangerande organisation om du skapar tävlingen nu.`;
+
+/**
+ * What to say beside the other errors when the form for next year's competition asked, and doesn't when it comes back: the
+ * choice is then gone. null when the organisation isn't one outside Scoutnet that is open. Never a reason to refuse by itself.
+ */
+export async function openAgainForNextYear(q: Queryable, from: OwnerColumns): Promise<string | null> {
+	const present = fromColumns(from);
+	if (present?.kind !== 'organisation') return null;
+	const o = schema.organisation;
+	const [open] = await q
+		.select({ name: o.name })
+		.from(o)
+		.where(and(eq(o.id, present.no), isNull(o.stoppedAt)));
+	return open ? openAgain(open.name) : null;
+}
+
+/** What the form for next year's competition sent. */
+export interface NextYearChoice {
+	/** The key of the chosen organisation, or ''. */
+	sent: string;
+	/** Whether the form asked, since the organisation was stopped when it was loaded. */
+	asked: boolean;
+}
+
+/**
+ * What next year's competition, and a series that is made with it, gets: what the year it is made from has, with its
+ * present name. The choice counts instead only when that is an organisation outside Scoutnet that is stopped, or was when
+ * the form asked. Throws `OwnerRefused` when a choice counts and the person can't make it, or is needed and missing. Holds
+ * both organisations, first the one it is made from.
+ */
+export async function ownerForNextYear(tx: Tx, userId: string, from: OwnerColumns, { sent, asked }: NextYearChoice): Promise<OwnerColumns> {
+	const { owner, stopped } = await heldForCopy(tx, from);
+	const openedSinceAsked = asked && !!sent && owner.ownerGroupKind === 'organisation';
+	if (!stopped && !openedSinceAsked) return owner;
+	const chosen = sent && (await chooseOwner(tx, userId, sent));
+	if (chosen) return chosen;
+	throw new OwnerRefused((await refusedForNextYear(tx, userId, from, sent)) ?? `Organisationen du valde kan inte användas. ${openAgain(owner.ownerGroupName)}`);
+}
+
+/** What an organisation outside Scoutnet owns, and never what a kår with the same number does. */
+export const isOwnedBy = (table: typeof schema.competition | typeof schema.series, organisationId: string) =>
+	and(eq(table.ownerGroupNo, organisationId), sql`${table.ownerGroupKind} is distinct from 'kar'`);
 
 export async function ownedByOrganisation(q: Queryable, organisationId: string) {
 	const [c, s] = [schema.competition, schema.series];
-	const owns = (t: typeof c | typeof s) => and(eq(t.ownerGroupNo, organisationId), sql`${t.ownerGroupKind} is distinct from 'kar'`);
 	const [competitions, series] = await Promise.all([
 		q
 			.select({ slug: c.slug, name: c.name, status: c.status, startDate: c.startDate, endDate: c.endDate })
 			.from(c)
-			.where(owns(c))
+			.where(isOwnedBy(c, organisationId))
 			.orderBy(desc(c.startDate), asc(c.name)),
-		q.select({ slug: s.slug, name: s.name }).from(s).where(owns(s)).orderBy(asc(s.name))
+		q.select({ slug: s.slug, name: s.name }).from(s).where(isOwnedBy(s, organisationId)).orderBy(asc(s.name))
 	]);
 	return { competitions, series };
 }

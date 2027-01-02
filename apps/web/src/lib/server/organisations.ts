@@ -1,25 +1,27 @@
 /**
- * Organisations outside Scoutnet, and who represents them: the only way to add one, and to add or remove somebody who
- * represents it (docs/architecture/04 §10). What they can be chosen for is decided in owningOrganisation.ts, which the
- * gokapp import uses too and so can't need the log.
+ * Organisations outside Scoutnet, and who represents them: the only way to add, rename, correct, stop or open one, and to
+ * add or remove somebody who represents it (docs/architecture/04 §10). What they can be chosen for is decided in
+ * owningOrganisation.ts, which the gokapp import uses too and so can't need the log.
  *
  * A representative is stored by member number, before or after the person has logged in, and the account is found
  * through the number each time. The audit log can't be changed, so no number may reach it, also not in the reason.
  *
  * Whoever represents an organisation is changed with the account of whoever asks held, then the organisation's row
- * `for update`, and then the accounts of those who represent it `for share` (lock order: owningOrganisation.ts).
+ * `for update`, and then the accounts of those who represent it `for share` (lock order: owningOrganisation.ts). Whoever
+ * gives an organisation a number takes that number last of all.
  */
-import { asc, eq, inArray, or } from 'drizzle-orm';
+import { asc, eq, inArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import * as v from 'valibot';
 import { enteredMemberNo, enteredOrgNo, numberInText } from '#lib/identityNumbers.ts';
 import { UUID } from '#lib/uuid.ts';
 import { db, schema, type Tx } from './db/index.ts';
 import { writeAudit, type Actor } from './audit.ts';
-import { inTime } from './inCompetition.ts';
+import { inOwnedByOrganisation, inTime, recordChange } from './inCompetition.ts';
 import { parseForm, requiredText, type FieldErrors } from './forms.ts';
 import { keptReason, noNul } from './keptReason.ts';
-import { holdAccount, isSiteAdmin, notFound } from './right.ts';
+import { orgNoLockKey } from './locks.ts';
+import { asOrganisationSiteAdmin, holdAccount, isSiteAdmin, notFound } from './right.ts';
 import { adminActor } from './siteAdmin.ts';
 import type { SessionUser } from './auth.ts';
 
@@ -35,37 +37,51 @@ const entered = <K extends string>(key: K, check: (typed: string) => Record<K, s
 		})
 	);
 
+const INVISIBLE_OR_TURNS_THE_TEXT_ROUND = /\p{Cf}/u;
+const organisationName = v.pipe(
+	requiredText(2, 80, 'Namnet ska vara 2–80 tecken.'),
+	noNul,
+	v.check((s) => !INVISIBLE_OR_TURNS_THE_TEXT_ROUND.test(s), 'Namnet innehåller ett osynligt tecken. Skriv det för hand i stället för att klistra in.'),
+	v.transform((s) => s.replace(/\s+/g, ' '))
+);
+
 const AddOrganisation = v.object({
-	name: v.pipe(
-		requiredText(2, 80, 'Namnet ska vara 2–80 tecken.'),
-		noNul,
-		// Invisible ones, and those that turn the text round.
-		v.check((s) => !/\p{Cf}/u.test(s), 'Namnet innehåller ett osynligt tecken. Skriv det för hand i stället för att klistra in.'),
-		v.transform((s) => s.replace(/\s+/g, ' '))
-	),
+	name: organisationName,
 	orgNo: entered('orgNo', enteredOrgNo),
 	memberNo: entered('memberNo', enteredMemberNo)
 });
+
+type Typed = Record<string, unknown>;
+const textOf = (form: Typed, field: string) => (typeof form[field] === 'string' ? form[field] : '');
+
+function numberInName(form: Typed, known: { memberNos: string[]; orgNo: string }): string | null {
+	const found = numberInText(textOf(form, 'name'), known);
+	return found && `Namnet innehåller ${found}. Ta bort det.`;
+}
+
+const ORG_NO_TAKEN = 'Det finns redan en organisation med det numret.';
+
+const waitForOrgNo = (tx: Tx, orgNo: string) => inTime(tx.execute(sql`select pg_advisory_xact_lock(${orgNoLockKey(orgNo)}::bigint)`));
 
 /**
  * Adds an organisation with its first representative. With errors, by the form's fields, nothing is saved. Throws 404 when
  * `admin` no longer is a site admin, and 503 when somebody who adds the same number takes too long.
  */
-export async function addOrganisation(admin: SessionUser, form: Record<string, unknown>): Promise<{ id: string } | { errors: FieldErrors }> {
+export async function addOrganisation(admin: SessionUser, form: Typed): Promise<{ id: string } | { errors: FieldErrors }> {
 	const r = parseForm(AddOrganisation, form);
 	const errors: FieldErrors = r.ok ? {} : r.errors;
 	// Compared as typed, also when the numbers are refused in their own fields.
-	const text = (k: string) => (typeof form[k] === 'string' ? form[k] : '');
-	const typed = { orgNo: text('orgNo'), memberNos: [text('memberNo')] };
-	const inName = numberInText(text('name'), typed);
+	const typed = { orgNo: textOf(form, 'orgNo'), memberNos: [textOf(form, 'memberNo')] };
+	const inName = numberInName(form, typed);
 	const kept = keptReason(form.reason, typed);
-	if (inName) errors.name ??= `Namnet innehåller ${inName}. Ta bort det.`;
+	if (inName) errors.name ??= inName;
 	if ('error' in kept) errors.reason = kept.error;
 	if (!r.ok || 'error' in kept || Object.keys(errors).length) return { errors };
 	const { name, orgNo, memberNo } = r.data;
 
 	return db.transaction(async (tx) => {
 		if (!(await inTime(isSiteAdmin(tx, admin.id)))) notFound();
+		await waitForOrgNo(tx, orgNo);
 		const [added] = await inTime(
 			tx
 				.insert(schema.organisation)
@@ -73,7 +89,7 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 				.onConflictDoNothing({ target: schema.organisation.orgNo })
 				.returning({ id: schema.organisation.id })
 		);
-		if (!added) return { errors: { orgNo: 'Det finns redan en organisation med det numret.' } };
+		if (!added) return { errors: { orgNo: ORG_NO_TAKEN } };
 		const [first] = await tx
 			.insert(schema.organisationRepresentative)
 			.values({ organisationId: added.id, memberNo, addedBy: admin.id })
@@ -86,6 +102,60 @@ export async function addOrganisation(admin: SessionUser, form: Record<string, u
 			details: { representativeId: first.id, ...(account && { userId: account.id }) }
 		});
 		return added;
+	});
+}
+
+/** Which of a site admin's changes it is, by its action on the organisation's page. */
+export type OrganisationChangeKind = 'rename' | 'orgNo' | 'stop' | 'open';
+
+/** What a site admin's change of an organisation ends in. null: there is no such organisation. */
+export type OrganisationChange = { message: string } | { errors: FieldErrors } | null;
+
+const RenameOrganisation = v.object({
+	name: organisationName,
+	closed: v.pipe(v.optional(v.string(), ''), v.picklist(['rename', 'keep'], 'Välj vilket namn avslutade tävlingar ska ha.'))
+});
+
+/**
+ * Gives the organisation, its series and its competitions that aren't closed the new name, and with `closed: 'rename'` the
+ * closed ones too. The present name is accepted when something it owns has another one. Throws 404 and 503.
+ */
+export async function renameOrganisation(admin: SessionUser, organisationId: string, form: Typed): Promise<OrganisationChange> {
+	if (!UUID.test(organisationId)) return null;
+	return inOwnedByOrganisation(asOrganisationSiteAdmin(organisationId.toLowerCase(), admin), async ({ tx, organisation, competitions, series }) => {
+		const r = parseForm(RenameOrganisation, form);
+		const errors: FieldErrors = r.ok ? {} : r.errors;
+		const known = { memberNos: (await representativesOf(tx, organisationId)).map((p) => p.memberNo), orgNo: organisation.orgNo };
+		const inName = numberInName(form, known);
+		const kept = keptReason(form.reason, known);
+		if (inName) errors.name ??= inName;
+		if ('error' in kept) errors.reason = kept.error;
+		if (!r.ok || 'error' in kept || Object.keys(errors).length) return { errors };
+
+		const { name, closed } = r.data;
+		const hasOldName = (x: { ownerGroupName: string | null }) => x.ownerGroupName !== name;
+		const renamed = competitions.filter(({ comp }) => hasOldName(comp) && (comp.status !== 'closed' || closed === 'rename'));
+		const renamedSeries = series.filter(hasOldName);
+		if (organisation.name === name && !renamed.length && !renamedSeries.length) return { errors: { name: 'Organisationen heter redan så.' } };
+
+		await tx.update(schema.organisation).set({ name }).where(eq(schema.organisation.id, organisationId));
+		const ids = (rows: { id: string }[]) => rows.map((x) => x.id);
+		await tx
+			.update(schema.series)
+			.set({ ownerGroupName: name })
+			.where(inArray(schema.series.id, ids(renamedSeries)));
+		await tx
+			.update(schema.competition)
+			.set({ ownerGroupName: name })
+			.where(inArray(schema.competition.id, ids(renamed)));
+		for (const c of renamed) recordChange(c, 'competition', c.id);
+		await writeAudit(tx, adminActor(admin, kept.reason), {
+			action: 'organisation.rename',
+			targetType: 'organisation',
+			targetId: organisationId,
+			details: { closed, competitions: renamed.length, series: renamedSeries.length }
+		});
+		return { message: `Organisationen heter nu ${name}.` };
 	});
 }
 
@@ -105,14 +175,18 @@ export interface RepresentativeChanger {
 	userId: string;
 }
 
+function representativesOf(tx: Tx, organisationId: string) {
+	const r = schema.organisationRepresentative;
+	return tx.select({ rowId: r.id, memberNo: r.memberNo }).from(r).where(eq(r.organisationId, organisationId)).orderBy(asc(r.addedAt), asc(r.id));
+}
+
 async function holdOrganisationFor(by: RepresentativeChanger, tx: Tx, id: string) {
 	if (!UUID.test(id)) return null;
 	const mayAsk = by.kind === 'site_admin' ? isSiteAdmin : holdAccount;
 	if (!(await inTime(mayAsk(tx, by.userId)))) return null;
 	const [organisation] = await inTime(tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update'));
 	if (!organisation) return null;
-	const r = schema.organisationRepresentative;
-	const rows = await tx.select({ rowId: r.id, memberNo: r.memberNo }).from(r).where(eq(r.organisationId, id)).orderBy(asc(r.addedAt), asc(r.id));
+	const rows = await representativesOf(tx, id);
 	const u = schema.appUser;
 	const numbers = rows.map((p) => p.memberNo);
 	const accounts = await inTime(
@@ -213,6 +287,51 @@ export async function removeRepresentative(
 	});
 }
 
+const CorrectOrgNo = v.object({ orgNo: entered('orgNo', enteredOrgNo) });
+
+/** Gives the organisation the right number, checked as when it is added. What it owns is found by its id. Throws 503. */
+export async function correctOrgNo(admin: SessionUser, organisationId: string, form: Typed): Promise<OrganisationChange> {
+	return db.transaction(async (tx) => {
+		const by = { kind: 'site_admin', userId: admin.id } as const;
+		const held = await holdOrganisationFor(by, tx, organisationId);
+		if (!held) return null;
+		const r = parseForm(CorrectOrgNo, form);
+		const errors: FieldErrors = r.ok ? {} : r.errors;
+		const kept = keptReason(form.reason, { memberNos: held.people.map((p) => p.memberNo), orgNo: [held.organisation.orgNo, textOf(form, 'orgNo')] });
+		if ('error' in kept) errors.reason = kept.error;
+		if (r.ok && r.data.orgNo === held.organisation.orgNo) errors.orgNo = 'Organisationen har redan det numret.';
+		if (!r.ok || 'error' in kept || Object.keys(errors).length) return { errors };
+		const { orgNo } = r.data;
+		await waitForOrgNo(tx, orgNo);
+		if (await tx.$count(schema.organisation, eq(schema.organisation.orgNo, orgNo))) return { errors: { orgNo: ORG_NO_TAKEN } };
+		await tx.update(schema.organisation).set({ orgNo }).where(eq(schema.organisation.id, organisationId));
+		await writeAudit(tx, adminActor(admin, kept.reason), { action: 'organisation.org_no', targetType: 'organisation', targetId: organisationId });
+		return { message: 'Organisationsnumret är rättat.' };
+	});
+}
+
+/**
+ * Stops the organisation, or opens it again. What it owns stays, and a choice or a copy that is being saved holds its row
+ * (owningOrganisation.ts): it is either saved first or sees this. Throws 503.
+ */
+export async function stopOrOpenOrganisation(to: 'stopped' | 'open', admin: SessionUser, organisationId: string, form: Typed): Promise<OrganisationChange> {
+	return db.transaction(async (tx): Promise<OrganisationChange> => {
+		const by = { kind: 'site_admin', userId: admin.id } as const;
+		const held = await holdOrganisationFor(by, tx, organisationId);
+		if (!held) return null;
+		const stop = to === 'stopped';
+		if (!!held.organisation.stoppedAt === stop) return { errors: { state: `Organisationen är redan ${stop ? 'stoppad' : 'öppen'}.` } };
+		const logged = loggedAs(by, form.reason, held);
+		if ('error' in logged) return { errors: { reason: logged.error } };
+		await tx
+			.update(schema.organisation)
+			.set({ stoppedAt: stop ? new Date() : null })
+			.where(eq(schema.organisation.id, organisationId));
+		await writeAudit(tx, logged.actor, { action: stop ? 'organisation.stop' : 'organisation.open', targetType: 'organisation', targetId: organisationId });
+		return { message: stop ? 'Organisationen är stoppad.' : 'Organisationen är öppen igen.' };
+	});
+}
+
 /** null: somebody can act for the organisation. */
 export type WhyNobodyCanAct = 'not logged in' | 'suspended' | null;
 function whyNobodyCanAct(people: readonly Login[]): WhyNobodyCanAct {
@@ -233,10 +352,10 @@ export async function listOrganisations() {
 	}));
 }
 
-export async function representedBy(userId: string): Promise<{ id: string; name: string }[]> {
+export async function representedBy(userId: string): Promise<{ id: string; name: string; stopped: boolean }[]> {
 	const [o, r, u] = [schema.organisation, schema.organisationRepresentative, schema.appUser];
 	return db
-		.select({ id: o.id, name: o.name })
+		.select({ id: o.id, name: o.name, stopped: sql<boolean>`${o.stoppedAt} is not null` })
 		.from(u)
 		.innerJoin(r, eq(r.memberNo, u.memberNo))
 		.innerJoin(o, eq(o.id, r.organisationId))

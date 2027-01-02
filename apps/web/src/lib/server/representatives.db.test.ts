@@ -26,7 +26,7 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 	const { pageEvent } = await import('./testing/pageEvent.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
 	const { whereStored } = await import('./testing/whereStored.ts');
-	const { inTurn, suspending } = await import('./testing/atOnce.ts');
+	const { holdingOrganisation, inTurn, suspending } = await import('./testing/atOnce.ts');
 	const theirs = await import('../../routes/admin/o/[id]/+page.server.ts');
 	const mine = await import('../../routes/admin/+page.server.ts');
 	const admins = await import('../../routes/site-admin/o/[id]/+page.server.ts');
@@ -165,8 +165,6 @@ describe.skipIf(!ok)('representatives of an organisation outside Scoutnet (datab
 		});
 	});
 
-	const holdingOrganisation = (id: string) => (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
-		tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update');
 	const whenReadingWhoRepresents = (representative: Person) => (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
 		tx.select().from(schema.appUser).where(eq(schema.appUser.id, representative.id)).for('update');
 	const GONE = expect.objectContaining({ status: 404 });

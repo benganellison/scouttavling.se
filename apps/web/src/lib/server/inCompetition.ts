@@ -14,7 +14,8 @@
  * and temporary access (right.ts), the organisation that is chosen as its owner and then the accounts of those who choose
  * (owningOrganisation.ts), its patrols in id order (`lockPatrols`), their members and other rows, and last the change
  * counter, which the entry takes itself when it writes what `recordChange` noted. For what a series' editions share:
- * the editions in id order, the series, and then the account.
+ * the editions in id order, the series, and then the account. For an organisation with what it owns: its competitions in id
+ * order, its series in id order, the account, and then the organisation (`inOwnedByOrganisation`).
  *
  * Nobody waits for their turn with an account after taking anything that is further on in this order. A suspension
  * (`setUserSuspended`) waits for two turns, in id order, before it takes a row, and nothing else holds an account's row
@@ -26,7 +27,18 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Change, ChangeKind } from './changes.ts';
 import { db, schema, type CompRow, type Tx } from './db/index.ts';
 import { GAVE_UP_WAITING } from './locks.ts';
-import { ACCOUNT_SUSPENDED, checkEdition, checkRight, checkSeriesRight, holdAccount, type Right, type SeriesRight } from './right.ts';
+import { isOwnedBy } from './owningOrganisation.ts';
+import {
+	ACCOUNT_SUSPENDED,
+	checkEdition,
+	checkOrganisationRight,
+	checkRight,
+	checkSeriesRight,
+	holdAccount,
+	type OrganisationRight,
+	type Right,
+	type SeriesRight
+} from './right.ts';
 
 /** Why nothing can be changed after "Ta bort personuppgifter". */
 export const ARCHIVED = 'Tävlingen är arkiverad och kan inte ändras. Personuppgifterna är borttagna, så inget sparades.';
@@ -200,6 +212,54 @@ export async function inEditions<T, L extends Exclude<Lock, 'alone'> = 'share'>(
 		const editions = rows.map((comp) => new Held(tx, comp, as as AtLeast<L>, () => checkEdition(right, comp)));
 		held.push(...editions);
 		return fn(tx, editions);
+	});
+}
+
+/** An organisation outside Scoutnet with everything it owns, locked. Archived and suspended competitions are included. */
+export interface OrganisationAndOwned {
+	tx: Tx;
+	organisation: typeof schema.organisation.$inferSelect;
+	competitions: HeldCompetition<'edit'>[];
+	series: (typeof schema.series.$inferSelect)[];
+}
+
+class OwnsMoreNow extends Error {}
+const TRIES = 5;
+
+/**
+ * Changes an organisation outside Scoutnet together with everything it owns, also what it got while this waited.
+ * Nothing can become its own while `fn` runs (owningOrganisation.ts). When something did just before, it can't be locked
+ * in the right order any more (see the top of this file), so this lets go and starts again. Returns null when there is no
+ * such organisation. Answers 404 to anybody but a site admin, and 503 (`BUSY`).
+ */
+export async function inOwnedByOrganisation<T>(right: OrganisationRight, fn: (held: OrganisationAndOwned) => Promise<T>): Promise<T | null> {
+	for (let n = 0; n < TRIES; n++) {
+		try {
+			return await tryInOwnedByOrganisation(right, fn);
+		} catch (e) {
+			if (!(e instanceof OwnsMoreNow)) throw e;
+		}
+	}
+	error(503, BUSY);
+}
+
+async function tryInOwnedByOrganisation<T>(right: OrganisationRight, fn: (held: OrganisationAndOwned) => Promise<T>): Promise<T | null> {
+	return transaction(async (tx, held) => {
+		const { competition: c, series: s, organisation: o } = schema;
+		const comps = await inTime(tx.select().from(c).where(isOwnedBy(c, right.organisationId)).orderBy(asc(c.id)).for(STRENGTH.edit));
+		const series = await inTime(tx.select().from(s).where(isOwnedBy(s, right.organisationId)).orderBy(asc(s.id)).for('no key update'));
+		await inTime(checkOrganisationRight(tx, right));
+		const [organisation] = await inTime(tx.select().from(o).where(eq(o.id, right.organisationId)).for('update'));
+		if (!organisation) return null;
+		const locked = new Set([...comps, ...series].map((x) => x.id));
+		const ownedNow = [
+			...(await tx.select({ id: c.id }).from(c).where(isOwnedBy(c, organisation.id))),
+			...(await tx.select({ id: s.id }).from(s).where(isOwnedBy(s, organisation.id)))
+		];
+		if (ownedNow.some((x) => !locked.has(x.id))) throw new OwnsMoreNow();
+		const competitions = comps.map((comp) => new Held(tx, comp, 'edit' as const));
+		held.push(...competitions);
+		return fn({ tx, organisation, competitions, series });
 	});
 }
 

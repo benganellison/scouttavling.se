@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import type { Tx } from './db/index.ts';
 import type { Fields } from './testing/pageEvent.ts';
 import { databaseReady, databaseUrl } from './testing/dbTestEnv.ts';
 import { aReason } from './testing/reason.ts';
@@ -16,7 +15,7 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 	const { randomBytes, randomInt } = await import('node:crypto');
 	const { pageEvent } = await import('./testing/pageEvent.ts');
 	const { inventedOrgNo } = await import('./testing/inventedOrgNo.ts');
-	const { holding, inTurn } = await import('./testing/atOnce.ts');
+	const { holding, holdingOrganisation, inTurn } = await import('./testing/atOnce.ts');
 	const { changeMembers } = await import('./ownership.ts');
 	const { ARCHIVED, inCompetition } = await import('./inCompetition.ts');
 	const { isSiteAdmin, waitForAccount, withoutAccount } = await import('./right.ts');
@@ -96,7 +95,6 @@ describe.skipIf(!ok)('changing the owning organisation (database)', async () => 
 	const REASON = aReason('Ägaren har bett om det');
 	const onBehalf = (c: C, admin: string, owner: string, reason: Fields[string] = REASON) =>
 		adminPage.actions.owningOrganisation(pageEvent({ slug: c.slug, userId: admin, siteAdmin: true, form: { owner, reason } }));
-	const holdingOrganisation = (id: string) => (tx: Tx) => tx.select().from(schema.organisation).where(eq(schema.organisation.id, id)).for('update');
 	const suspend = (userId: string, admin: string) => setUserSuspended({ id: admin } as never, userId, true, REASON);
 	const OK = { ok: true };
 	const refusedOwner = { status: 400, data: { section: 'basics', errors: { owner: expect.any(String) } } };

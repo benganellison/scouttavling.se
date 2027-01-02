@@ -53,10 +53,24 @@ class WholeSeriesRight {
 		return right.#who;
 	}
 }
+class WholeOrganisationRight {
+	#siteAdmin: string;
+	constructor(
+		readonly organisationId: string,
+		siteAdmin: string
+	) {
+		this.#siteAdmin = siteAdmin;
+	}
+	static siteAdmin(right: WholeOrganisationRight): string {
+		return right.#siteAdmin;
+	}
+}
 /** The right to change a competition. Made by the functions below and nothing else. */
 export type Right = CompetitionRight;
 /** The right to change what a series' editions share, and who organises it. */
 export type SeriesRight = WholeSeriesRight;
+/** The right to change an organisation outside Scoutnet together with what it owns. Only site admins have it. */
+export type OrganisationRight = WholeOrganisationRight;
 
 export const ORGANISERS: readonly CompetitionRole[] = ['owner', 'organiser'];
 
@@ -78,6 +92,9 @@ export const asSeriesOrganiser = (seriesId: string, { id: userId }: Pick<Session
 
 export const asSeriesSiteAdmin = (seriesId: string, { id: userId }: Pick<SessionUser, 'id'>): SeriesRight =>
 	new WholeSeriesRight(seriesId, { as: 'site admin', userId });
+
+export const asOrganisationSiteAdmin = (organisationId: string, { id }: Pick<SessionUser, 'id'>): OrganisationRight =>
+	new WholeOrganisationRight(organisationId, id);
 
 /**
  * Waits for the account's turn and keeps it until the transaction ends: `share` for whoever saves something with it,
@@ -182,6 +199,11 @@ export async function checkSeriesRight(tx: Tx, right: SeriesRight): Promise<void
 		return;
 	}
 	if (!(await holdAccount(tx, who.userId)) || !(await organisesSeriesOrEdition(tx, right.seriesId, who.userId))) error(403, NOT_YOUR_SERIES);
+}
+
+/** Throws 404. Call it with the competitions and the series that the organisation owns locked. */
+export async function checkOrganisationRight(tx: Tx, right: OrganisationRight): Promise<void> {
+	if (!(await isSiteAdmin(tx, WholeOrganisationRight.siteAdmin(right)))) notFound();
 }
 
 /** Throws 423 when an edition is suspended, except for a site admin. The rest of the series can still be changed. */

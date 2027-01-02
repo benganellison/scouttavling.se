@@ -40,6 +40,10 @@ export const holding = (competitionId: string) => (tx: Tx) =>
 export const sharing = (competitionId: string) => (tx: Tx) =>
 	tx.select({ id: schema.competition.id }).from(schema.competition).where(eq(schema.competition.id, competitionId)).for('key share');
 
+/** For `inTurn`: holds an organisation outside Scoutnet, so that whoever chooses, copies or changes it has to wait. */
+export const holdingOrganisation = (organisationId: string) => (tx: Tx) =>
+	tx.select({ id: schema.organisation.id }).from(schema.organisation).where(eq(schema.organisation.id, organisationId)).for('update');
+
 /** For `inTurn`: suspends the person as `setUserSuspended` does, so that whatever they save has to wait and then sees it. */
 export const suspending = (userId: string) => async (tx: Tx) => {
 	await waitForAccount(tx, userId, 'alone');

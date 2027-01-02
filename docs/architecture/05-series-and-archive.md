@@ -44,8 +44,9 @@ Series are part of the single `0000_initial.sql` (all migrations before the firs
 
 - **Dates:** every date moves by the same number of days: one year later on the same weekday, nearest the same calendar date (±3 days; `editionShiftDays`). Sat 15 May 2027 → Sat 13 May 2028. Multi-day editions keep their shape; registration dates shift by the same amount.
 - **Copied:** days (name, prefix), classes with colours, stations (role, startable, class limits, paper code) with all items, score settings (style), registration settings (window, max, texts, follow settings, public results) with **registration closed**, and the invite structure: one new invite per station/start-finish desk that had one, and per station with an invite for its leads, **with new secrets**. New `patrol_code_key`.
+- **The owning organisation** is that of the year it is made from. One outside Scoutnet has its present name there (04 §2.4). If a site admin has **stopped** it (04 §10.5), the form says so and asks for another from the person's own list. Without a choice nothing is created, and somebody with nothing to choose from is told that they can't create it. A series that exists keeps its own owning organisation, also a stopped one.
 - **Never copied:** patrols, members, scores, devices, messages, contacts (station contacts, HQ phone). Branding is inherited from the series, not copied.
-- A one-off competition gets a series created on the fly (its branding copied to the series).
+- A one-off competition gets a series created on the fly (its branding copied to the series). The series is new, so it gets the same owning organisation as next year's competition, and never a stopped one. This is the only way to make a series from a competition that exists.
 
 ## 4. "Ta bort personuppgifter"
 

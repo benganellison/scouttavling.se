@@ -16,6 +16,12 @@ https://github.com/user-attachments/assets/072d9d79-2286-42ce-8ae6-f1cc3add485f
 
 The association is shown as arranger on the competition's pages, and as responsible for the participants' personal data in the privacy notice. Only those who represent it can choose it. They reach a page for it from their list of competitions, where they add and remove each other by member number, also people who haven't logged in yet. Representatives can't remove themselves if nobody else who can log in is left. A site admin sees which organisations nobody can act for, and can help.
 
+If the association changes its name, a site admin renames it. Its series and its competitions that aren't closed show the new name at once, and the site admin chooses whether closed ones keep the old. A wrongly typed organisation number can be corrected without changing anything else.
+
+An association that no longer arranges competitions can be stopped. It can't be chosen for new competitions or series, but those it already has work as before and still show its name. Whoever creates next year's competition from one of them is told why, and chooses another organisation from their own list. A site admin can open it again, and its representatives can then choose it at once.
+
+https://github.com/user-attachments/assets/b5258384-51ba-4b15-b09c-8aa23e72839c
+
 ### Byta arrangerande organisation
 
 If the wrong organisation is shown as arranger, an owner of the competition changes it in the settings, to one of their own kårer or an organisation they represent. Organisers see which it is and whom to ask, and can still save the other settings. If the owners can't do it themselves, a site admin can do it for them, with a reason. The audit log shows every change, with the organisation before and after.

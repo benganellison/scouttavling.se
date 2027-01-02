@@ -1094,3 +1094,131 @@ test('13 byta arrangerande organisation', async ({ browser }) => {
 		await forgetEarlierRecordings();
 	}
 });
+
+test('14 byta namn och stoppa', async ({ browser }) => {
+	const [OLD, NEW, KAR] = ['Hittepåföreningen', 'Hittepåförbundet', 'Granlidens scoutkår'];
+	const [BENGT, KIM] = ['3000001', '3000003'];
+	const ENDED = { name: 'Påhittsträffen 2026', slug: 'pahittstraffen-2026', year: 2026, status: 'closed' };
+	const LIVE = { name: 'Påhittsträffen 2027', slug: 'pahittstraffen-2027', year: 2027, status: 'live' };
+	const SERIES = 'pahittstraffen';
+	const NEXT = `${SERIES}-2028`;
+	const forgetEarlierRecordings = async () => {
+		await sql`delete from competition where slug in (${ENDED.slug}, ${LIVE.slug}, ${NEXT})`;
+		await sql`delete from series where slug = ${SERIES}`;
+		await sql`delete from organisation where name in (${OLD}, ${NEW})`;
+		await sql`delete from app_user where member_no = ${KIM}`;
+		await sql`delete from site_admin where user_id = (select id from app_user where member_no = ${BENGT})`;
+	};
+	const settled = (p: Page) => p.waitForLoadState('networkidle').catch(() => undefined);
+	await forgetEarlierRecordings();
+	const first = await browser.newPage({ baseURL: BASE });
+	await signIn(first, 'Kim');
+	await first.close();
+	const [kim] = await sql`select id from app_user where member_no = ${KIM}`;
+	const [me] = await sql`select id, name from app_user where member_no = ${BENGT}`;
+	const [o] = await sql`insert into organisation (name, org_no) values (${OLD}, ${inventedOrgNo()}) returning id`;
+	await sql`insert into organisation_representative (organisation_id, member_no, added_by) values (${o.id}, ${KIM}, ${me.id})`;
+	const [series] = await sql`
+		insert into series (slug, name, owner_group_kind, owner_group_no, owner_group_name, created_by)
+		values (${SERIES}, 'Påhittsträffen', 'organisation', ${o.id}, ${OLD}, ${kim.id}) returning id`;
+	for (const c of [ENDED, LIVE]) {
+		const date = `${c.year}-09-18`;
+		const [{ id }] = await sql`
+			insert into competition
+				(slug, name, start_date, end_date, patrol_code_key, status, owner_group_kind, owner_group_no, owner_group_name, created_by, series_id, edition_year)
+			values (${c.slug}, ${c.name}, ${date}, ${date}, 'demo', ${c.status}, 'organisation', ${o.id}, ${OLD}, ${kim.id}, ${series.id}, ${c.year}) returning id`;
+		await sql`insert into competition_member (competition_id, user_id, role) values (${id}, ${kim.id}, 'owner')`;
+	}
+
+	try {
+		const { page: admin } = await actor(browser, 'demo-14-admin', DESK5);
+		await signIn(admin, 'Bengt');
+		await sql`update app_user set name = 'Robin Testsson' where id = ${me.id}`;
+		await sql`insert into site_admin (user_id, granted_by, reason) values (${me.id}, 'cli:demo', 'Inspelad demo')`;
+		const organisationPage = `/site-admin/o/${o.id}`;
+		const reason = (text: string) =>
+			admin
+				.getByRole('form')
+				.getByLabel(/^Anledning/)
+				.pressSequentially(text, { delay: 55 });
+		await admin.goto(organisationPage);
+		await settled(admin);
+		await shown(admin);
+		await expect(admin.getByRole('heading', { level: 1 })).toHaveText(OLD);
+		await say(admin, 'Föreningen har bytt namn. En plattformsadmin ändrar det.');
+		await tap(admin, admin.getByRole('button', { name: 'Byt namn' }), 500);
+		const rename = admin.getByRole('form', { name: 'Byt namn' });
+		await rename.getByLabel('Nytt namn').fill('');
+		await rename.getByLabel('Nytt namn').pressSequentially(NEW, { delay: 55 });
+		await middle(rename.getByLabel('Behåller det gamla namnet'));
+		await say(admin, 'Tävlingar som är avslutade kan behålla det gamla namnet.');
+		await tap(admin, rename.getByLabel('Behåller det gamla namnet'), 400);
+		await reason('Nytt namn från årsmötet');
+		await tap(admin, rename.getByRole('button', { name: 'Spara det nya namnet' }), 600);
+		await expect(admin.getByRole('heading', { level: 1 })).toHaveText(NEW);
+		await hush(admin);
+		await admin.goto(`/t/${LIVE.slug}`);
+		await expect(admin.getByText(`Arrangeras av ${NEW}`).first()).toBeVisible();
+		await middle(admin.getByText(`Arrangeras av ${NEW}`).first());
+		await say(admin, 'Årets tävling visar det nya namnet direkt…');
+		await admin.goto(`/t/${ENDED.slug}`);
+		await expect(admin.getByText(`Arrangeras av ${OLD}`).first()).toBeVisible();
+		await middle(admin.getByText(`Arrangeras av ${OLD}`).first());
+		await say(admin, '…och förra årets har kvar det gamla.');
+		await hush(admin);
+
+		await admin.goto(organisationPage);
+		await settled(admin);
+		await tap(admin, admin.getByRole('button', { name: 'Stoppa', exact: true }), 500);
+		const stop = admin.getByRole('form', { name: 'Stoppa organisationen' });
+		await expect(stop).toContainText('Den går då inte att välja för nya tävlingar och serier.');
+		await say(admin, 'Ska organisationen inte arrangera fler tävlingar kan den stoppas.');
+		await reason('Föreningen läggs ner i vinter');
+		await tap(admin, stop.getByRole('button', { name: 'Stoppa organisationen' }), 600);
+		await expect(admin.getByTestId('stopped')).toContainText('Det den redan äger fungerar som förut.');
+		await say(admin, 'Tävlingarna den redan har fungerar som förut, och den går att öppna igen.', 400);
+		await hush(admin);
+		const rows = admin.getByTestId('audit-row');
+		await middle(rows.first());
+		await expect(rows.nth(0)).toContainText('Anledning: Föreningen läggs ner i vinter');
+		await expect(rows.nth(1)).toContainText('Bytte namn på organisationen: 1 tävling, 1 serie, avslutade behöll det gamla namnet');
+		await say(admin, 'Ändringarna och anledningarna står i händelseloggen.', 500);
+		await hush(admin);
+		await admin.context().close();
+
+		const { page: owner } = await actor(browser, 'demo-14-agare', DESK5);
+		await signIn(owner, 'Kim');
+		await sql`update app_user set groups = ${sql.json([{ groupNo: '900', name: KAR }])} where id = ${kim.id}`;
+		await owner.goto(`/admin/series/${SERIES}`);
+		await settled(owner);
+		await shown(owner);
+		await say(owner, 'Kim är ägare och ska skapa nästa års tävling.');
+		await tap(owner, owner.getByTestId('series-next'), 600);
+		await settled(owner);
+		const ask = owner.getByTestId('ask-owner');
+		await middle(ask);
+		await expect(ask).toContainText(`Organisationen ${NEW} arrangerar ${LIVE.name}, men är stoppad`);
+		await say(owner, 'Organisationen är stoppad, så Kim får välja en annan av sina egna.', 500);
+		const choice = ask.getByRole('combobox');
+		await expect(choice.getByRole('option')).toHaveText(['Välj organisation', KAR]);
+		await choice.focus();
+		await choice.selectOption({ label: KAR });
+		await pause(owner, 800);
+		await hush(owner);
+		const create = owner.getByRole('button', { name: 'Skapa Påhittsträffen 2028' });
+		await middle(create);
+		await tap(owner, create, 600);
+		await owner.waitForURL(`/admin/${NEXT}?ny=1`);
+		await owner.goto(`/admin/${NEXT}/settings`);
+		await settled(owner);
+		const saved = owner.getByRole('combobox', { name: 'Arrangerande organisation' });
+		await middle(saved);
+		await expect(saved.getByRole('option', { selected: true })).toHaveText(KAR);
+		await say(owner, 'Nu är det kåren som arrangerar 2028 och ansvarar för personuppgifterna.', 700);
+		await hush(owner);
+		await pause(owner, 600);
+	} finally {
+		await sql`update app_user set name = ${me.name} where id = ${me.id}`;
+		await forgetEarlierRecordings();
+	}
+});

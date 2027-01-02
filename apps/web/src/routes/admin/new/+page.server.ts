@@ -12,7 +12,7 @@ import { checkbox, checkField, formInput, isoDate, optionalInt, parseForm, text 
 import { loadSeriesBranding } from '#lib/server/assets.ts';
 import { editionYearOf, editionsOf, organisedSeries, organisesEdition, slugTaken } from '#lib/server/series.ts';
 import { isReservedSlug } from '#lib/routing/slugs.ts';
-import { CHOOSE_OWNER, chooseOwner, mayChooseOwner, ownerChoices } from '#lib/server/owningOrganisation.ts';
+import { chooseOwner, mayChooseOwner, ownerChoices, OwnerRefused, whyRefused } from '#lib/server/owningOrganisation.ts';
 import { editionSlug } from '#lib/series/names.ts';
 import { publicHost } from '#lib/server/origin.ts';
 
@@ -85,9 +85,6 @@ export async function load(event) {
 }
 
 type Errors = Record<string, string>;
-
-/** The choice was taken from the person after the form was checked. Nothing is created. */
-class OwnerRefused extends Error {}
 
 export const actions = {
 	default: async (event) => {
@@ -180,7 +177,7 @@ export const actions = {
 		}
 
 		// So that every error shows at once. What counts is the check when it is saved, below.
-		if (!(await mayChooseOwner(db, user.id, ownerSent))) errors.owner = CHOOSE_OWNER;
+		if (!(await mayChooseOwner(db, user.id, ownerSent))) errors.owner = await whyRefused(db, user.id, ownerSent);
 		if (tracks.length === 0) errors.tracks ??= 'Välj minst en klass.';
 
 		// Days + prefixes (multi-day only).
@@ -227,7 +224,7 @@ export const actions = {
 
 		const create = async (tx: Tx) => {
 			const owner = await inTime(chooseOwner(tx, user.id, ownerSent));
-			if (!owner) throw new OwnerRefused();
+			if (!owner) throw new OwnerRefused(await whyRefused(tx, user.id, ownerSent));
 			const [series] =
 				seriesMode === 'new'
 					? await tx
@@ -300,7 +297,7 @@ export const actions = {
 		try {
 			await inNewCompetition(user.id, create, setUp);
 		} catch (e) {
-			if (e instanceof OwnerRefused) return fail(400, { errors: { owner: CHOOSE_OWNER } as Errors, values });
+			if (e instanceof OwnerRefused) return fail(400, { errors: { owner: e.message } as Errors, values });
 			throw e;
 		}
 

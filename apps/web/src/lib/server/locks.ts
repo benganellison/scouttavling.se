@@ -6,5 +6,8 @@
  */
 export const accountLockKey = (userId: string): string => BigInt.asIntN(64, BigInt(`0x${userId.replaceAll('-', '').slice(0, 16)}`)).toString();
 
+/** The key of an organisation number's advisory lock: held by whoever gives an organisation that number (organisations.ts). */
+export const orgNoLockKey = (orgNo: string): string => BigInt(orgNo).toString();
+
 /** PostgreSQL's lock_not_available (lock_timeout), query_canceled (statement_timeout) and deadlock_detected. */
 export const GAVE_UP_WAITING = ['55P03', '57014', '40P01'];

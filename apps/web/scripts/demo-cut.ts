@@ -54,7 +54,8 @@ const clips = [
 	{ out: '10-ta-bort-och-aterstall.mp4', budget: 1_250_000 },
 	{ out: '11-skyltar-och-koder.mp4', budget: 700_000 },
 	{ out: '12-organisation-utanfor-scoutnet.mp4', budget: 700_000 },
-	{ out: '13-byta-arrangerande-organisation.mp4', budget: 700_000 }
+	{ out: '13-byta-arrangerande-organisation.mp4', budget: 700_000 },
+	{ out: '14-byta-namn-och-stoppa.mp4', budget: 700_000 }
 ];
 const ONLY = process.env.ONLY?.split(',');
 const wanted = (n: number) => !ONLY || ONLY.includes(clips[n - 1].out.slice(0, 2));
@@ -73,7 +74,8 @@ const titles = [
 	['Ta bort och återställ', 'Ett misstag går att rätta, och poängen finns kvar'],
 	['Skyltar och koder', 'Skylten sätts upp, och koden ges till funktionärerna'],
 	['Organisation utanför Scoutnet', 'En förening kan arrangera tävlingar, precis som en kår'],
-	['Byta arrangerande organisation', 'Ägarna byter, och bytet syns i händelseloggen']
+	['Byta arrangerande organisation', 'Ägarna byter, och bytet syns i händelseloggen'],
+	['Byta namn och stoppa', 'En organisation ändras, och tävlingarna finns kvar']
 ];
 const CARD_SECONDS = 1.5;
 
@@ -127,6 +129,7 @@ const sizes: [number, number][] = [
 	[1280, 810],
 	[1350 + 390, PHONE_H],
 	[1350 + 390, PHONE_H],
+	[1280, 810],
 	[1280, 810],
 	[1280, 810],
 	[1280, 810]
@@ -334,6 +337,14 @@ if (wanted(13))
 		`[0:v]${desk('demo-13-arrangor')}[a];[1:v]${desk('demo-13-agare')}[b];[2:v]${desk('demo-13-admin')}[c];[a][b][c]concat=n=3:v=1:a=0[body]`,
 		clips[12].out,
 		clips[12].budget
+	);
+
+if (wanted(14))
+	encode(
+		[rawVideo('demo-14-admin'), rawVideo('demo-14-agare')],
+		`[0:v]${desk('demo-14-admin')}[a];[1:v]${desk('demo-14-agare')}[b];[a][b]concat=n=2:v=1:a=0[body]`,
+		clips[13].out,
+		clips[13].budget
 	);
 
 // 6: two phones side by side, each with its own caption band

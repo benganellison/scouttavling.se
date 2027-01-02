@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { writeAudit, type Actor } from './audit.ts';
 import { schema, type CompRow, type Queryable } from './db/index.ts';
 import { inCompetition, inTime, recordChange, type HeldCompetition } from './inCompetition.ts';
-import { CHOOSE_OWNER, chooseOwner, holdChosen, loggedOwner, ownerChoices, ownerKey, type OwnerChoice, type OwnerColumns } from './owningOrganisation.ts';
+import { chooseOwner, holdChosen, loggedOwner, ownerChoices, ownerKey, whyRefused, type OwnerChoice, type OwnerColumns } from './owningOrganisation.ts';
 import { memberNosIn } from './ownership.ts';
 import { asSiteAdmin } from './right.ts';
 import { SiteAdminError, adminActor, needReason } from './siteAdmin.ts';
@@ -45,7 +45,7 @@ export async function ownerFromSettings(
 	const owner = await chooseOwner(c.tx, userId, sent ?? '', c.comp);
 	if (owner) return { owner };
 	const nothingToChoose = !sent && !present && !(await ownerChoices(c.tx, userId)).length;
-	return nothingToChoose ? { owner: null } : { error: CHOOSE_OWNER };
+	return nothingToChoose ? { owner: null } : { error: await whyRefused(c.tx, userId, sent ?? '') };
 }
 
 /** `owner` comes from `chooseOwner` in the same transaction. A kår's new name is saved, but isn't a change to log. */
@@ -78,7 +78,7 @@ export async function changeOwnerOnBehalf(admin: SessionUser, competitionId: str
 			const reason = needReason(typedReason, { memberNos: await memberNosIn(c.tx, { kind: 'competition', id: c.id }), orgNo: chosen?.orgNo });
 			if (sent && sent === ownerKey(c.comp)) throw new SiteAdminError('Tävlingen har redan den organisationen. Välj en annan.');
 			const owner = await chooseOwner(c.tx, owners, sent, c.comp);
-			if (!owner) throw new SiteAdminError(CHOOSE_OWNER);
+			if (!owner) throw new SiteAdminError(await whyRefused(c.tx, owners, sent));
 			await saveOwner(c, adminActor(admin, reason), owner);
 			recordChange(c, 'competition', c.id);
 		},

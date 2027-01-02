@@ -19,13 +19,26 @@
 			<h1>{o.name}</h1>
 			<span class="muted">Organisationsnummer {showOrgNo(o.orgNo)}</span>
 		</div>
-		<a class="btn btn-accent" href="/admin/new">Ny tävling</a>
+		{#if !o.stoppedAt}<a class="btn btn-accent" href="/admin/new">Ny tävling</a>{/if}
 	</header>
+
+	{#if o.stoppedAt}
+		<p class="stopped" data-testid="stopped">
+			<strong>Organisationen är stoppad.</strong>
+			En plattformsadmin har stoppat den, så den går inte att välja för nya tävlingar och serier. Tävlingar som den redan arrangerar fungerar som förut. Ni kan fortfarande
+			lägga till och ta bort företrädare.
+		</p>
+	{/if}
 
 	<section class="card sec" aria-labelledby="h-rep">
 		<h2 id="h-rep">Företrädare</h2>
 		<p class="muted lead">
-			De här personerna kan skapa tävlingar för organisationen, och lägga till och ta bort varandra. De får ingen roll i tävlingar som någon annan har skapat.
+			{#if o.stoppedAt}
+				De här personerna företräder organisationen, och kan lägga till och ta bort varandra. De kan skapa tävlingar för den först om den öppnas igen.
+			{:else}
+				De här personerna kan skapa tävlingar för organisationen, och lägga till och ta bort varandra.
+			{/if}
+			De får ingen roll i tävlingar som någon annan har skapat.
 		</p>
 		<RepresentativesPanel representatives={data.representatives} myMemberNo={data.user.memberNo} {form} />
 	</section>
@@ -65,6 +78,13 @@
 		font-weight: 800;
 		letter-spacing: -0.03em;
 		overflow-wrap: anywhere;
+	}
+	.stopped {
+		margin: 0;
+		padding: 12px 16px;
+		background: var(--tint);
+		border-left: 4px solid var(--orange);
+		border-radius: var(--r-sm);
 	}
 	.sec {
 		padding: 22px;

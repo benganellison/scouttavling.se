@@ -23,9 +23,9 @@
 	<ul class="rows" data-testid="organisations" hidden={data.organisations.length === 0}>
 		{#each data.organisations as o (o.id)}
 			<li>
-				<a href="/site-admin/o/{o.id}"><strong>{o.name}</strong></a>{#if o.whyNobodyCanAct}<span class="pill pill-warn">Ingen kan företräda den</span>{/if}<span
-					class="muted small">{showOrgNo(o.orgNo)} · tillagd {day(o.createdAt)}</span
-				>
+				<a href="/site-admin/o/{o.id}"><strong>{o.name}</strong></a>{#if o.stoppedAt}<span class="pill pill-bad">Stoppad</span>{/if}{#if o.whyNobodyCanAct}<span
+						class="pill pill-warn">Ingen kan företräda den</span
+					>{/if}<span class="muted small">{showOrgNo(o.orgNo)} · tillagd {day(o.createdAt)}</span>
 			</li>
 		{/each}
 	</ul>
